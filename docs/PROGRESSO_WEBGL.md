@@ -38,6 +38,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Catamarã e base navegável atendem a uma chamada em linha reta ao ponto solicitado. Verificam carga, casco, tempestade, profundidade, obstáculos e outros barcos. Pilotagem manual recarrega. Impactos fortes em baixios e outros cascos reduzem integridade e velocidade. Reparo próximo com liga. Saves antigos começam com casco e carga cheios.
 - Simulação local com DOM substituído confirmou marca, aproximação dos dois modelos, interrupções, impacto com dano salvo, reparo e regressões da campanha. Pendentes navegador, POCO, desvio automático, chamada de nave aérea, danos por componente e resgates completos.
 
+### Perspectiva e mãos · orientação atual de Ronald
+
+- Exploração a pé e mergulho em primeira pessoa. A troca livre anterior fica restrita à pilotagem com V ou botão de câmera, com órbita por B ou ◎. Desembarque e resgate restauram a primeira pessoa. A preferência externa anterior do save vale para o piloto. Cenas e retrato do editor mantêm enquadramento próprio.
+- Luvas com três segmentos por dedo, polegar em oposição, proteção e cor do traje. Flexão varia com corrida, alcance, nado e leme. PAC no pulso da exploração indica oxigênio em 12 segmentos e direção da marca ou objetivo.
+- Simulação local de save anterior, bloqueio da troca a pé, órbita, troca a bordo, saída e regressões de campanha, PAC e frota. Imagens OpenGL ES de repouso, alcance, nado e leme. Pendentes contato preciso dos dedos com objetos, anatomia facial, ferramentas equipadas, câmera de inspeção contextual e desempenho no navegador e POCO. A referência visual de Ronald ainda não foi alcançada.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

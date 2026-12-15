@@ -995,6 +995,9 @@ function start(){
    boat.heading=state.yaw;
   }else state.sailing=false;
  }
+ state.pilotThird??=!!state.third;
+ state.third=!!state.sailing&&state.pilotThird;
+ centerView();
  if(state.free)return play();
  if(state.ending>=0)return finale();
  if(saved)return state.stage===9?choice():play();
@@ -1005,6 +1008,7 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
+ state.third=false;
  delete state.call;
  centerView();resetMotion();
  [state.x,state.z]=spawns[state.zone];
@@ -1176,6 +1180,7 @@ function changeCrew(){
  motion.transfer={origin,elapsed:0};
  delete state.call;
  state.sailing=!leaving;
+ state.third=state.sailing&&!!state.pilotThird;
  state.x=destination.x;state.z=destination.z;
  if(leaving){
   delete state.vessel;
@@ -1271,8 +1276,8 @@ function saveOptions(){
 }
 function options(fromHome=false){
  if(!fromHome)save();
- panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, V troca a câmera, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>Em terceira pessoa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
- for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância 3ª pessoa','distance',1.55,5,.05],['Altura da câmera','cameraHeight',.05,1.8,.05]]){
+ panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, M abre o mapa do arquipélago, V troca a câmera ao pilotar, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>A exploração é em primeira pessoa. Ao pilotar, toque em 1ª ou 3ª para mudar a vista. Na câmera externa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
+ for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
   const line=document.createElement('p');line.innerHTML=name+' <input type="range" min="'+low+'" max="'+high+'" step="'+step+'" value="'+settings[key]+'"> <output>'+settings[key]+'</output>';
   line.querySelector('input').oninput=e=>{settings[key]=+e.target.value;line.lastChild.textContent=e.target.value;resize()};
   $('panel').appendChild(line);
@@ -1303,12 +1308,15 @@ function centerView(){
  orbit.active=false;orbit.yaw=0;orbit.pitch=0;
 }
 $('orbit').onclick=()=>{
- if(!state.third)return;
+ if(!state.sailing||!state.third)return;
  if(orbit.active)centerView();
  else orbit.active=true;
  hud();
 };
-$('camera').onclick=()=>{centerView();state.third=!state.third;hud()};
+$('camera').onclick=()=>{
+ if(!state.sailing||motion.transfer)return;
+ centerView();state.pilotThird=state.third=!state.third;hud();save();
+};
 $('act').onclick=interact;
 
 function turn(dx,dy){
@@ -1556,7 +1564,8 @@ function hud(){
  const g=target();
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
  if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<div>'+frameRate+' FPS · '+canvas.width+' × '+canvas.height+'</div>');
- $('orbit').hidden=!state.third;
+ $('camera').hidden=!state.sailing||!!motion.transfer;
+ $('orbit').hidden=!state.sailing||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
  $('camera').textContent=state.third?'3ª':'1ª';
  $('goal').innerHTML='<small>'+g.area+'</small><br>'+g.task;
@@ -1625,18 +1634,58 @@ function kneeJoint(hip,ankle){
  const half=hypot(...sub(ankle,hip))*.5;
  return sub(mix(hip,ankle,.5),mul(bend,sqrt(max(.0004,.445**2-half**2))));
 }
-function glove(wrist,direction,side){
- const palm=add(wrist,mul(direction,.058));
- oval(palm,[.05,.043,.059],neoprene,8,8);
- for(let i=0;i<4;i++){
-  const base=add(palm,[(i-1.5)*.021,0,0]);
-  const tip=add(base,mul(direction,.112-.012*abs(i-1)));
-  const knuckle=mix(base,tip,.64);
-  tip[1]-=.016;
-  rod(base,knuckle,.014,.012,rubber,8,5);
-  rod(knuckle,tip,.012,.009,neoprene,8,5);
+// Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
+function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false){
+ const start=cursor,trim=suitColors[(state.look||basicLook).trim];
+ const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
+ const fabric=neoprene;
+ oval([0,0,.05],[.05,.032,.069],fabric,8,10);
+ rod([0,0,-.021],[0,0,.018],.042,.039,rubber,8,8);
+ rod([0,0,-.014],[0,0,-.008],.043,.043,trim,8,8);
+ if(detail){
+  oval([0,.024,.054],[.038,.009,.031],metal,8,8);
+  for(let sign of [-1,1])rod([sign*.027,.029,.036],[sign*.012,.034,.058],.002,.002,trim,8,5);
  }
- rod(palm,add(palm,[-side*.069,-.024,.044]),.021,.014,rubber,8,6);
+ for(let i=0;i<4;i++){
+  const x=side*(i-1.5)*.021;
+  const size=[.084,.093,.086,.07][i],bend=curl*(.93+.055*i);
+  let a=[x,.002,.091-.004*abs(i-1)];
+  if(detail)oval([x,.017,a[2]],[.011,.009,.014],metal,8,6);
+  for(let j=0;j<3;j++){
+   const angle=bend*[.34,1.38,2.15][j]-.08;
+   const l=size*[.46,.32,.22][j];
+   const b=add(a,[x*.115*(1-curl),-l*sin(angle),l*cos(angle)]);
+   const radius=.012-j*.0012-(i===3?.001:0);
+   rod(a,b,radius,radius-.0008,j===1?fabric:rubber,8,detail?7:5);
+   if(detail&&j===2)oval(b,[.008,.009,.009],rubber,8,6);
+   a=b;
+  }
+ }
+ const thumb=[-side*.034,-.009,.035];
+ const joint=[-side*(.072-.018*curl),-.014-.026*curl,.071];
+ const pad=[-side*(.081-.06*curl),-.021-.04*curl,.109];
+ rod(thumb,joint,.022,.016,fabric,8,7);
+ rod(joint,pad,.016,.012,rubber,8,7);
+ oval(pad,[.012,.012,.014],rubber,8,6);
+ for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
+  const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
+  for(let j=0;j<3;j++)vertices[k+j]=r[j]*x+u[j]*y+f[j]*z+(k===i?wrist[j]:0);
+ }
+}
+function wristPAC(arm,wrist){
+ const p=add(mix(arm,wrist,.8),[0,.048,0]);
+ const at=(x,y,z)=>add(p,[x,.94*y+.342*z,.94*z-.342*y]);
+ rod(mix(arm,wrist,.61),mix(arm,wrist,.89),.055,.049,rubber,8,12);
+ rod(at(0,-.015,0),at(0,.012,0),.048,.046,metal,0,16);
+ rod(at(0,.012,0),at(0,.014,0),.042,.041,rubber,8,16);
+ const level=clamp(state.oxygen/100,0,1);
+ for(let j=0;j<12;j++){
+  const a=(j-5.5)*.44;
+  rod(at(.029*sin(a),.015,.029*cos(a)),at(.036*sin(a),.015,.036*cos(a)),.0023,.0023,j<Math.ceil(level*12)?(level<.25?amber:aqua):metal,4,5);
+ }
+ const nav=(state.zone===0&&state.pin)||target();
+ const theta=atan2(nav.x-state.x,state.z-nav.z)-state.yaw;
+ rod(at(0,.016,0),at(.022*sin(theta),.016,.022*cos(theta)),.005,.001,amber,4,6);
 }
 const skinTones=[[.89,.64,.48],[.71,.424,.266],[.48,.26,.15],[.31,.15,.096]];
 const hairColors=[[.047,.038,.043],[.167,.077,.046],[.63,.39,.16],[.32,.117,.061]];
@@ -1876,7 +1925,7 @@ function diver(){
   oval(elbow,[.061,.063,.061],rubber,8,8);
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
-  glove(wrist,unit(sub(wrist,elbow)),side);
+  glove(wrist,s.sailing?[0,.14,1]:unit(sub(wrist,elbow)),side,s.sailing?1.36:.32+.2*m.run);
  }
  // Tilt about the chest when swimming, around the hips while walking.
  const pivot=.94+.69*swim;
@@ -1901,7 +1950,14 @@ function helmHands(){
   const hand=helmGrip(side,motion.rudder);
   const elbow=world([side*.292,1.135,.17]),wrist=world(add(hand,[0,.005,-.061]));
   limb(elbow,wrist,.064,.041);
-  glove(wrist,unit(sub(wrist,elbow)),side);
+  const start=cursor;
+  glove([0,0,0],[0,.14,1],side,1.36,[1,0,0],true);
+  for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
+   const x=vertices[k],z=vertices[k+2];
+   vertices[k]=x*cy+z*sy+(k===i?wrist[0]:0);
+   vertices[k+1]+=k===i?wrist[1]:0;
+   vertices[k+2]=x*sy-z*cy+(k===i?wrist[2]:0);
+  }
   if(side<0)rod(mix(elbow,wrist,.75),mix(elbow,wrist,.87),.055,.055,aqua,4);
  }
 }
@@ -1914,15 +1970,12 @@ function firstPersonHands(){
   const reach=side>0?sin(PI*m.reach/.42):0;
   const sway=m.pace*sin(m.phase)*side;
   const arm=[side*.29,-.32,.16];
-  const wrist=mix([side*(.235-.15*reach),-.278+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
+  const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
     [side*(.265+.12*sin(stroke)),-.16+.05*cos(stroke),.44+.19*cos(stroke)],m.dive);
   limb(arm,wrist,.071,.042);
-  glove(wrist,unit([-.18*side,.08+.27*reach,1]),side);
-  if(side<0){
-   const pac=add(mix(arm,wrist,.76),[0,.048,0]);
-   rod(add(pac,[0,-.01,0]),add(pac,[0,.018,0]),.049,.05,metal,0,12);
-   rod(add(pac,[0,.018,0]),add(pac,[0,.02,0]),.039,.039,aqua,4,12);
-  }
+  const curl=(.42+.32*m.run)*(1-m.dive)*(1-reach)+.09+.5*(side>0&&m.reach>0&&m.reach<.21?sin(TAU*m.reach/.42):0);
+  glove(wrist,[-.18*side,.08+.27*reach,1],side,curl,[1,0,0],true);
+  if(side<0)wristPAC(arm,wrist);
  }
  for(let i=start;i<cursor;i+=10){
   for(let k=i;k<=i+3;k+=3){
