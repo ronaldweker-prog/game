@@ -62,6 +62,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - E ou botão contextual ao olhar para a horta abre o painel. Cada colheita fornece dois frutos e uma fibra. Comer um fruto recupera até 15 de vida e 30 de fôlego. Valores de balanceamento propostos para este módulo.
 - Simulação local com DOM substituído verificou encaixe, cancelamento, seca, chuva, descanso, troca de região, salvamento, interação, consumo e prevenção de colheita duplicada. Renderização OpenGL ES da prévia e dos frutos maduros. Pendentes navegador, POCO, processamento de alimentos, distribuição de água e agricultura das demais regiões.
 
+### Cozinha de campo e provisões
+
+- A cozinha ocupa uma lateral livre do abrigo por uma fibra e uma liga. Acesse pela mochila ou olhando para a bancada. Dois frutos rendem uma ração após 30 segundos no calendário do jogo. A luz muda de âmbar para turquesa quando o preparo termina. Cada cozinha armazena uma porção por vez.
+- Frutos e rações compartilham os 16 espaços do baú com os materiais. Em terra, o personagem leva a comida à boca. A ração recupera até 30 de vida e 60 de fôlego e reduz pela metade o custo de correr por 90 segundos sem acumular efeitos. Valores propostos para balanceamento.
+- Simulação local confirmou encaixe sem sobrepor a horta, recarga durante o preparo, proteção contra duplicação, consumo, custo de corrida e transferências em baú antigo. Regressões de campanha, movimento, frota e agricultura passaram. Renderizações OpenGL ES da bancada e dos gestos. Pendentes validação de toque, desempenho no POCO, receitas adicionais e abastecimento de água potável.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

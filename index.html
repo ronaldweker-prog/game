@@ -765,7 +765,7 @@ function weatherPanel(){
   button('Descansar até as 7h',()=>{
    const dawn=secondsPerDay*7/24;
    state.calendar+=((dawn-state.calendar%secondsPerDay+secondsPerDay)%secondsPerDay)||secondsPerDay;
-   tendAll();state.hp=100;state.stamina=100;save();play();
+   tendAll(at);state.hp=100;state.stamina=100;save();play();
   });
  }
  button('Voltar',inventory);
@@ -1082,24 +1082,29 @@ function collectMaterial(id){
  // Only the visual gesture is transient. Reloading during it cannot duplicate loot.
  state.loot.push(id);
  if(type)state.alloy++;else state.fiber++;
+ motion.meal=null;
  motion.pickup={type,origin:[x,floorAt(x,z)+.55,z]};
  motion.reach=.42;
  chime(type?665:510,.22);save();
  toast(type?'Liga +1':'Fibra +1');
  return true;
 }
+const cargoTypes=[['fiber','fibra'],['alloy','liga'],['fruit','fruto'],['rations','ração']];
+function cargoCount(box){
+ return box.fiber+box.alloy+(box.fruit||0)+(box.rations||0);
+}
 function cargoPanel(boat){
  const box=boat.cargo;
- const used=box.fiber+box.alloy;
- panel('Baú de convés','<p>'+used+' / 16 espaços · Mochila com '+state.fiber+' fibras e '+state.alloy+' ligas</p>');
- for(const [kind,label] of [['fiber','fibra'],['alloy','liga']]){
-  $('panel').insertAdjacentHTML('beforeend','<p>No baú · '+label+' × '+box[kind]+'</p>');
+ const used=cargoCount(box);
+ panel('Baú de convés','<p>'+used+' / 16 espaços</p>');
+ for(const [kind,label] of cargoTypes){
+  $('panel').insertAdjacentHTML('beforeend','<p>'+label+' · Baú '+(box[kind]||0)+' · Mochila '+(state[kind]||0)+'</p>');
   for(const deposit of [true,false]){
    const from=deposit?state:box,to=deposit?box:state;
-   const blocked=()=>from[kind]<1||(deposit&&box.fiber+box.alloy>=16);
+   const blocked=()=>!(from[kind]>=1)||(deposit&&cargoCount(box)>=16);
    button((deposit?'Guardar ':'Retirar ')+label,()=>{
     if(blocked()||nearRaft()!==boat)return;
-    from[kind]--;to[kind]++;save();cargoPanel(boat);
+    from[kind]--;to[kind]=(to[kind]||0)+1;save();cargoPanel(boat);
    }).disabled=blocked();
   }
  }
@@ -1118,7 +1123,7 @@ function deckChest(x,z,cargo){
   rod([x+u,.56,z+1.254],[x+u,.715,z+1.254],.029,.029,ceramic,0,6);
   rod([x+u,.595,z+1.279],[x+u,.647,z+1.279],.016,.016,amber,4,6);
  }
- const fill=(cargo.fiber+cargo.alloy)/16;
+ const fill=cargoCount(cargo)/16;
  rod([x-.8,.925,z+.96],[x-.46,.925,z+.96],.019,.019,rubber,8,6);
  if(fill)rod([x-.77,.7,z+1.244],[x-.77+.28*fill,.7,z+1.244],.014,.014,fill===1?amber:aqua,4,6);
  if(fill)rod([x-.8,.93,z+.96],[x-.8+.34*fill,.93,z+.96],.019,.019,fill===1?amber:aqua,4,6);
@@ -1132,11 +1137,13 @@ function interact(){
  if(!goal.ready){
   const home=facingGarden();
   if(home)return gardenPanel(home);
+  const kitchen=facingGarden('kitchen');
+  if(kitchen)return kitchenPanel(kitchen);
   if(nearRaft())return changeCrew();
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
  if(!goal.ready){toast('Siga o marcador dourado');return}
- motion.pickup=null;motion.reach=.42;chime(554);
+ motion.meal=null;motion.pickup=null;motion.reach=.42;chime(554);
  if(state.free)return exchange();
  if(state.stage===1){
   if(goal.id<0)return;
@@ -1173,8 +1180,9 @@ function localBed(home,side){
  const [x,z]=sitePoint(home,side*1.32,0);
  return {kind:'Horta',x,z,heading:home.heading||0,side};
 }
-function bedSite(){
+function moduleSite(){
  const home=draft.home,b=localBed(home,draft.side);
+ b.kind=draft.kind;
  const w=.31,l=1.13;
  let low=Infinity,high=-Infinity,reason='';
  for(const u of [-w,0,w])for(const v of [-l,0,l]){
@@ -1183,7 +1191,8 @@ function bedSite(){
  }
  if(low<.1||high-low>1.1)reason='Solo irregular';
  if(!underRoof(home)||state.sailing||state.zone!==0)reason='Entre no abrigo';
- else if(home.bed)reason='Horta já instalada';
+ else if(b.kind==='Horta'?home.bed:home.kitchen)reason=b.kind+' já instalada';
+ else if(home.bed?.side===b.side||home.kitchen?.side===b.side)reason='Lado ocupado';
  else if(state.fiber<1||state.alloy<1)reason='Faltam materiais';
  if(!reason){
   for(const v of [-.9,-.45,0,.45,.9]){
@@ -1194,8 +1203,8 @@ function bedSite(){
  }
  return {b,w,l,high,reason};
 }
-function bedSupports(home){
- const b=localBed(home,home.bed.side);
+function moduleSupports(home,part){
+ const b=localBed(home,part.side);
  for(const v of [-.9,-.45,0,.45,.9]){
   const [x,z]=sitePoint(b,0,v),y=floorAt(x,z);
   block(x,z,.3,y-.15,y+1.86);
@@ -1218,16 +1227,20 @@ function tend(g){
  g.tick=now;
  return before!==bedStage(g)||water!==floor(g.water/15);
 }
-function tendAll(){
+function tendAll(previous=floor(state.calendar)-1){
  let changed=false;
- for(const b of state.builds)if(b.bed&&tend(b.bed))changed=true;
+ for(const b of state.builds){
+  if(b.bed&&tend(b.bed))changed=true;
+  const end=b.kitchen?.readyAt;
+  if(end!=null&&end>previous&&end<=state.calendar)changed=true;
+ }
  if(changed&&state.zone===0)rebuildShelters();
 }
-function facingGarden(){
+function facingGarden(part='bed'){
  if(state.zone!==0||state.sailing||motion.transfer||state.pitch>.28)return null;
  for(const home of state.builds){
-  if(!home.bed||!underRoof(home))continue;
-  const bed=localBed(home,home.bed.side),dx=bed.x-state.x,dz=bed.z-state.z;
+  if(!home[part]||!underRoof(home))continue;
+  const bed=localBed(home,home[part].side),dx=bed.x-state.x,dz=bed.z-state.z;
   if(dx*sin(state.yaw)-dz*cos(state.yaw)>.67*hypot(dx,dz))return home;
  }
  return null;
@@ -1252,10 +1265,76 @@ function gardenMenu(home){
  }
  button('Encaixar horta • 1 fibra + 1 liga',()=>{
   draft={kind:'Horta',home,side:1};
-  if(bedSite().reason)draft.side=-1;
+  if(moduleSite().reason)draft.side=-1;
   play();
  }).disabled=state.fiber<1||state.alloy<1||!!motion.transfer;
 }
+function cookingStatus(k){
+ if(k.readyAt==null)return 'Livre';
+ return state.calendar>=k.readyAt?'Pronta':'Preparando';
+}
+function kitchenPanel(home){
+ const k=home.kitchen;
+ const accessible=()=>state.zone===0&&!state.sailing&&underRoof(home)&&home.kitchen===k;
+ if(!k||!accessible())return play();
+ const status=cookingStatus(k);
+ const message=status==='Livre'?'Use dois frutos para preparar uma ração em 30 segundos de jogo.':status==='Pronta'?'A ração está pronta para levar.':'Faltam '+Math.ceil(k.readyAt-state.calendar)+' s. Volte ao jogo para continuar o preparo.';
+ panel('Cozinha de campo','<p>'+message+'</p><p>Uma ração recupera 30 de vida e 60 de fôlego e reduz pela metade o esforço da corrida por 90 segundos. O efeito não se acumula.</p>');
+ if(status==='Livre')button('Preparar ração • 2 frutos',()=>{
+  if(!accessible()||k.readyAt!=null||!(state.fruit>=2))return;
+  state.fruit-=2;k.readyAt=state.calendar+30;
+  save();rebuildShelters();play();toast('Cozinha ligada • 30 s');
+ },true).disabled=!(state.fruit>=2);
+ if(status==='Pronta')button('Recolher ração',()=>{
+  if(!accessible()||cookingStatus(k)!=='Pronta')return;
+  delete k.readyAt;state.rations=(state.rations||0)+1;
+  save();rebuildShelters();play();toast('Ração guardada na mochila');
+ },true);
+ button('Voltar à mochila',inventory);
+}
+function kitchenMenu(home){
+ if(home.kitchen){
+  button('Cozinha · '+cookingStatus(home.kitchen),()=>kitchenPanel(home));
+  return;
+ }
+ button('Encaixar cozinha • 1 fibra + 1 liga',()=>{
+  draft={kind:'Cozinha',home,side:-1};
+  if(moduleSite().reason)draft.side=1;
+  play();
+ }).disabled=state.fiber<1||state.alloy<1||!!motion.transfer;
+}
+function drawKitchen(home){
+ const k=home.kitchen,s=k.side,b=localBed(home,s),status=cookingStatus(k);
+ const at=(u,y,v)=>{const p=sitePoint(b,u*s,v);return [p[0],y,p[1]]};
+ const link=(a,d,r,col,m=0)=>rod(a,d,r,r,col,m,9);
+ let high=-Infinity;
+ for(const u of [-.31,0,.31])for(const v of [-1.13,0,1.13])high=max(high,floorAt(...sitePoint(b,u,v)));
+ const y=high+.79;
+ for(const sign of [-1,1]){
+  for(const end of [-1,1]){
+   const u=sign*.24,v=end*.94;
+   link(at(u,floorAt(...sitePoint(b,u*s,v))-.1,v),at(u,y,v),.044,metal);
+   link(at(u,y-.32,v),at(u,y-.08,v-end*.26),.021,metal);
+  }
+  link(at(.27*sign,y-.03,-1.05),at(.27*sign,y-.03,1.05),.055,ceramic);
+  link(at(-.27,y-.03,sign*1.05),at(.27,y-.03,sign*1.05),.055,ceramic);
+ }
+ quad(at(-.27,y,-1.05),at(-.27,y,1.05),at(.27,y,1.05),at(.27,y,-1.05),metal,0,[0,1,0]);
+ const lamp=status==='Pronta'?aqua:status==='Livre'?rubber:amber;
+ link(at(-.314,y-.023,-.19),at(-.314,y-.023,.19),.018,lamp,4);
+ link(at(0,y,0),at(0,y+.054,0),.229,rubber);
+ link(at(0,y+.055,0),at(0,y+.073,0),.209,lamp,4);
+ rod(at(0,y+.074,0),at(0,y+.34,0),.172,.208,ceramic,0,16);
+ link(at(0,y+.34,0),at(0,y+.354,0),.221,metal);
+ oval(at(0,y+.354,0),[.208,.055,.208],metal,0,12);
+ link(at(0,y+.396,0),at(0,y+.437,0),.055,rubber);
+ for(const sign of [-1,1]){
+  link(at(0,y+.29,.18*sign),at(0,y+.29,.292*sign),.028,rubber);
+  link(at(0,y,.72*sign),at(0,y+.208,.72*sign),.112,ceramic);
+  link(at(0,y+.208,.72*sign),at(0,y+.24,.72*sign),.115,sign>0?aqua:amber,8);
+ }
+}
+
 function drawGarden(home,eave){
  const g=home.bed,b=localBed(home,g.side),s=g.side;
  const at=(x,y,z)=>{const p=sitePoint(b,x,z);return [p[0],y,p[1]]};
@@ -1300,7 +1379,7 @@ function drawGarden(home,eave){
 }
 
 function locateSite(){
- if(draft.kind==='Horta')return bedSite();
+ if(draft.home)return moduleSite();
  const {kind,angle}=draft,land=kind==='Abrigo';
  const d=land?4.3:3.65;
  const x=state.x+sin(state.yaw)*d,z=state.z-cos(state.yaw)*d;
@@ -1334,10 +1413,11 @@ function finishSite(confirm){
  if(confirm){
   const {b,reason}=locateSite();
   if(reason){toast(reason);return}
-  if(b.kind==='Horta'){
+  if(draft.home){
    state.fiber--;state.alloy--;
-   draft.home.bed={side:b.side,water:0,growth:0,tick:floor(state.calendar)};
-   bedSupports(draft.home);rebuildShelters();
+   if(b.kind==='Horta')draft.home.bed={side:b.side,water:0,growth:0,tick:floor(state.calendar)};
+   else draft.home.kitchen={side:b.side};
+   moduleSupports(draft.home,b);rebuildShelters();
   }else{
    state.fiber-=2;state.alloy--;state.builds.push(b);
   }
@@ -1348,13 +1428,13 @@ function finishSite(confirm){
 }
 function rotateSite(){
  if(!draft)return;
- if(draft.kind==='Horta')draft.side*=-1;
+ if(draft.home)draft.side*=-1;
  else draft.angle=(draft.angle+PI/12)%TAU;
  nextAnimation=0;hud();
 }
 function previewSite(){
  const {b,w,l,high,reason}=locateSite();
- const land=b.kind==='Abrigo',garden=b.kind==='Horta',base=land?high+.06:garden?high+.79:.42;
+ const land=b.kind==='Abrigo',garden=!!draft.home,base=land?high+.06:garden?high+.79:.42;
  const color=reason?[1,.19,.09]:aqua;
  function line(u,v,h,U,V,H){
   const [x,z]=sitePoint(b,u,v),[X,Z]=sitePoint(b,U,V);
@@ -1382,7 +1462,8 @@ function previewSite(){
  else if(!garden)line(0,-.6,0,0,-.48,1.15);
 }
 function registerPosts(b){
- if(b.bed)bedSupports(b);
+ if(b.bed)moduleSupports(b,b.bed);
+ if(b.kitchen)moduleSupports(b,b.kitchen);
  for(const u of [-1.65,1.65])for(const v of [-1.9,1.9]){
   const [x,z]=sitePoint(b,u,v),y=floorAt(x,z);
   block(x,z,.085,y-.3,y+3.6);
@@ -1399,6 +1480,7 @@ function fieldShelter(b){
  for(const u of [-1.86,0,1.86])for(const v of [-2.12,0,2.12])high=max(high,floorAt(...sitePoint(b,u,v)));
  const eave=high+2.16,ridge=eave+.55;
  if(b.bed)drawGarden(b,eave);
+ if(b.kitchen)drawKitchen(b);
  const pipe=(a,c,r,col,mat=0)=>rod(a,c,r,r,col,mat,7);
  for(const s of [-1,1]){
   const edge=s*1.86;
@@ -1425,9 +1507,14 @@ function fieldShelter(b){
 
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
+ if(state.rations>0)button('Comer ração ('+state.rations+') • vigor por 90 s',()=>{
+  if(!state.rations||state.vigorUntil>state.calendar)return;
+  state.rations--;state.hp=min(100,state.hp+30);state.stamina=min(100,state.stamina+60);
+  state.vigorUntil=state.calendar+90;eatGesture(true);save();play();
+ }).disabled=state.vigorUntil>state.calendar;
  if(state.fruit>0)button('Comer fruto ('+state.fruit+') • +15 vida, +30 fôlego',()=>{
   if(state.fruit<1||state.hp>=100&&state.stamina>=100)return;
-  state.fruit--;state.hp=min(100,state.hp+15);state.stamina=min(100,state.stamina+30);save();play();
+  state.fruit--;state.hp=min(100,state.hp+15);state.stamina=min(100,state.stamina+30);eatGesture(false);save();play();
  }).disabled=state.hp>=100&&state.stamina>=100;
  if(state.zone===0)button('Mapa e frota · M',chart,true);
  button('Clima · '+skyClock(),weatherPanel);
@@ -1440,7 +1527,7 @@ function inventory(){
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
-  if(home&&!state.sailing)gardenMenu(home);
+  if(home&&!state.sailing){gardenMenu(home);kitchenMenu(home)}
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -1616,7 +1703,7 @@ function align(){
 function choice(){
  panel('O último sinal','<p>Lia aguarda sua decisão. Para onde vão as memórias?</p>');
  ['Transmitir às colônias','Devolver ao oceano'].forEach((label,i)=>button(label,()=>{
-  state.ending=i;state.zone=0;state.clock=i?195:0;state.calendar=secondsPerDay*(floor(state.calendar/secondsPerDay)+1)+(i?420:150);tendAll();state.sailing=false;respawn();makeWorld();save();
+  state.ending=i;state.zone=0;state.clock=i?195:0;state.calendar=secondsPerDay*(floor(state.calendar/secondsPerDay)+1)+(i?420:150);tendAll(0);state.sailing=false;respawn();makeWorld();save();
   scene(...endings[i],finale);
  },i===0));
 }
@@ -1749,7 +1836,7 @@ const pulse=()=>((state.clock%6)/6)*32;
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -1832,6 +1919,7 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
  m.air=approach(m.air,air?1:0,20,dt);
  m.dive=approach(m.dive,swimming?1:0,6,dt);
  m.land=approach(m.land,0,11,dt);
+ if(m.meal&&(m.meal.elapsed+=dt)>=.95)m.meal=null;
  m.reach=max(0,m.reach-dt);
  if(!m.reach)m.pickup=null;
  const stepping=!swimming&&!air&&!raft;
@@ -1878,7 +1966,7 @@ function update(dt){
  const low=key('KeyC')&&!key('Space')&&!swimming&&!state.sailing;
  motion.crouch=approach(motion.crouch,low?1:0,10,dt);
  const running=!low&&sprint&&intensity>.1&&!state.windDown&&!swimming&&!state.sailing;
- state.stamina=clamp(state.stamina+dt*(running?-8:6),0,100);
+ state.stamina=clamp(state.stamina+dt*(running?(state.vigorUntil>state.calendar?-4:-8):6),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
  const oldX=state.x,oldZ=state.z;
@@ -1935,6 +2023,7 @@ function update(dt){
 function hud(){
  const g=target();
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
+ if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
  if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<div>'+frameRate+' FPS · '+canvas.width+' × '+canvas.height+'</div>');
  $('camera').hidden=!state.sailing||!!motion.transfer;
  $('orbit').hidden=!state.sailing||!state.third||!!motion.transfer;
@@ -1948,9 +2037,10 @@ function hud(){
  const aboard=state.sailing;
  $('jump').hidden=aboard;
  const garden=!g.ready&&facingGarden();
- const id=!g.ready&&!garden&&!boat?nearbyMaterial():-1;
- $('act').hidden=!!motion.transfer||(!g.ready&&!boat&&!garden&&id<0);
- $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
+ const kitchen=!g.ready&&!garden&&facingGarden('kitchen');
+ const id=!g.ready&&!garden&&!boat&&!kitchen?nearbyMaterial():-1;
+ $('act').hidden=!!motion.transfer||(!g.ready&&!boat&&!garden&&!kitchen&&id<0);
+ $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -1963,9 +2053,9 @@ function hud(){
  if(draft){
   const {reason,b}=locateSite();
   $('act').hidden=$('pointer').hidden=true;
-  $('rotateSite').textContent=b.kind==='Horta'?'Trocar lado':'Girar';
+  $('rotateSite').textContent=draft.home?'Trocar lado':'Girar';
   $('placeSite').disabled=!!reason;
-  $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(b.kind==='Horta'?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
+  $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(draft.home?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
  }
  if(t>toastTimer)$('toast').hidden=true;
 }
@@ -2387,6 +2477,24 @@ function gatherPose(wrist,cam,reach){
  }else for(const k of [-1,0,1])rod(a,add(b,[k*len*.44,-abs(k)*len*.35,0]),.011*scale,.002*scale,aqua,4,5);
 }
 
+function eatGesture(packed){
+ if(state.sailing||swimming||motion.transfer)return;
+ motion.reach=0;motion.pickup=null;motion.meal={packed,elapsed:0};
+}
+function mealPose(wrist,meal){
+ const p=meal.elapsed/.95,lift=sin(PI*p)**2;
+ wrist[0]+=(.042-wrist[0])*lift;wrist[1]+=(-.128-wrist[1])*lift;wrist[2]+=(.097-wrist[2])*lift;
+ const portion=1-.6*clamp((p-.45)*10,0,1);
+ const at=(x,y,z)=>add(wrist,[x-.025,y,z+.117]);
+ if(meal.packed){
+  rod(at(0,-.063,0),at(0,.073*portion,0),.033,.035,metal,8,8);
+  rod(at(0,.073*portion,0),at(0,.141*portion,0),.031,.028,[.86,.46,.16],6,8);
+  rod(at(0,.004,0),at(0,.018,0),.036,.036,aqua,4,8);
+ }else{
+  oval(at(0,.021,0),[.046,.063*portion,.045],[.98,.26,.06],0,10);
+  if(p<.51)rod(at(0,.077,0),at(.008,.098,0),.005,.003,wood,6,5);
+ }
+}
 function firstPersonHands(){
  if(state.sailing&&!motion.transfer)return helmHands();
  const cam=camera(),{eye,right,up,forward}=cam,m=motion;
@@ -2398,11 +2506,13 @@ function firstPersonHands(){
   const arm=[side*.29,-.32,.16];
   const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
     [side*(.265+.12*sin(stroke)),-.16+.05*cos(stroke),.44+.19*cos(stroke)],m.dive);
-  if(side>0)gatherPose(wrist,cam,reach);
+  const eating=side>0&&m.meal&&!swimming;
+  if(eating)mealPose(wrist,m.meal);
+  else if(side>0)gatherPose(wrist,cam,reach);
   limb(arm,wrist,.071,.042);
   const curl=(.42+.32*m.run)*(1-m.dive)*(1-reach)+.09+.5*(side>0&&m.reach>0&&m.reach<.21?sin(TAU*m.reach/.42):0);
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
-  glove(wrist,[-.18*side,.08+.27*reach,1],side,gripping?1.3:curl,[1,0,0],true);
+  glove(wrist,[-.18*side,.08+.27*reach,1],side,eating?1.08:gripping?1.3:curl,[1,0,0],true);
   if(side<0)wristPAC(arm,wrist);
  }
  for(let i=start;i<cursor;i+=10){
