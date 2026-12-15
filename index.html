@@ -41,6 +41,10 @@ meter{width:76px;height:12px;margin-left:6px;vertical-align:middle;accent-color:
 #hud button:active{background:#2d9d99}
 .pc #stick,.pc #dive,.pc #jump{display:none}
 .pc #act{width:auto;height:auto;min-height:36px;border-radius:24px;right:50%;transform:translateX(50%);padding:8px 20px}
+#siteControls{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:6px}
+#siteControls button{min-height:48px;padding:7px 12px;font-size:14px}
+#siteControls button:disabled{opacity:.65}
+@media(max-width:540px){#siteControls{bottom:154px}#siteControls button{padding:7px 9px}}
 #film{border-block:9vh solid #01080e;display:flex;align-items:end;justify-content:center;text-align:center;background:linear-gradient(transparent 50%,#01111bdf);padding-bottom:4vh}
 #caption{width:min(80%,730px);font-size:clamp(16px,2vw,23px);line-height:1.5;text-shadow:0 2px 4px black}
 #skip{position:absolute;right:3%;top:3%}
@@ -65,7 +69,7 @@ h2{margin:0 0 12px}
 <div id="stats"></div><div id="goal"></div><div id="pointer"></div><div id="aim"></div>
 <div id="tools"><button hidden id="orbit" aria-label="Olhar em volta">◎</button><button id="camera" aria-label="Câmera">1ª</button><button id="bag" aria-label="Mochila e construção"><svg width="22" height="24" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="19" rx="5"/><path d="M8 5V2h8v3M6 22v-8h12v8M9 10h6"/></svg></button><button id="pause" aria-label="Pausar">Ⅱ</button></div>
 <div id="stick"><div id="nub"></div></div>
-<button id="act">Usar</button><button id="jump" aria-label="Pular ou subir">↑</button><button id="dive" aria-label="Mergulhar">↓</button><div id="toast" hidden></div></div>
+<div hidden id="siteControls"><button id="rotateSite">Girar</button><button class="main" id="placeSite">Confirmar</button><button id="cancelSite">Cancelar</button></div><button id="act">Usar</button><button id="jump" aria-label="Pular ou subir">↑</button><button id="dive" aria-label="Mergulhar">↓</button><div id="toast" hidden></div></div>
 <div id="film" hidden><div id="caption"></div><button id="skip">Pular cena</button></div>
 <div id="overlay" hidden><article id="panel"></article></div>
 <script>
@@ -284,7 +288,7 @@ function quad(a,b,c,d,col,m=0,n){
  tri(a,b,c,col,m,n);tri(a,c,d,col,m,n);
 }
 function buffer(){return {id:gl.createBuffer(),count:0}}
-const portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
+const shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
 function precipitation(){
  const oldSeed=seed;
  seed=4762;
@@ -303,7 +307,7 @@ function upload(batch){
  batch.count=cursor/10;cursor=0;
 }
 // Group nearby triangles and skip patches outside the viewing frustum.
-function spatialUpload(){
+function spatialUpload(batch=scenery){
  const tiles=new Map();
  for(let offset=0;offset<cursor;offset+=30){
   const key=floor(vertices[offset]/14)*1024+floor(vertices[offset+2]/14);
@@ -325,9 +329,9 @@ function spatialUpload(){
    }
   }
   patches.push({first:start/10,count:(index-start)/10,x:(minX+maxX)/2,y:(minY+maxY)/2,z:(minZ+maxZ)/2,
-   radius:hypot(maxX-minX,maxY-minY,maxZ-minZ)*.5+.32,sky:start===0});
+   radius:hypot(maxX-minX,maxY-minY,maxZ-minZ)*.5+.32,sky:batch===scenery&&start===0});
  }
- vertices.set(sorted);scenery.patches=patches;upload(scenery);
+ vertices.set(sorted);batch.patches=patches;upload(batch);
 }
 function draw(batch,cam){
  gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
@@ -606,8 +610,12 @@ function makeWorld(){
   relay(0,-14,4.3);
  }
  spatialUpload();
- if(zone===0)grid(150,3,true);
+ if(zone===0){
+  for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
+  grid(150,3,true);
+ }
  upload(ocean);
+ rebuildShelters();
 }
 
 const ports=[
@@ -684,6 +692,7 @@ function release(){
  $('nub').style.transform='';$('stick').style.left='';$('stick').style.top='';
 }
 function screen(next){
+ if(next!=='game')draft=null;
  mode=next;release();
  for(const [id,kind] of [['hud','game'],['film','film'],['cover','home'],['overlay','panel']])$(id).hidden=next!==kind;
  if(next!=='game'&&document.pointerLockElement)document.exitPointerLock();
@@ -733,7 +742,7 @@ function sheltered(){
  if(state.zone!==0)return false;
  return state.builds.some(b=>{
   const dx=state.x-b.x,dz=state.z-b.z;
-  if(b.kind==='Abrigo')return abs(dx)<1.65&&abs(dz)<2;
+  if(b.kind==='Abrigo')return underRoof(b);
   if(b.kind!=='Jangada'||b.tier!==2)return false;
   const c=cos(b.heading||0),s=sin(b.heading||0);
   return abs(dx*c+dz*s)<2.9&&abs(dz*c-dx*s)<2;
@@ -1009,6 +1018,7 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
+ draft=null;
  state.third=false;
  delete state.call;
  centerView();resetMotion();
@@ -1116,6 +1126,7 @@ function deckChest(x,z,cargo){
 
 function interact(){
  if(mode!=='game')return;
+ if(draft)return finishSite(true);
  let goal=target();
  if(motion.transfer)return;
  if(!goal.ready&&nearRaft())return changeCrew();
@@ -1142,6 +1153,125 @@ function button(label,run,primary=false){
  if(primary)b.className='main';
  $('panel').appendChild(b);return b;
 }
+// A draft never belongs to the save. Placement is recomputed on confirmation.
+let draft=null;
+function sitePoint(b,u,v){
+ const a=b.heading||0;
+ return [b.x+cos(a)*u-sin(a)*v,b.z+sin(a)*u+cos(a)*v];
+}
+function underRoof(b){
+ if(b.kind!=='Abrigo')return false;
+ const dx=state.x-b.x,dz=state.z-b.z,a=b.heading||0;
+ return abs(dx*cos(a)+dz*sin(a))<1.65&&abs(dz*cos(a)-dx*sin(a))<2;
+}
+function locateSite(){
+ const {kind,angle}=draft,land=kind==='Abrigo';
+ const d=land?4.3:3.65;
+ const x=state.x+sin(state.yaw)*d,z=state.z-cos(state.yaw)*d;
+ const b={kind,x,z,heading:state.yaw+angle};
+ const w=land?1.86:beam[0],l=land?2.12:lengthZ[0];
+ let low=Infinity,high=-Infinity,reason='';
+ for(const u of [-w,0,w])for(const v of [-l,0,l]){
+  const p=sitePoint(b,u,v),h=floorAt(...p);
+  if(hypot(...p)>=89.8)reason='Fora do arquipélago';
+  low=min(low,h);high=max(high,h);
+ }
+ if(land&&low<.15)reason='Procure terra firme';
+ else if(land&&high-low>1.45)reason='Terreno muito inclinado';
+ else if(!land&&high>-.12)reason='Procure água mais funda';
+ if(!reason)for(const other of state.builds){
+  if(overlapHull(x,z,b.heading,w+.1,l+.1,other)>0){reason='Espaço ocupado';break}
+ }
+ if(!reason)for(const o of obstacles){
+  if(abs(o.x-x)>o.radius+4||abs(o.z-z)>o.radius+4||o.high<(land?low:-.42))continue;
+  const dx=o.x-x,dz=o.z-z,c=cos(b.heading),s=sin(b.heading);
+  if(hypot(max(0,abs(dx*c+dz*s)-w),max(0,abs(dz*c-dx*s)-l))<o.radius+.08){
+   reason='Há um obstáculo';break;
+  }
+ }
+ if(state.fiber<2||state.alloy<1)reason='Faltam materiais';
+ if(state.sailing||motion.transfer||state.zone!==0||state.y<-.4)reason='Volte à superfície fora do barco';
+ return {b,w,l,high,reason};
+}
+function finishSite(confirm){
+ if(!draft)return;
+ if(confirm){
+  const {b,reason}=locateSite();
+  if(reason){toast(reason);return}
+  state.fiber-=2;state.alloy--;state.builds.push(b);
+  if(b.kind==='Abrigo'){registerPosts(b);rebuildShelters()}
+  save();chime(390);toast(b.kind+' concluído');
+ }
+ draft=null;nextAnimation=0;hud();
+}
+function rotateSite(){
+ if(!draft)return;
+ draft.angle=(draft.angle+PI/12)%TAU;nextAnimation=0;hud();
+}
+function previewSite(){
+ const {b,w,l,high,reason}=locateSite();
+ const land=b.kind==='Abrigo',base=land?high+.06:.42;
+ const color=reason?[1,.19,.09]:aqua;
+ function line(u,v,h,U,V,H){
+  const [x,z]=sitePoint(b,u,v),[X,Z]=sitePoint(b,U,V);
+  rod([x,base+h,z],[X,base+H,Z],.021,.021,color,4,5);
+ }
+ for(const sign of [-1,1]){
+  line(sign*w,-l,0,sign*w,l,0);
+  line(-w,sign*l,0,w,sign*l,0);
+  line(0,-l*.87,.03,sign*.5,-l*.46,.03);
+  if(land){
+   line(sign*w,-l,2.1,sign*w,l,2.1);
+   for(const k of [-1,1]){
+    const p=sitePoint(b,sign*w,k*l);
+    line(sign*w,k*l,floorAt(...p)-base,sign*w,k*l,2.1);
+    line(sign*w,k*l,2.1,0,k*l,2.65);
+   }
+  }
+ }
+ if(land)line(0,-l,2.65,0,l,2.65);
+ else line(0,-.6,0,0,-.48,1.15);
+}
+function registerPosts(b){
+ for(const u of [-1.65,1.65])for(const v of [-1.9,1.9]){
+  const [x,z]=sitePoint(b,u,v),y=floorAt(x,z);
+  block(x,z,.085,y-.3,y+3.6);
+ }
+}
+// Rebuild only when placing a shelter or loading a zone, never in the actor loop.
+function rebuildShelters(){
+ if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo')fieldShelter(b);
+ spatialUpload(shelters);
+}
+function fieldShelter(b){
+ const at=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]};
+ let high=-Infinity;
+ for(const u of [-1.86,0,1.86])for(const v of [-2.12,0,2.12])high=max(high,floorAt(...sitePoint(b,u,v)));
+ const eave=high+2.16,ridge=eave+.55;
+ const pipe=(a,c,r,col,mat=0)=>rod(a,c,r,r,col,mat,7);
+ for(const s of [-1,1]){
+  const edge=s*1.86;
+  for(const k of [-1,1]){
+   const u=s*1.65,v=k*1.9,y=floorAt(...sitePoint(b,u,v));
+   pipe(at(u,y-.22,v),at(u,eave+.055,v),.081,wood,6);
+   pipe(at(u,y-.04,v),at(u,y+.22,v),.103,metal);
+   pipe(at(u,eave-.22,v),at(u,eave-.16,v),.09,amber,4);
+   pipe(at(u,eave-.45,v),at(s*1.22,eave+.13,v),.046,wood,6);
+  }
+  pipe(at(edge,eave,-2.12),at(edge,eave,2.12),.052,wood,6);
+  for(let i=0;i<6;i++){
+   const a=(i-3)*.7067,d=a+.7067;
+   const col=i===0||i===5?[.72,.35,.12]:[.14,.37,.38];
+   quad(at(0,ridge,a),at(0,ridge,d),at(edge,eave,d),at(edge,eave,a),col,8,[s*.284*cos(b.heading||0),.959,s*.284*sin(b.heading||0)]);
+   pipe(at(0,ridge,a),at(edge,eave,a),.017,rubber,8);
+  }
+  pipe(at(0,ridge,2.12),at(edge,eave,2.12),.026,metal);
+ }
+ pipe(at(0,ridge,-2.14),at(0,ridge,2.14),.056,metal);
+ pipe(at(0,ridge-.27,0),at(0,ridge,0),.021,metal);
+ pipe(at(0,ridge-.4,0),at(0,ridge-.27,0),.089,[1,.76,.39],4);
+}
+
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
  if(state.zone===0)button('Mapa e frota · M',chart,true);
@@ -1166,12 +1296,8 @@ function inventory(){
    if(!collectMaterial(nearbyMaterial()))toast('Aproxime-se a pé e olhe para o material');
   });
   for(let kind of ['Abrigo','Jangada'])button(kind+' • 2 fibras + 1 liga',()=>{
-   const x=state.x+sin(state.yaw)*3,z=state.z-cos(state.yaw)*3;
-   play();
-   if(kind==='Abrigo'?height(x,z)<.3:height(x,z)>-.25)return toast(kind==='Abrigo'?'Olhe para terra firme':'Olhe para o mar na beira da praia');
-   if(kind==='Jangada'&&!clearHull(null,x,z,state.yaw,0,true))return toast('Escolha um espaço livre entre embarcações');
-   state.fiber-=2;state.alloy--;state.builds.push({kind,x,z,heading:state.yaw});save();toast(kind+' construído');
-  }).disabled=state.fiber<2||state.alloy<1;
+   draft={kind,angle:0};play();
+  }).disabled=state.fiber<2||state.alloy<1||state.sailing||!!motion.transfer;
   const raft=nearRaft();
   if(raft&&raft.cargo)button('Abrir baú de convés',()=>cargoPanel(raft));
   else if(raft)button('Instalar baú • 1 fibra',()=>{
@@ -1210,7 +1336,7 @@ const beam=[1.56,2.48,3.16],lengthZ=[2.04,3.28,3.28];
 function overlapHull(x,z,yaw,w,l,b){
  const dx=x-b.x,dz=z-b.z;
  const angle=b.heading||0,tier=b.tier||0;
- const u=beam[tier],v=lengthZ[tier];
+ const u=b.kind==='Abrigo'?1.86:beam[tier],v=b.kind==='Abrigo'?2.12:lengthZ[tier];
  const c=cos(yaw),s=sin(yaw),a=cos(angle),h=sin(angle);
  const parallel=abs(c*a+s*h),across=abs(c*h-s*a);
  return min(w+u*parallel+v*across-abs(dx*c+dz*s),
@@ -1396,6 +1522,9 @@ $('camera').onclick=()=>{
  centerView();state.pilotThird=state.third=!state.third;hud();save();
 };
 $('act').onclick=interact;
+$('placeSite').onclick=()=>finishSite(true);
+$('cancelSite').onclick=()=>finishSite(false);
+$('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
  if(orbit.active){
@@ -1440,6 +1569,11 @@ window.onkeydown=e=>{
  if(mode==='film'&&['Space','Escape','Enter'].includes(e.code)){e.preventDefault();skip();return}
  if(mode!=='game')return;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+ if(draft){
+  if(e.code==='KeyQ')return rotateSite();
+  if(e.code==='Escape')return finishSite(false);
+  if(e.code==='KeyR')return;
+ }
  keys.add(e.code);
  if(e.code==='KeyE')interact();
  if(e.code==='Tab'||e.code==='KeyI'){e.preventDefault();inventory()}
@@ -1627,7 +1761,7 @@ function update(dt){
  animateMotion(oldX,oldZ,ground,raft,dt);
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
- if(state.zone===0&&state.builds.some(b=>b.kind==='Abrigo'&&hypot(state.x-b.x,state.z-b.z)<2))state.hp=min(100,state.hp+dt*15);
+ if(state.zone===0&&state.builds.some(underRoof))state.hp=min(100,state.hp+dt*15);
  if(state.stage===8){
   const range=hypot(state.x,state.z+14),cycle=floor(state.clock/6);
   if(abs(pulse()-range)<.91&&state.hit!==cycle&&state.y<ground+.48){
@@ -1665,6 +1799,13 @@ function hud(){
  $('pointer').style.left=clamp(50+angle*52*innerHeight/innerWidth,10,90)+'%';
  $('pointer').textContent=(abs(angle)>.63?(angle>0?'▶ ':'◀ '):'◇ ')+(pin?'Marca '+Math.ceil(hypot(pin.x-state.x,pin.z-state.z)):Math.ceil(g.dist))+' m'+(!pin&&g.y<state.y-4?' ↓':'');
  $('pointer').hidden=!pin&&g.ready;
+ $('siteControls').hidden=!draft;
+ if(draft){
+  const {reason,b}=locateSite();
+  $('act').hidden=$('pointer').hidden=true;
+  $('placeSite').disabled=!!reason;
+  $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':'Q gira · E confirma · Esc cancela'));
+ }
  if(t>toastTimer)$('toast').hidden=true;
 }
 function manta(x,y,z,size){
@@ -2121,18 +2262,8 @@ function actors(){
     rod([x+.18,y+.5,z],[x+.21,y+.57,z],.26,.26,amber,4);
    }else for(let k=-1;k<=1;k++)rod([x,y-.12,z],[x+k*.32,y+.94-abs(k)*.26,z+.12],.14,.02,aqua,4,5);
   }
-  for(const b of s.builds){
-   const {x,z}=b;
-   if(b.kind==='Jangada'){
-    drawRaft(b);
-   }else{
-    const y=height(x,z);
-    for(let sign of [-1,1]){
-     for(let d of [-1,1])rod([x+sign*2,y-.65,z+d*2],[x,y+3,z+d*2],.11,.11,wood);
-     quad([x,y+3,z-2],[x,y+3,z+2],[x+sign*2,y,z+2],[x+sign*2,y,z-2],[.69,.4,.17],6,[.5*sign,.7,0]);
-    }
-   }
-  }
+  for(const b of s.builds)if(b.kind==='Jangada')drawRaft(b);
+  if(draft&&mode==='game')previewSite();
   if(s.y<1||s.stage===4){
    manta(8*sin(t*.36),-3+cos(t*.5),-33+cos(t*.36)*3,1.35);
    for(let i=0;i<20;i++){
@@ -2169,7 +2300,7 @@ function actors(){
  }
  if(mode==='game'){
   const g=target();
-  if(!g.ready)oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
+  if(!draft&&!g.ready)oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
   if(s.third&&!motion.closeView)diver();else if(!s.third)firstPersonHands();
  }
  upload(moving);
@@ -2302,6 +2433,7 @@ function frame(now){
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,innerWidth<innerHeight?1.03:1.34);
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
  draw(scenery,cam);
+ if(shelters.count)draw(shelters,cam);
  const pose=mode+(state.third?(motion.closeView?'close':'body'):'hands');
  if(now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
   actors();nextAnimation=now+33;lastZone=state.zone;previousPose=pose;

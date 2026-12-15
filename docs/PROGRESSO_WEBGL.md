@@ -50,6 +50,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Cada embarcação aceita um baú de 16 unidades por uma fibra. Transferências individuais de liga e fibra persistem por barco. Uma faixa luminosa indica a ocupação.
 - Simulação local confirmou alcance, obstáculo, orientação, coleta dos dois materiais, bloqueio de duplicação, limite do baú, retirada, recarga e separação da carga. Regressões de campanha e frota passaram. Renderizações OpenGL ES da ferramenta, amostras e baú. Pendentes validação por toque no POCO, desempenho e contato físico preciso. A animação aproxima a amostra na tela e não simula física de objetos soltos.
 
+### Oficina · construção na superfície
+
+- Prévia de abrigo e jangada acompanha a posição e a direção do jogador. Botões de toque ou Q para girar 15°, E para confirmar, Esc para cancelar. O jogo verifica materiais, inclinação, profundidade, limites da região, obstáculos e sobreposição antes de descontar os recursos. A prévia não entra no save.
+- Abrigo com pilares sólidos, tecido segmentado, travessas, sapatas e luminária. A orientação determina a área de proteção e cura. Geometria estática por região com descarte fora da vista, separada dos objetos animados.
+- Simulação local confirmou rotação, cancelamento sem custo, recusa de sobreposição, construção de jangada, recarga, colisão com pilar, proteção e troca de região. Verificados os dois finais e regressões de frota e coleta. Renderizações OpenGL ES da prévia e do abrigo. Pendentes encaixes modulares, interiores, iluminação local, multitoque real e medição de desempenho no POCO.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
