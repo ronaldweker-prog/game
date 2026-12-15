@@ -772,6 +772,102 @@ function portGoal(){
  const dist=hypot(state.x-p.x,state.z-p.z,state.y-y);
  return {area:p.name,task:contract?'Entregue '+contract.cargo:'Chegue ao entreposto',label:'Negociar',id,x:p.x,z:p.z,y,dist,ready:dist<4.6};
 }
+// Surface chart uses the collision terrain, sampled once while the PAC is open.
+let coast='';
+function coastMap(){
+ if(coast)return coast;
+ const rows=['','','',''];
+ for(let z=-89;z<90;z+=2)for(let x=-89;x<90;x+=2){
+  if(hypot(x,z)>90)continue;
+  const y=floorAt(x,z);
+  if(y>-7)rows[y< -2?0:y<0?1:y<4?2:3]+='M'+(x-1)+' '+(z-1)+'h2v2h-2Z';
+ }
+ coast=rows.map((d,i)=>'<path fill="'+['#104967','#187484','#547e59','#96ac72'][i]+'" d="'+d+'"/>').join('');
+ return coast;
+}
+function chart(){
+ if(state.zone!==0)return;
+ const s=state,g=target();
+ const dot=(p,color,r)=>'<circle cx="'+p.x+'" cy="'+p.z+'" r="'+r+'" stroke="#05202d" stroke-width=".7" fill="'+color+'"/>';
+ let map='<svg id="chart" viewBox="-96 -96 192 192" style="display:block;margin:auto;width:min(100%,48dvh);cursor:crosshair" aria-label="Mapa do arquipélago"><circle r="90" fill="#082e48"/>'+coastMap();
+ for(let k=-60;k<=60;k+=20){
+  const v=Math.sqrt(8100-k*k);
+  map+='<path stroke="#c0fff63b" stroke-width=".35" d="M'+k+' '+(-v)+'V'+v+'M'+(-v)+' '+k+'H'+v+'"/>';
+ }
+ map+='<text y="-90" text-anchor="middle" fill="white" font-size="6">N</text>';
+ if(s.free)ports.forEach(p=>map+=dot(p,'#e9fff3',2));
+ s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
+ map+=dot(g,'#fae56b',2.7);
+ if(s.pin)map+='<path stroke="#ff88bc" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
+ map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
+ panel('PAC • Arquipélago',map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos. Grade de 20 m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
+ const el=$('chart');
+ el.onclick=e=>{
+  const r=el.getBoundingClientRect();
+  const x=Math.round((e.clientX-r.left)*192/r.width-96),z=Math.round((e.clientY-r.top)*192/r.height-96);
+  if(hypot(x,z)<90){s.pin={x,z};save();play()}
+ };
+ if(s.pin)button('Remover marca',()=>{delete s.pin;save();chart()});
+ button('Continuar',play,true);
+ if(s.free)button('Rotas e contratos',logbook);
+ s.builds.forEach((b,i)=>{
+  if(b.kind!=='Jangada')return;
+  const distance=hypot(b.x-s.x,b.z-s.z);
+  $('panel').insertAdjacentHTML('beforeend','<p>'+['Jangada','Catamarã','Base navegável'][b.tier||0]+' #'+(i+1)+' · '+Math.ceil(distance)+' m · Casco '+integrity(b)+'%'+(b.tier?' · Carga '+floor(b.charge??100)+'%':'')+'</p>');
+  if(distance<3.9&&integrity(b)<100)button('Reparar 40% • 1 liga',()=>{
+   if(s.alloy<1||integrity(b)>=100)return;
+   s.alloy--;b.hull=min(100,integrity(b)+40);save();chart();
+  }).disabled=s.alloy<1;
+  if(!b.tier||s.sailing||motion.transfer)return;
+  if(s.call?.id===i)button('Cancelar chamada',()=>{delete s.call;save();chart()});
+  else if(distance>3.7&&!s.call)button('Chamar até aqui',()=>{
+   s.call={id:i,x:s.x,z:s.z};save();play();
+  });
+ });
+ button('Voltar ao PAC',inventory);
+}
+const integrity=b=>b.hull??100;
+function damageHull(b,speed){
+ if(speed<=3||!integrity(b))return;
+ const loss=Math.ceil((speed-3)*4);
+ b.hull=max(0,integrity(b)-loss);
+ toast('Impacto • Casco '+b.hull+'% · Repare no mapa do PAC');save();
+}
+function endCall(reason){
+ delete state.call;toast('PAC • '+reason);save();
+}
+// Short-range rendezvous. Stop before an obstruction instead of teleporting.
+function channelOpen(x,z,yaw,tier){
+ if(keelDepth(x,z,yaw,tier)<.1)return false;
+ const c=cos(yaw),s=sin(yaw);
+ for(const side of [-beam[tier],0,beam[tier]]){
+  for(let i=-2;i<=2;i++){
+   const along=i*lengthZ[tier]/2;
+   if(floorAt(x+c*side-s*along,z+s*side+c*along)>-.1)return false;
+  }
+ }
+ return true;
+}
+function rendezvous(dt,weather){
+ const job=state.call,b=state.builds[job.id];
+ if(state.zone!==0||state.sailing||b?.kind!=='Jangada'||!b.tier)return endCall('Chamada encerrada');
+ if(weather>.74)return endCall('Chamada suspensa pela tempestade');
+ if(integrity(b)<30)return endCall('Repare o casco antes da chamada');
+ const dx=job.x-b.x,dz=job.z-b.z,d=hypot(dx,dz);
+ const stop=b.tier===2?3.78:3.6;
+ if(d<=stop+.001)return endCall('Embarcação no ponto de encontro');
+ const step=min(d-stop,dt*4*(1-weather*.5)*integrity(b)/100);
+ if((b.charge??100)<step*.6)return endCall('Carga insuficiente · pilote para recarregar');
+ const heading=b.heading||0,delta=atan2(dx,-dz)-heading;
+ const yaw=heading+clamp(atan2(sin(delta),cos(delta)),-dt,dt);
+ const move=abs(atan2(sin(delta),cos(delta)))<=dt?step:0;
+ const x=b.x+move*dx/d,z=b.z+move*dz/d;
+ if(!clearHull(b,x,z,yaw,b.tier,true)||!channelOpen(x,z,yaw,b.tier))return endCall('Rota bloqueada ou água rasa');
+ for(const o of obstacles)if(o.solid&&o.low<3&&o.high>0&&hypot(x-o.x,z-o.z)<o.radius+hypot(beam[b.tier],lengthZ[b.tier]))return endCall('Obstáculo na rota');
+ if(hypot(x-state.x,z-state.z)<stop-.01)return endCall('Embarcação próxima');
+ b.x=x;b.z=z;b.heading=yaw;b.charge=max(0,(b.charge??100)-move*.6);
+}
+
 function logbook(){
  const m=state.economy;
  panel('Rotas de navegação','<p>'+m.credits+' créditos • '+m.deliveries+' entregas</p>');
@@ -909,6 +1005,7 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
+ delete state.call;
  centerView();resetMotion();
  [state.x,state.z]=spawns[state.zone];
  state.y=floorAt(state.x,state.z)+1.68;
@@ -974,6 +1071,7 @@ function button(label,run,primary=false){
 }
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
+ if(state.zone===0)button('Mapa e frota · M',chart,true);
  button('Clima · '+skyClock(),weatherPanel);
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
  button('Personalizar tripulante',characterMenu);
@@ -1076,6 +1174,7 @@ function changeCrew(){
  const origin=[state.x,state.y,state.z];
  resetMotion();centerView();velocity=0;
  motion.transfer={origin,elapsed:0};
+ delete state.call;
  state.sailing=!leaving;
  state.x=destination.x;state.z=destination.z;
  if(leaving){
@@ -1105,7 +1204,8 @@ function bodyOrigin(){
 function navigate(boat,strafe,ahead,weather,dt){
  const m=motion;
  const tier=boat.tier||0;
- const maxSpeed=(8+tier*3)*(1-weather*(tier ? .12:.37));
+ if(tier)boat.charge=min(100,(boat.charge??100)+abs(m.throttle)*dt*.35);
+ const maxSpeed=(.22+.78*integrity(boat)/100)*(8+tier*3)*(1-weather*(tier ? .12:.37));
  const targetSpeed=clamp(ahead,-.45,1)*maxSpeed;
  const reversing=m.throttle*targetSpeed<0;
  m.throttle=approach(m.throttle,targetSpeed,reversing?3.7:targetSpeed===0?2.35:1.55,dt);
@@ -1257,6 +1357,7 @@ window.onkeydown=e=>{
  keys.add(e.code);
  if(e.code==='KeyE')interact();
  if(e.code==='Tab'||e.code==='KeyI'){e.preventDefault();inventory()}
+ if(e.code==='KeyM')chart();
  if(e.code==='KeyF')toggleLamp();
  if(e.code==='KeyR')changeCrew();
  if(e.code==='KeyB')$('orbit').click();
@@ -1385,6 +1486,10 @@ function update(dt){
   state.economy.regen+=dt;
   if(state.economy.regen%75<dt&&state.loot.length)state.loot.shift();
  }
+ if(state.call)rendezvous(dt,weather);
+ if(state.pin&&state.zone===0&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2){
+  delete state.pin;save();toast('PAC • Ponto alcançado');
+ }
  let strafe=axisX+key('KeyD')-key('KeyA'),ahead=axisY+key('KeyW')-key('KeyS');
  const intensity=hypot(strafe,ahead);
  if(state.stamina<1)state.windDown=true;
@@ -1405,7 +1510,9 @@ function update(dt){
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}
- }else if(raft){motion.throttle=0;motion.vx=motion.vz=0}
+ }else if(raft){
+  if(allowed[state.zone])damageHull(raft,abs(motion.throttle));
+  motion.throttle=0;motion.vx=motion.vz=0}
  const ground=floorAt(state.x,state.z)+1.68;
  const previousGround=floorAt(oldX,oldZ)+1.68;
  if(!swimming&&!raft&&state.y<=previousGround+.015&&velocity<=0&&abs(ground-previousGround)<.24){
@@ -1461,12 +1568,14 @@ function hud(){
  $('jump').hidden=aboard;
  $('act').hidden=!!motion.transfer||(!g.ready&&!boat);
  $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:aboard?'Descer':'Embarcar');
- if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h</small><br>'+g.task;
- let angle=atan2(g.x-state.x,state.z-g.z)-state.yaw-orbit.yaw;
+ if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
+ const pin=state.zone===0&&state.pin;
+ const nav=pin||g;
+ let angle=atan2(nav.x-state.x,state.z-nav.z)-state.yaw-orbit.yaw;
  angle=atan2(sin(angle),cos(angle));
  $('pointer').style.left=clamp(50+angle*52*innerHeight/innerWidth,10,90)+'%';
- $('pointer').textContent=(abs(angle)>.63?(angle>0?'▶ ':'◀ '):'◇ ')+Math.ceil(g.dist)+' m'+(g.y<state.y-4?' ↓':'');
- $('pointer').hidden=g.ready;
+ $('pointer').textContent=(abs(angle)>.63?(angle>0?'▶ ':'◀ '):'◇ ')+(pin?'Marca '+Math.ceil(hypot(pin.x-state.x,pin.z-state.z)):Math.ceil(g.dist))+' m'+(!pin&&g.y<state.y-4?' ↓':'');
+ $('pointer').hidden=!pin&&g.ready;
  if(t>toastTimer)$('toast').hidden=true;
 }
 function manta(x,y,z,size){

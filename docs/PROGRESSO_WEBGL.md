@@ -32,6 +32,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Em terceira pessoa, cada bota gira pelo tornozelo conforme a diferença de altura entre calcanhar e ponta. A inclinação diminui ao levantar o pé, saltar ou nadar e fica desativada no convés e nas transferências.
 - Simulação local em 832 posições da primeira varredura, com 817 inclinações acima de 0,01 rad em módulo. Conferidos limites, peso zero, vértices finitos, regressões de campanha e pilotagem e renderização da ilha em OpenGL ES. Faltam inclinação lateral, degraus e avaliação em movimento no aparelho.
 
+### PAC · mapa de superfície e frota
+
+- No arquipélago, tecla M ou Mapa e frota no relógio. Relevo amostrado, jogador, objetivo, barcos, abrigos, portos no modo livre e marca persistente na bússola sem trocar a missão.
+- Catamarã e base navegável atendem a uma chamada em linha reta ao ponto solicitado. Verificam carga, casco, tempestade, profundidade, obstáculos e outros barcos. Pilotagem manual recarrega. Impactos fortes em baixios e outros cascos reduzem integridade e velocidade. Reparo próximo com liga. Saves antigos começam com casco e carga cheios.
+- Simulação local com DOM substituído confirmou marca, aproximação dos dois modelos, interrupções, impacto com dano salvo, reparo e regressões da campanha. Pendentes navegador, POCO, desvio automático, chamada de nave aérea, danos por componente e resgates completos.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
