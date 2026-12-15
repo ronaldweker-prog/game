@@ -74,6 +74,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Cantis ocupam espaço nos baús. Beber em terra recupera 40 de fôlego e dobra a recuperação por 60 segundos, com gesto em primeira pessoa. Valores de balanceamento propostos. Os saves antigos podem instalar o equipamento sem conversão.
 - Simulação local confirmou seca, fila de tratamento, recarga durante a dessalinização, produção em outra região, limite de estoque, irrigação, acesso pela mira, consumo, recuperação e transferência de cantis. Regressões de campanha, frota e agricultura passaram. Imagens OpenGL ES do aparelho e do cantil. Pendentes saneamento de comunidades, reúso, tratamento de contaminação, validação no navegador e no POCO.
 
+### Peso e mergulho em primeira pessoa
+
+- O shader atualiza a posição das mãos com a câmera mesmo nos quadros que reutilizam a malha. Ombros e punhos acompanham aceleração, frenagem, giro, corrida, salto e pouso. O controle Balanço da câmera vai de zero a um.
+- A entrada na água conserva o arco do salto e amortece a queda. Ritmo e amplitude das braçadas respondem à velocidade horizontal e vertical. A expiração libera até 12 bolhas por ciclo, que sobem no mundo sem acompanhar o giro da câmera.
+- Simulação local com DOM substituído verificou entrada na água a 60 Hz, transição repouso/nado vertical, giro entre atualizações da malha, persistência do balanço zero e regressões de campanha, pés, frota e abrigo. Shaders compilados e cenas de corrida, repouso, mergulho e leme renderizadas em OpenGL ES. Pendem navegador real, multitoque e custo no POCO, especialmente durante o mergulho.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

@@ -100,6 +100,16 @@ out vec3 P,N,C;
 flat out int M;
 void main(){
  P=pos;N=norm;C=tint;M=int(mat);
+ // View-space arms follow the current camera even between animation uploads.
+ if(M>=16){
+  M-=16;
+  mat3 basis=mat3(right,up,forward);
+  P=eye+basis*pos;
+  N=basis*norm;
+  gl_Position=vec4(pos.x*zoom/aspect,pos.y*zoom,pos.z*1.00032-.12002,pos.z);
+  return;
+ }
+ if(M==10)P+=(right*norm.x+up*norm.y)*norm.z;
  if(M==3) P.x+=(.075+storm*.17)*sin(time*1.6+P.x*.8+P.z)*max(0.,norm.y);
  if(M==2){
   float swell=sin(P.x*.37+P.z*.24+time*1.8);
@@ -163,6 +173,15 @@ void main(){
  float dist=M==5?260.:length(P-eye);
  bool wet=eye.y<-.12 && zone==0;
  vec3 c;float alpha=1.;
+ if(M==10){
+  float r=length(N.xy);
+  if(!wet || r>1. || P.y>-.04 || dist<.085)discard;
+  float rim=smoothstep(.56,.95,r);
+  float glint=1.-smoothstep(.04,.27,length(N.xy-vec2(-.32,.54)));
+  float opacity=(.055+.46*rim+.65*glint)*(1.-smoothstep(.86,1.,r));
+  color=vec4(mix(vec3(.19,.61,.72),vec3(.95,1.,1.),glint+.38*rim)*(.4+.6*light),opacity*C.x);
+  return;
+ }
  if(M==7){
   if(P.y<0. || dist<.8)discard;
   color=vec4(mix(vec3(.42,.62,.82),vec3(.9,.97,1.),light),storm*(zone==3?.93:.5)*(1.-smoothstep(5.,10.,dist)));
@@ -288,7 +307,7 @@ function quad(a,b,c,d,col,m=0,n){
  tri(a,b,c,col,m,n);tri(a,c,d,col,m,n);
 }
 function buffer(){return {id:gl.createBuffer(),count:0}}
-const shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
+const breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
 function precipitation(){
  const oldSeed=seed;
  seed=4762;
@@ -303,7 +322,7 @@ function precipitation(){
 }
 function upload(batch){
  gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
- gl.bufferData(gl.ARRAY_BUFFER,vertices.subarray(0,cursor),batch===moving?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);
+ gl.bufferData(gl.ARRAY_BUFFER,vertices.subarray(0,cursor),batch===moving||batch===breathBatch?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);
  batch.count=cursor/10;cursor=0;
 }
 // Group nearby triangles and skip patches outside the viewing frustum.
@@ -646,7 +665,7 @@ const fresh=()=>({calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:
 function read(key,fallback){
  try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}
 }
-const defaultControls={size:56,sensitivity:1,quality:.87,sound:true,distance:2.85,cameraHeight:.68};
+const defaultControls={bob:.65,size:56,sensitivity:1,quality:.87,sound:true,distance:2.85,cameraHeight:.68};
 let state=read('renascer.coral1',fresh()),settings={...defaultControls,...read('coral.options',{})};
 let saved=!!read('renascer.coral1',null),mode='home',t=0,filmTime=0,shot,afterFilm,toastTimer=0,warning=false;
 let velocity=0,swimming=false,selected=null,lastSave=0,cooldown=0;
@@ -1830,7 +1849,7 @@ function saveOptions(){
 function options(fromHome=false){
  if(!fromHome)save();
  panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, M abre o mapa do arquipélago, V troca a câmera ao pilotar, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>A exploração é em primeira pessoa. Ao pilotar, toque em 1ª ou 3ª para mudar a vista. Na câmera externa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
- for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
+ for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Balanço da câmera','bob',0,1,.05],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
   const line=document.createElement('p');line.innerHTML=name+' <input type="range" min="'+low+'" max="'+high+'" step="'+step+'" value="'+settings[key]+'"> <output>'+settings[key]+'</output>';
   line.querySelector('input').oninput=e=>{settings[key]=+e.target.value;line.lastChild.textContent=e.target.value;resize()};
   $('panel').appendChild(line);
@@ -1881,8 +1900,13 @@ function turn(dx,dy){
   orbit.pitch=clamp(orbit.pitch-dy*.004*settings.sensitivity,-1.32-state.pitch,1.12-state.pitch);
   return;
  }
- state.yaw+=dx*.004*settings.sensitivity;
- state.pitch=clamp(state.pitch-dy*.004*settings.sensitivity,-1.35,1.26);
+ const yawStep=dx*.004*settings.sensitivity,oldPitch=state.pitch;
+ state.yaw+=yawStep;
+ state.pitch=clamp(oldPitch-dy*.004*settings.sensitivity,-1.35,1.26);
+ if(!state.sailing){
+  motion.lagX=clamp(motion.lagX-.052*yawStep,-.032,.032);
+  motion.lagY=clamp(motion.lagY-.045*(state.pitch-oldPitch),-.023,.023);
+ }
 }
 canvas.onpointerdown=e=>{
  if(mode!=='game')return;
@@ -1941,7 +1965,7 @@ const pulse=()=>((state.clock%6)/6)*32;
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -2016,6 +2040,45 @@ function stepContacts(dx,dz,speed,dt,grounded){
   foot.z=s.z+sy*lateral-cy*fore;
  }
 }
+// Bubbles detach at the regulator and continue rising when the diver turns.
+function exhale(dt){
+ const m=motion,s=state;
+ if(!swimming||s.y>=-.12||s.zone!==0){
+  m.bubbles.length=0;m.breath=.26;return;
+ }
+ m.breath-=dt*(1+.46*m.effort);
+ if(m.breath<=0&&s.oxygen>0){
+  m.breath=2.65;
+  const cy=cos(s.yaw),sy=sin(s.yaw);
+  const f=.29*cos(s.pitch)+.13*sin(s.pitch);
+  for(let i=0;i<12;i++){
+   const side=(i%2?1:-1)*(.115+.018*sin(i*3.1+t));
+   m.bubbles.push({x:s.x+cy*side+sy*f,y:s.y+.29*sin(s.pitch)-.13*cos(s.pitch),z:s.z+sy*side-cy*f,
+    dx:cy*side*.92+m.vx*.28,dz:sy*side*.92+m.vz*.28,age:-.043*i});
+  }
+ }
+ for(let i=m.bubbles.length-1;i>=0;i--){
+  const b=m.bubbles[i];b.age+=dt;
+  if(b.age<0)continue;
+  b.x+=dt*(b.dx+.055*sin(b.age*9+i));
+  b.z+=dt*(b.dz+.04*cos(b.age*7+i));
+  b.y+=dt*(.45+.06*(i%4)+b.age*.18);
+  if(b.age>=1.55||b.y>-.04)m.bubbles.splice(i,1);
+ }
+}
+function drawBreath(){
+ if(mode!=='game'||!motion.bubbles.length)return;
+ const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
+ for(const b of motion.bubbles){
+  if(b.age<=0)continue;
+  const size=(.005+.009*(.5+.5*sin(b.x*25+b.z*12)))*(1+.28*b.age);
+  const fade=clamp(min(b.age*13,(1.55-b.age)*3),0,1);
+  for(const [u,v] of corners)point([b.x,b.y,b.z],[u,v,size],[fade,0,0],10);
+ }
+ if(!cursor)return;
+ upload(breathBatch);
+ gl.enable(gl.BLEND);gl.depthMask(false);draw(breathBatch);gl.depthMask(true);gl.disable(gl.BLEND);
+}
 function animateMotion(oldX,oldZ,ground,raft,dt){
  const s=state,m=motion;
  const dx=s.x-oldX,dz=s.z-oldZ;
@@ -2029,9 +2092,19 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
  if(!m.reach)m.pickup=null;
  const stepping=!swimming&&!air&&!raft;
  m.pace=approach(m.pace,stepping?min(1,speed/2.1):0,14,dt);
- m.run=clamp((speed-2.2)/3.4,0,1);
+ m.run=approach(m.run,stepping?clamp((speed-2.2)/3.4,0,1):0,10,dt);
+ // Model the delayed response of the shoulders to changes in velocity.
+ const lateral=(dx*cos(s.yaw)+dz*sin(s.yaw))/dt;
+ const forward=(dx*sin(s.yaw)-dz*cos(s.yaw))/dt;
+ const damping=exp(-(swimming?5:9)*dt);
+ m.drift=clamp((m.drift+(m.sideSpeed-lateral)*.009)*damping,-.04,.04);
+ m.drag=clamp((m.drag+(m.forwardSpeed-forward)*.011)*damping,-.048,.048);
+ m.sideSpeed=lateral;m.forwardSpeed=forward;
+ m.lagX*=damping;m.lagY*=damping;
+ const effort=swimming?clamp(hypot(speed,m.vertical)/3.45,0,1):0;
+ m.effort=approach(m.effort,effort,5,dt);
  stepContacts(dx,dz,speed,dt,stepping);
- if(swimming)m.stroke=(m.stroke+dt*(2.1+speed*1.25))%TAU;
+ if(swimming)m.stroke=(m.stroke+dt*(1.25+4.55*m.effort))%TAU;
  if(distance>.0001){
   m.front=approach(m.front,(sin(s.yaw)*dx-cos(s.yaw)*dz)/distance,14,dt);
  }
@@ -2092,17 +2165,21 @@ function update(dt){
  if(!swimming&&!raft&&state.y<=previousGround+.015&&velocity<=0&&abs(ground-previousGround)<.24){
   state.y=ground;
  }
- swimming=state.zone===0&&ground<.5&&!raft;
+ // Finish the airborne arc before changing to buoyancy.
+ const deep=state.zone===0&&ground<.5&&!raft;
+ const entering=deep&&!swimming&&state.y<=.55;
+ swimming=deep&&(swimming||entering);
  if(swimming){
+  if(entering)motion.vertical=clamp(velocity*.52,-2.6,0);
   velocity=0;
   let vertical=key('Space')-(state.stage>=3?key('KeyC'):0);
-  if(!vertical&&state.y>.05)state.y=min(.44,state.y+dt*3);
+  if(!vertical&&state.y>.05)state.y=approach(state.y,.44,7,dt);
   motion.vertical=approach(motion.vertical,vertical*3.45,7,dt);
   state.y=clamp(state.y+motion.vertical*dt,ground,.51);
  }else if(raft){state.y=deckHeight(raft)+1.68;velocity=0}
  else{
   motion.vertical=0;
-  if(key('Space')&&!motion.jumpHeld&&state.y<=ground+.05&&velocity<=0)velocity=4.25;
+  if(!deep&&key('Space')&&!motion.jumpHeld&&state.y<=ground+.05&&velocity<=0)velocity=4.25;
   velocity-=dt*10.8;
   state.y=max(ground,state.y+velocity*dt);
   if(state.y<=ground){
@@ -2112,6 +2189,7 @@ function update(dt){
  }
  motion.jumpHeld=!!key('Space');
  animateMotion(oldX,oldZ,ground,raft,dt);
+ exhale(dt);
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
  if(state.zone===0&&state.builds.some(underRoof))state.hp=min(100,state.hp+dt*15);
@@ -2612,30 +2690,32 @@ function mealPose(wrist,meal){
 }
 function firstPersonHands(){
  if(state.sailing&&!motion.transfer)return helmHands();
- const cam=camera(),{eye,right,up,forward}=cam,m=motion;
+ const cam=camera(),m=motion;
  const start=cursor;
  for(const side of [-1,1]){
   const stroke=m.stroke+(side>0?PI:0);
   const reach=side>0?sin(PI*m.reach/.42):0;
-  const sway=m.pace*sin(m.phase)*side;
+  const sway=m.pace*sin(m.phase)*side*(1-m.air);
   const arm=[side*.29,-.32,.16];
   const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
-    [side*(.265+.12*sin(stroke)),-.16+.05*cos(stroke),.44+.19*cos(stroke)],m.dive);
+    [side*(.257+(.037+.089*m.effort)*sin(stroke)),
+     -.195+(.018+.054*m.effort)*cos(stroke)-.032*m.vertical/3.45,
+     .415+(.046+.147*m.effort)*cos(stroke)],m.dive);
+  const free=1-reach;
+  wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
+  wrist[1]+=(m.lagY-.48*m.land-.012*clamp(velocity,-3,3)+.038*m.air)*free;
+  wrist[2]+=(m.drag-.044*m.run+.036*m.air)*free;
   const eating=side>0&&m.meal&&!swimming;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0)gatherPose(wrist,cam,reach);
   limb(arm,wrist,.071,.042);
   const curl=(.42+.32*m.run)*(1-m.dive)*(1-reach)+.09+.5*(side>0&&m.reach>0&&m.reach<.21?sin(TAU*m.reach/.42):0);
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
-  glove(wrist,[-.18*side,.08+.27*reach,1],side,eating?1.08:gripping?1.3:curl,[1,0,0],true);
+  const sweep=m.dive*(.12+.33*m.effort);
+  glove(wrist,[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1],side,eating?1.08:gripping?1.3:curl,[1,0,0],true);
   if(side<0)wristPAC(arm,wrist);
  }
- for(let i=start;i<cursor;i+=10){
-  for(let k=i;k<=i+3;k+=3){
-   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
-   for(let j=0;j<3;j++)vertices[k+j]=right[j]*x+up[j]*y+forward[j]*z+(k===i?eye[j]:0);
-  }
- }
+ for(let i=start+9;i<cursor;i+=10)vertices[i]+=16;
 }
 function actors(){
  const s=state;
@@ -2754,7 +2834,12 @@ function camera(dt=0){
    forward=unit(sub(add(pivot,add(mul(direction,1.5),[0,-.18,0])),eye));
   }
  }else{
-  eye[1]+=.016*motion.pace*cos(2*motion.phase)-motion.land*.42+.004*sin(t*2.3);
+  const m=motion;
+  const walk=m.pace*(1-m.air)*(1-m.dive);
+  const lateral=.012*walk*sin(m.phase)*settings.bob;
+  eye[0]+=lateral*cos(s.yaw);eye[2]+=lateral*sin(s.yaw);
+  eye[1]+=settings.bob*((.016+.009*m.run)*walk*cos(2*m.phase)-m.land*.42+
+    .004*sin(t*2.3)+m.dive*(.007+.009*m.effort)*sin(m.stroke*2));
  }
  if(mode==='film'&&s.ending===1){
   eye=[-21+sin(t*.2)*3,3,25];forward=unit(sub([-17,.35,7],eye));
@@ -2826,6 +2911,7 @@ function frame(now){
  }
  draw(moving);
  if(ocean.count){gl.enable(gl.BLEND);draw(ocean);gl.disable(gl.BLEND)}
+ drawBreath();
  if(storm>.04&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
  }
