@@ -386,7 +386,7 @@ const obstacles=[];
 function block(x,z,radius,low,high,solid=true){
  obstacles.push({x,z,radius,low,high,solid});
 }
-function resolveObstacles(x,z){
+function resolveObstacles(x,z,slide=true){
  const head=state.y+.12-motion.crouch*.395;
  for(const o of obstacles){
   if(!o.solid||head<o.low||state.y-1.61>o.high)continue;
@@ -398,6 +398,7 @@ function resolveObstacles(x,z){
   // Saves made before the obstacle existed can load directly inside it.
   const nx=distance>.00001?dx/distance:1,nz=distance>.00001?dz/distance:0;
   x=o.x+nx*gap;z=o.z+nz*gap;
+  if(!slide)continue;
   const normalSpeed=min(0,motion.vx*nx+motion.vz*nz);
   motion.vx-=nx*normalSpeed;motion.vz-=nz*normalSpeed;
  }
@@ -731,8 +732,11 @@ function sheltered(){
  if(state.zone===1)return true;
  if(state.zone!==0)return false;
  return state.builds.some(b=>{
-  const dx=abs(state.x-b.x),dz=abs(state.z-b.z);
-  return b.kind==='Abrigo'?dx<1.65&&dz<2:b.tier===2&&dx<2.9&&dz<2;
+  const dx=state.x-b.x,dz=state.z-b.z;
+  if(b.kind==='Abrigo')return abs(dx)<1.65&&abs(dz)<2;
+  if(b.kind!=='Jangada'||b.tier!==2)return false;
+  const c=cos(b.heading||0),s=sin(b.heading||0);
+  return abs(dx*c+dz*s)<2.9&&abs(dz*c-dx*s)<2;
  });
 }
 function weatherPanel(){
@@ -832,7 +836,37 @@ function dockyard(raft){
  }
  button('Voltar',inventory);
 }
+function helmGrip(side,steer){
+ return [side*.235,1.22-side*.065*steer,.475+side*.055*steer];
+}
 function drawRaft(b){
+ const start=cursor,heading=b.heading||0;
+ const turn=state.sailing&&state.builds[state.vessel]===b?motion.rudder:0;
+ hull(b);
+ const hub=[b.x,1.57,b.z-.475];
+ rod([b.x,.3,b.z-.7],hub,.085,.054,metal);
+ rod([b.x,1.34,b.z-.57],hub,.074,.073,suitColors[(state.look||basicLook).trim]);
+ for(const side of [-1,1]){
+  const [x,y,z]=helmGrip(side,turn);
+  const tip=[b.x+x,.35+y,b.z-z];
+  rod(hub,tip,.027,.03,porcelain);
+  rod(mix(hub,tip,.66),mix(hub,tip,1.2),.042,.042,rubber);
+  const pole=[b.x+side*1.12,.35,b.z-1.6];
+  rod(pole,add(pole,[0,.71,0]),.037,.037,metal);
+  rod(add(pole,[0,.71,0]),add(pole,[0,.785,0]),.049,.049,side<0?amber:aqua,4);
+ }
+ const dy=deckHeight(b)-.35,cy=cos(heading),sy=sin(heading);
+ for(let i=start;i<cursor;i+=10){
+  const x=vertices[i]-b.x,z=vertices[i+2]-b.z;
+  vertices[i]=b.x+x*cy-z*sy;
+  vertices[i+1]+=dy;
+  vertices[i+2]=b.z+x*sy+z*cy;
+  const nx=vertices[i+3],nz=vertices[i+5];
+  vertices[i+3]=nx*cy-nz*sy;
+  vertices[i+5]=nx*sy+nz*cy;
+ }
+}
+function hull(b){
  const {x,z}=b;
  const tier=b.tier||0;
  const width=4+tier*2;
@@ -851,11 +885,19 @@ function drawRaft(b){
    }
   }
  }
- if(tier===2)quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
+ if(tier===2&&!(state.third&&state.sailing&&state.builds[state.vessel]===b))quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
 }
 
 function start(){
  beginAudio();
+ if(state.sailing){
+  const boat=nearRaft();
+  if(boat){
+   state.vessel=state.builds.indexOf(boat);
+   state.x=boat.x;state.z=boat.z;state.y=deckHeight(boat)+1.68;
+   boat.heading=state.yaw;
+  }else state.sailing=false;
+ }
  if(state.free)return play();
  if(state.ending>=0)return finale();
  if(saved)return state.stage===9?choice():play();
@@ -904,6 +946,8 @@ function target(){
 function interact(){
  if(mode!=='game')return;
  let goal=target();
+ if(motion.transfer)return;
+ if(!goal.ready&&nearRaft())return changeCrew();
  if(!goal.ready){toast('Siga o marcador dourado');return}
  motion.reach=.42;chime(554);
  if(state.free)return exchange();
@@ -949,11 +993,11 @@ function inventory(){
    const x=state.x+sin(state.yaw)*3,z=state.z-cos(state.yaw)*3;
    play();
    if(kind==='Abrigo'?height(x,z)<.3:height(x,z)>-.25)return toast(kind==='Abrigo'?'Olhe para terra firme':'Olhe para o mar na beira da praia');
-   state.fiber-=2;state.alloy--;state.builds.push({kind,x,z});save();toast(kind+' construído');
+   state.fiber-=2;state.alloy--;state.builds.push({kind,x,z,heading:state.yaw});save();toast(kind+' construído');
   }).disabled=state.fiber<2||state.alloy<1;
   const raft=nearRaft();
   if(raft&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
-  if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',()=>{state.sailing=!state.sailing;resetMotion();play()});
+  if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',changeCrew);
  }
  if(state.stage>0)button('Diário de Lia',()=>{
   panel('Registros recuperados',story.slice(0,state.stage).map(s=>'<small>'+s[5]+'</small><p>'+s[6]+'</p>').join(''));
@@ -961,7 +1005,106 @@ function inventory(){
  });
  button('Voltar',play);
 }
-function nearRaft(){return state.builds.find(b=>b.kind==='Jangada'&&hypot(b.x-state.x,b.z-state.z)<3.5)}
+function nearRaft(){
+ if(state.zone!==0)return null;
+ const active=state.builds[state.vessel];
+ if(state.sailing&&active?.kind==='Jangada')return active;
+ let closest=null,range=3.9;
+ for(const b of state.builds){
+  if(b.kind!=='Jangada')continue;
+  const distance=hypot(state.x-b.x,state.z-b.z);
+  if(distance<range){closest=b;range=distance}
+ }
+ return closest;
+}
+function deckHeight(boat){
+ const {x,z}=boat;
+ const depth=clamp(-floorAt(x,z)/4,0,1);
+ const swell=sin(x*.37+z*.24+t*1.8)*forecast(state.calendar,0)*.36;
+ return .35+.055*sin(x*.7+t)+.035*sin(z*1.2-t)+swell*depth*depth*(3-2*depth);
+}
+function landingPoint(boat){
+ const yaw=boat.heading||0;
+ let best=null;
+ for(const side of [1,-1,0]){
+  const distance=side?2.05+.68*(boat.tier||0):(boat.tier?3.84:2.64);
+  const a=yaw+(side?side*PI/2:PI);
+  const x=boat.x+sin(a)*distance,z=boat.z-cos(a)*distance;
+  const level=floorAt(x,z);
+  if(hypot(x,z)>=89.8||level>1.2)continue;
+  const [safeX,safeZ]=resolveObstacles(x,z,false);
+  if(hypot(x-safeX,z-safeZ)>.01)continue;
+  if(state.builds.some(b=>b!==boat&&b.kind==='Jangada'&&hypot(x-b.x,z-b.z)<2.2))continue;
+  if(!best||level>best.level)best={x,z,level};
+ }
+ return best;
+}
+function changeCrew(){
+ if(motion.transfer)return;
+ const boat=nearRaft();
+ if(!boat)return;
+ const leaving=state.sailing;
+ const destination=leaving?landingPoint(boat):boat;
+ if(leaving&&abs(motion.throttle)>1.2)return toast('Solte o acelerador para desembarcar');
+ if(!destination)return toast('Procure uma margem livre');
+ if(!leaving&&state.y<-.4)return toast('Suba à superfície para embarcar');
+ const origin=[state.x,state.y,state.z];
+ resetMotion();centerView();velocity=0;
+ motion.transfer={origin,elapsed:0};
+ state.sailing=!leaving;
+ state.x=destination.x;state.z=destination.z;
+ if(leaving){
+  delete state.vessel;
+  swimming=destination.level+1.68<.5;
+  state.y=swimming ? .44:destination.level+1.68;
+ }else{
+  state.vessel=state.builds.indexOf(boat);
+  swimming=false;
+  state.y=deckHeight(boat)+1.68;
+  state.yaw=boat.heading??state.yaw;
+  boat.heading=state.yaw;
+  state.pitch=-.48;
+ }
+ save();play();
+ toast(leaving?'Desembarque':'Avance ou recue e vire para os lados. Solte para frear.');
+}
+function bodyOrigin(){
+ const position=[state.x,state.y,state.z];
+ const transfer=motion.transfer;
+ if(!transfer)return position;
+ const p=clamp(transfer.elapsed/.78,0,1);
+ const center=mix(transfer.origin,position,p*p*(3-2*p));
+ center[1]+=.43*sin(PI*p);
+ return center;
+}
+function navigate(boat,strafe,ahead,weather,dt){
+ const m=motion;
+ const tier=boat.tier||0;
+ const maxSpeed=(8+tier*3)*(1-weather*(tier ? .12:.37));
+ const targetSpeed=clamp(ahead,-.45,1)*maxSpeed;
+ const reversing=m.throttle*targetSpeed<0;
+ m.throttle=approach(m.throttle,targetSpeed,reversing?3.7:targetSpeed===0?2.35:1.55,dt);
+ if(abs(m.throttle)<.02)m.throttle=0;
+ m.rudder=approach(m.rudder,clamp(strafe,-1,1),6,dt);
+ state.yaw+=m.rudder*(1.65-.21*tier)*dt;
+ boat.heading=state.yaw;
+ m.vx=sin(state.yaw)*m.throttle;
+ m.vz=-cos(state.yaw)*m.throttle;
+}
+function keelDepth(x,z,heading,tier){
+ const fore=1.83+.48*tier,side=1.22+.61*tier;
+ const dx=sin(heading)*fore,dz=-cos(heading)*fore;
+ const sx=cos(heading)*side,sz=sin(heading)*side;
+ return -max(floorAt(x,z),floorAt(x+dx,z+dz),floorAt(x-dx,z-dz),floorAt(x+sx,z+sz),floorAt(x-sx,z-sz));
+}
+function canSail(boat,x,z){
+ if(floorAt(x,z)>=0)return false;
+ const tier=boat.tier||0;
+ const depth=keelDepth(x,z,state.yaw,tier);
+ // A shallow launch or a legacy save must still be able to back into deeper water.
+ return depth>.06||depth>=keelDepth(boat.x,boat.z,state.yaw,tier)-.0001;
+}
+
 function align(){
  const signal=[2,0,1,2];
  let index=0;
@@ -1001,7 +1144,7 @@ function saveOptions(){
 }
 function options(fromHome=false){
  if(!fromHome)save();
- panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, V troca a câmera, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>Em terceira pessoa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
+ panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, V troca a câmera, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>Em terceira pessoa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
  for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância 3ª pessoa','distance',1.55,5,.05],['Altura da câmera','cameraHeight',.05,1.8,.05]]){
   const line=document.createElement('p');line.innerHTML=name+' <input type="range" min="'+low+'" max="'+high+'" step="'+step+'" value="'+settings[key]+'"> <output>'+settings[key]+'</output>';
   line.querySelector('input').oninput=e=>{settings[key]=+e.target.value;line.lastChild.textContent=e.target.value;resize()};
@@ -1088,6 +1231,7 @@ window.onkeydown=e=>{
  if(e.code==='KeyE')interact();
  if(e.code==='Tab'||e.code==='KeyI'){e.preventDefault();inventory()}
  if(e.code==='KeyF')toggleLamp();
+ if(e.code==='KeyR')changeCrew();
  if(e.code==='KeyB')$('orbit').click();
  if(e.code==='KeyV')$('camera').click();
  if(e.code==='Escape'||e.code==='KeyP')options();
@@ -1100,20 +1244,20 @@ const pulse=()=>((state.clock%6)/6)*32;
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
  return goal+(value-goal)*exp(-rate*dt);
 }
-function steer(strafe,ahead,intensity,running,raft,weather,dt){
+function steer(strafe,ahead,intensity,running,dt){
  const s=state,m=motion;
  const ground=floorAt(s.x,s.z)+1.68;
- const unsupported=s.y>ground+.08&&!swimming&&!raft;
- const boatSpeed=raft?(10+(raft.tier||0)*4)*(1-weather*(raft.tier ? .12 : .37)):0;
+ const unsupported=s.y>ground+.08&&!swimming;
+
  const walkSpeed=running?5.65:2.18-1.07*m.crouch;
- let speed=(raft?boatSpeed:swimming?3.45:walkSpeed)/max(1,intensity);
- if(!raft&&!swimming&&intensity>.05){
+ let speed=(swimming?3.45:walkSpeed)/max(1,intensity);
+ if(!swimming&&intensity>.05){
   const x=s.x+.45*(sin(s.yaw)*ahead+cos(s.yaw)*strafe)/intensity;
   const z=s.z+.45*(sin(s.yaw)*strafe-cos(s.yaw)*ahead)/intensity;
   const rise=floorAt(x,z)+1.68-ground;
@@ -1121,7 +1265,7 @@ function steer(strafe,ahead,intensity,running,raft,weather,dt){
  }
  const dx=(sin(s.yaw)*ahead+cos(s.yaw)*strafe)*speed;
  const dz=(sin(s.yaw)*strafe-cos(s.yaw)*ahead)*speed;
- const rate=raft?3.2:swimming?5:unsupported?2.6:intensity>.05?10:16;
+ const rate=swimming?5:unsupported?2.6:intensity>.05?10:16;
  m.vx=approach(m.vx,dx,rate,dt);
  m.vz=approach(m.vz,dz,rate,dt);
  if(hypot(m.vx,m.vz)<.012)m.vx=m.vz=0;
@@ -1200,6 +1344,11 @@ function update(dt){
   for(let step=0;step<steps;step++)update(dt/steps);
   return;
  }
+ if(motion.transfer){
+  motion.transfer.elapsed+=dt;
+  if(motion.transfer.elapsed>=.78)motion.transfer=null;
+  return;
+ }
  state.clock+=dt;
  const before=forecast(state.calendar,state.zone);
  state.calendar+=dt;
@@ -1221,14 +1370,15 @@ function update(dt){
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
  const oldX=state.x,oldZ=state.z;
- steer(strafe,ahead,intensity,running,raft,weather,dt);
+ if(raft)navigate(raft,strafe,ahead,weather,dt);
+ else steer(strafe,ahead,intensity,running,dt);
  let x=state.x+motion.vx*dt,z=state.z+motion.vz*dt;
  const allowed=[hypot(x,z)<90,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
  [x,z]=resolveObstacles(x,z);
- if(allowed[state.zone]&&(!raft||height(x,z)<0)){
+ if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}
- }
+ }else if(raft){motion.throttle=0;motion.vx=motion.vz=0}
  const ground=floorAt(state.x,state.z)+1.68;
  const previousGround=floorAt(oldX,oldZ)+1.68;
  if(!swimming&&!raft&&state.y<=previousGround+.015&&velocity<=0&&abs(ground-previousGround)<.24){
@@ -1241,7 +1391,7 @@ function update(dt){
   if(!vertical&&state.y>.05)state.y=min(.44,state.y+dt*3);
   motion.vertical=approach(motion.vertical,vertical*3.45,7,dt);
   state.y=clamp(state.y+motion.vertical*dt,ground,.51);
- }else if(raft){state.y=1.98;velocity=0}
+ }else if(raft){state.y=deckHeight(raft)+1.68;velocity=0}
  else{
   motion.vertical=0;
   if(key('Space')&&!motion.jumpHeld&&state.y<=ground+.05&&velocity<=0)velocity=4.25;
@@ -1279,8 +1429,12 @@ function hud(){
  $('dive').hidden=state.sailing||(swimming&&state.stage<3);
  $('dive').ariaLabel=swimming?'Mergulhar':'Agachar';
  $('dive').textContent=swimming?'↓':'⇣';
- $('act').hidden=!g.ready;
- $('act').textContent=(touch?'':'E   ')+g.label;
+ const boat=nearRaft();
+ const aboard=state.sailing;
+ $('jump').hidden=aboard;
+ $('act').hidden=!!motion.transfer||(!g.ready&&!boat);
+ $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:aboard?'Descer':'Embarcar');
+ if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h</small><br>'+g.task;
  let angle=atan2(g.x-state.x,state.z-g.z)-state.yaw-orbit.yaw;
  angle=atan2(sin(angle),cos(angle));
  $('pointer').style.left=clamp(50+angle*52*innerHeight/innerWidth,10,90)+'%';
@@ -1516,7 +1670,7 @@ function diver(){
  const bounce=.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
  const yaw=s.yaw,swim=m.dive;
  const lean=swim*(1.28-s.pitch*.46);
- const root=[s.x,s.y-1.68+bounce-.395*m.crouch,s.z];
+ const root=add(bodyOrigin(),[0,-1.68+bounce-.395*m.crouch,0]);
  const worldXZ=(x,z)=>[root[0]+cos(yaw)*x+sin(yaw)*z,root[2]+sin(yaw)*x-cos(yaw)*z];
  const copper=suitColors[(s.look||basicLook).trim];
  suit(swimming||m.dive>.08||s.zone===3||s.look?.sealed);
@@ -1527,9 +1681,9 @@ function diver(){
   const hip=[side*.098,.938,0];
   const [rx,rz]=worldXZ(side*.118,0);
   const fx=foot.x??rx,fz=foot.z??rz;
-  const lateral=(fx-s.x)*cos(yaw)+(fz-s.z)*sin(yaw);
-  const fore=(fx-s.x)*sin(yaw)-(fz-s.z)*cos(yaw)+side*.13*m.air;
-  const surface=s.sailing ? .3 : floorAt(fx,fz);
+  const lateral=(fx-root[0])*cos(yaw)+(fz-root[2])*sin(yaw);
+  const fore=(fx-root[0])*sin(yaw)-(fz-root[2])*cos(yaw)+side*.13*m.air;
+  const surface=s.sailing||m.transfer ? root[1] : floorAt(fx,fz);
   const base=.103+clamp(surface-root[1],-.16,.23+.395*m.crouch)*(1-m.air);
   const ankle=[lateral*(1-swim)+swim*side*.13,base+(foot.lift||0)+m.air*(side===1?.32:.12),fore];
   if(swim){
@@ -1549,6 +1703,13 @@ function diver(){
     [side*(.37+.1*cos(wave)),1.4+.265*cos(wave),.21*sin(wave)],swim);
   const wrist=mix([side*.235,.877+.22*m.run+.34*reach,.11-step*1.28+.46*reach],
     [side*(.31+.18*sin(wave)),1.44+.52*cos(wave),.35*sin(wave)],swim);
+  if(s.sailing){
+   const grip=helmGrip(side,m.rudder);
+   const weight=m.transfer?clamp(m.transfer.elapsed/.7,0,1):1;
+   const arm=mix(elbow,[side*.292,1.135,.17],weight);
+   const hand=mix(wrist,add(grip,[0,.005,-.061]),weight);
+   elbow.splice(0,3,...arm);wrist.splice(0,3,...hand);
+  }
   oval(shoulder,[.094,.101,.097],ceramic,8,10);
   limb(shoulder,elbow,.078,.057);
   oval(elbow,[.061,.063,.061],rubber,8,8);
@@ -1572,7 +1733,19 @@ function diver(){
   }
  }
 }
+function helmHands(){
+ const cy=cos(state.yaw),sy=sin(state.yaw);
+ const world=([x,y,z])=>[state.x+cy*x+sy*z,state.y-1.68+y,state.z+sy*x-cy*z];
+ for(const side of [-1,1]){
+  const hand=helmGrip(side,motion.rudder);
+  const elbow=world([side*.292,1.135,.17]),wrist=world(add(hand,[0,.005,-.061]));
+  limb(elbow,wrist,.064,.041);
+  glove(wrist,unit(sub(wrist,elbow)),side);
+  if(side<0)rod(mix(elbow,wrist,.75),mix(elbow,wrist,.87),.055,.055,aqua,4);
+ }
+}
 function firstPersonHands(){
+ if(state.sailing&&!motion.transfer)return helmHands();
  const {eye,right,up,forward}=camera(),m=motion;
  const start=cursor;
  for(const side of [-1,1]){
@@ -1694,7 +1867,7 @@ function cameraLimit(origin,delta){
 }
 function camera(dt=0){
  const s=state;
- let eye=[s.x,s.y,s.z],forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
+ let eye=bodyOrigin(),forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
  if(mode==='game')eye[1]-=.395*motion.crouch;
  if(mode==='home'||mode==='film'){
   let target,angle=filmTime*.21;
@@ -1713,7 +1886,7 @@ function camera(dt=0){
   const yaw=s.yaw+orbit.yaw,pitch=clamp(s.pitch+orbit.pitch,-1.32,1.12);
   const direction=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
   const pivot=add(eye,[0,-.24,0]);
-  const boom=add(mul(direction,-settings.distance),[0,settings.cameraHeight+.24,0]);
+  const boom=add(mul(direction,-settings.distance-(s.sailing?3:0)),[0,settings.cameraHeight+(s.sailing?2.1:.24),0]);
   const limit=cameraLimit(pivot,boom);
   motion.boom=min(limit,approach(motion.boom,limit,7,dt));
   motion.closeView=motion.boom*hypot(...boom)<.72;
