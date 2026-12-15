@@ -115,7 +115,7 @@ precision highp float;
 precision highp int;
 in vec3 P,N,C;
 flat in int M;
-uniform vec3 eye,sun,forward;
+uniform vec3 eye,sun,forward,foot;
 uniform float time,light,storm,lamp;
 uniform int zone;
 uniform sampler2D noiseMap;
@@ -187,6 +187,19 @@ void main(){
    if(M==1 && zone==0 && P.y<.42)albedo*=.74+.26*smoothstep(.05,.42,P.y);
   }
   c=albedo*(vec3(.29,.41,.53)+.12*n.y+vec3(1.,.89,.68)*diffuse*.78);
+  if(M==1&&abs(P.y-foot.y)<1.6){
+   vec2 shift=P.xz-foot.xz;
+   vec2 shadow=-sun.xz*(.9+1.7*(1.-max(0.,sun.y)));
+   float u=clamp(dot(shift,shadow)/max(.001,dot(shadow,shadow)),0.,1.);
+   float body=1.-smoothstep(.07,.36,length(shift-shadow*u));
+   float contact=1.-smoothstep(.03,.55,length(shift));
+   c*=1.-max(contact*.49,body*.42*light*(1.-storm));
+  }
+  if(M==8){
+   float weave=noise(vec2(P.x+P.z,P.y)*170.);
+   c*=.94+.12*weave;
+   c+=vec3(.085,.139,.16)*pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
+  }
   if(M==3)c+=albedo*(.09+.25*grain);
   if(M==0 && C.r<.12){
    vec3 reflected=reflect(v,n);
@@ -233,7 +246,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -391,6 +404,16 @@ function height(x,z){
   }
  }
  return y;
+}
+// Interpolate over the same diagonal as the visible triangles (not bilinear).
+function floorAt(x,z){
+ if(state.zone===2)return .04;
+ const step=state.zone===1?1:1.5;
+ const x0=floor(x/step)*step,z0=floor(z/step)*step;
+ const u=(x-x0)/step,v=(z-z0)/step;
+ const low=height(x0,z0),high=height(x0+step,z0+step);
+ if(u>v)return low*(1-u)+high*v+height(x0+step,z0)*(u-v);
+ return low*(1-v)+high*u+height(x0,z0+step)*(v-u);
 }
 function grid(size,step,sea=false){
  let prev=[];
@@ -802,8 +825,9 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
+ resetMotion();
  [state.x,state.z]=spawns[state.zone];
- state.y=height(state.x,state.z)+1.68;
+ state.y=floorAt(state.x,state.z)+1.68;
  state.yaw=0;state.pitch=-.14;state.oxygen=state.hp=100;
  velocity=0;swimming=false;
 }
@@ -840,7 +864,7 @@ function interact(){
  if(mode!=='game')return;
  let goal=target();
  if(!goal.ready){toast('Siga o marcador dourado');return}
- chime(554);
+ motion.reach=.42;chime(554);
  if(state.free)return exchange();
  if(state.stage===1){
   if(goal.id<0)return;
@@ -887,7 +911,7 @@ function inventory(){
   }).disabled=state.fiber<2||state.alloy<1;
   const raft=nearRaft();
   if(raft&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
-  if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',()=>{state.sailing=!state.sailing;play()});
+  if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',()=>{state.sailing=!state.sailing;resetMotion();play()});
  }
  if(state.stage>0)button('Diário de Lia',()=>{
   panel('Registros recuperados',story.slice(0,state.stage).map(s=>'<small>'+s[5]+'</small><p>'+s[6]+'</p>').join(''));
@@ -1015,7 +1039,61 @@ window.onblur=()=>{release();if(mode==='game')options()};
 window.onpagehide=()=>{if(saved)save()};
 const key=code=>Number(keys.has(code));
 const pulse=()=>((state.clock%6)/6)*32;
+// Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
+const motion={};
+function resetMotion(){
+ Object.assign(motion,{vx:0,vz:0,phase:0,run:0,pace:0,side:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+}
+resetMotion();
+function approach(value,goal,rate,dt){
+ return goal+(value-goal)*exp(-rate*dt);
+}
+function steer(strafe,ahead,intensity,running,raft,weather,dt){
+ const s=state,m=motion;
+ const ground=floorAt(s.x,s.z)+1.68;
+ const unsupported=s.y>ground+.08&&!swimming&&!raft;
+ const boatSpeed=raft?(10+(raft.tier||0)*4)*(1-weather*(raft.tier ? .12 : .37)):0;
+ const walkSpeed=running?5.65:2.18;
+ let speed=(raft?boatSpeed:swimming?3.45:walkSpeed)/max(1,intensity);
+ if(!raft&&!swimming&&intensity>.05){
+  const x=s.x+.45*(sin(s.yaw)*ahead+cos(s.yaw)*strafe)/intensity;
+  const z=s.z+.45*(sin(s.yaw)*strafe-cos(s.yaw)*ahead)/intensity;
+  const rise=floorAt(x,z)+1.68-ground;
+  speed/=1+clamp(rise*1.36,0,1.7);
+ }
+ const dx=(sin(s.yaw)*ahead+cos(s.yaw)*strafe)*speed;
+ const dz=(sin(s.yaw)*strafe-cos(s.yaw)*ahead)*speed;
+ const rate=raft?3.2:swimming?5:unsupported?2.6:intensity>.05?10:16;
+ m.vx=approach(m.vx,dx,rate,dt);
+ m.vz=approach(m.vz,dz,rate,dt);
+ if(hypot(m.vx,m.vz)<.012)m.vx=m.vz=0;
+}
+function animateMotion(oldX,oldZ,ground,raft,dt){
+ const s=state,m=motion;
+ const dx=s.x-oldX,dz=s.z-oldZ;
+ const distance=hypot(dx,dz),speed=distance/dt;
+ const air=!swimming&&!raft&&s.y>ground+.035;
+ m.air=approach(m.air,air?1:0,20,dt);
+ m.dive=approach(m.dive,swimming?1:0,6,dt);
+ m.land=approach(m.land,0,11,dt);
+ m.reach=max(0,m.reach-dt);
+ const stepping=!swimming&&!air&&!raft;
+ m.pace=approach(m.pace,stepping?min(1,speed/2.1):0,14,dt);
+ m.run=clamp((speed-2.2)/3.4,0,1);
+ if(stepping)m.phase=(m.phase+TAU*distance/(1.48+1.16*m.run))%TAU;
+ if(swimming)m.stroke=(m.stroke+dt*(2.1+speed*1.25))%TAU;
+ if(distance>.0001){
+  m.side=approach(m.side,(cos(s.yaw)*dx+sin(s.yaw)*dz)/distance,14,dt);
+  m.front=approach(m.front,(sin(s.yaw)*dx-cos(s.yaw)*dz)/distance,14,dt);
+ }
+}
 function update(dt){
+ if(dt<=0)return;
+ if(dt>.02){
+  const steps=Math.ceil(dt/.02);
+  for(let step=0;step<steps;step++)update(dt/steps);
+  return;
+ }
  state.clock+=dt;
  const before=forecast(state.calendar,state.zone);
  state.calendar+=dt;
@@ -1034,9 +1112,9 @@ function update(dt){
  state.stamina=clamp(state.stamina+dt*(running?-8:6),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
- const speed=dt*(raft?(10+(raft.tier||0)*4)*(1-weather*(raft.tier?.12:.37)):swimming?4.5:running?7.7:4.3)/max(1,intensity);
- let x=state.x+(sin(state.yaw)*ahead+cos(state.yaw)*strafe)*speed;
- let z=state.z+(sin(state.yaw)*strafe-cos(state.yaw)*ahead)*speed;
+ const oldX=state.x,oldZ=state.z;
+ steer(strafe,ahead,intensity,running,raft,weather,dt);
+ let x=state.x+motion.vx*dt,z=state.z+motion.vz*dt;
  const allowed=[hypot(x,z)<90,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
  if(state.zone<2){
   const [cx,cz]=state.zone===0?[-4,10]:[-3,1];
@@ -1050,20 +1128,31 @@ function update(dt){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}
  }
- const ground=height(state.x,state.z)+1.68;
+ const ground=floorAt(state.x,state.z)+1.68;
+ const previousGround=floorAt(oldX,oldZ)+1.68;
+ if(!swimming&&!raft&&state.y<=previousGround+.015&&velocity<=0&&abs(ground-previousGround)<.24){
+  state.y=ground;
+ }
  swimming=state.zone===0&&ground<.5&&!raft;
  if(swimming){
   velocity=0;
   let vertical=key('Space')-(state.stage>=3?key('KeyC'):0);
   if(!vertical&&state.y>.05)state.y=min(.44,state.y+dt*3);
-  state.y=clamp(state.y+vertical*dt*4.3,ground,.51);
- }else if(raft)state.y=1.98;
+  motion.vertical=approach(motion.vertical,vertical*3.45,7,dt);
+  state.y=clamp(state.y+motion.vertical*dt,ground,.51);
+ }else if(raft){state.y=1.98;velocity=0}
  else{
-  if(key('Space')&&state.y<=ground+.03&&velocity<=0)velocity=5.3;
-  velocity-=dt*14;
+  motion.vertical=0;
+  if(key('Space')&&!motion.jumpHeld&&state.y<=ground+.05&&velocity<=0)velocity=4.25;
+  velocity-=dt*10.8;
   state.y=max(ground,state.y+velocity*dt);
-  if(state.y<=ground)velocity=0;
+  if(state.y<=ground){
+   if(velocity< -2.2)motion.land=min(.14,-velocity*.025);
+   velocity=0;
+  }
  }
+ motion.jumpHeld=!!key('Space');
+ animateMotion(oldX,oldZ,ground,raft,dt);
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
  if(state.zone===0&&state.builds.some(b=>b.kind==='Abrigo'&&hypot(state.x-b.x,state.z-b.z)<2))state.hp=min(100,state.hp+dt*15);
@@ -1111,6 +1200,160 @@ function manta(x,y,z,size){
   oval(p(.32*side,.12,-.91),[.075*size,.055*size,.08*size],amber,4,6);
  }
  rod(p(0,0,1),p(.23*sin(t),-.12,3.3),size*.12,.01,metal);
+}
+// Ring profiles define the suit silhouette in metres, with seams at material changes.
+const neoprene=[.052,.098,.144],rubber=[.023,.038,.055],ceramic=[.68,.77,.77],copper=[.94,.34,.08];
+function profile(rows,segments=14){
+ let prior;
+ for(const [y,width,depth,offset,col] of rows){
+  const ring=[];
+  for(let j=0;j<segments;j++){
+   const a=TAU*j/segments;
+   ring.push([width*cos(a),y,offset+depth*sin(a)]);
+  }
+  if(prior)for(let j=0;j<segments;j++){
+   const k=(j+1)%segments;
+   quad(prior[j],ring[j],ring[k],prior[k],col,8);
+  }
+  prior=ring;
+ }
+}
+function limb(a,b,thick,thin){
+ const mid=mix(a,b,.39);
+ rod(a,mid,thick*.85,thick,neoprene,8,10);
+ rod(mid,b,thick,thin,rubber,8,10);
+ rod(mix(a,b,.46),mix(a,b,.52),thick,thick*.97,ceramic,8,10);
+}
+function kneeJoint(hip,ankle){
+ const axis=unit(sub(ankle,hip));
+ const bend=unit(cross([1,0,0],axis));
+ const half=hypot(...sub(ankle,hip))*.5;
+ return sub(mix(hip,ankle,.5),mul(bend,sqrt(max(.0004,.445**2-half**2))));
+}
+function glove(wrist,direction,side){
+ const palm=add(wrist,mul(direction,.058));
+ oval(palm,[.05,.043,.059],neoprene,8,8);
+ for(let i=0;i<4;i++){
+  const base=add(palm,[(i-1.5)*.021,0,0]);
+  const tip=add(base,mul(direction,.112-.012*abs(i-1)));
+  const knuckle=mix(base,tip,.64);
+  tip[1]-=.016;
+  rod(base,knuckle,.014,.012,rubber,8,5);
+  rod(knuckle,tip,.012,.009,neoprene,8,5);
+ }
+ rod(palm,add(palm,[-side*.069,-.024,.044]),.021,.014,rubber,8,6);
+}
+function suit(){
+ profile([
+  [.87,.12,.085,0,rubber],[.94,.176,.12,0,neoprene],[1.03,.163,.11,0,neoprene],
+  [1.06,.176,.12,0,rubber],[1.092,.174,.12,0,rubber],[1.11,.155,.105,0,copper],
+  [1.24,.166,.119,.008,neoprene],[1.36,.21,.137,.017,neoprene],
+  [1.445,.224,.117,.013,ceramic],[1.5,.118,.092,.016,neoprene],
+  [1.52,.094,.085,.016,rubber],[1.545,.094,.087,.016,copper]
+ ]);
+ // Sealed diving helmet, panoramic visor and paired regulators.
+ oval([0,1.659,.013],[.139,.164,.148],ceramic,0,16);
+ oval([0,1.665,.066],[.142,.118,.137],rubber,0,16);
+ oval([0,1.671,.083],[.134,.101,.13],[.017,.093,.125],0,16);
+ rod([-.05,1.636,-.134],[.05,1.636,-.134],.009,.009,aqua,4);
+ for(const side of [-1,1]){
+  rod([side*.124,1.639,.013],[side*.154,1.639,.013],.056,.05,rubber);
+  rod([side*.154,1.639,.013],[side*.16,1.639,.013],.036,.036,copper);
+  const tankX=side*.084;
+  rod([tankX,1.09,-.152],[tankX,1.435,-.152],.069,.069,ceramic,0,10);
+  for(const y of [1.09,1.435])oval([tankX,y,-.152],[.069,.057,.069],rubber,8,8);
+  for(const y of [1.16,1.36])rod([tankX,y,-.152],[tankX,y+.032,-.152],.072,.072,copper,8,10);
+  const path=[[tankX,1.48,-.15],[side*.18,1.52,-.127],[side*.185,1.565,.003],[side*.15,1.63,.01]];
+  for(let j=1;j<path.length;j++)rod(path[j-1],path[j],.016,.016,rubber,8,6);
+ }
+ rod([0,1.12,-.195],[0,1.418,-.195],.054,.058,metal);
+ rod([0,1.225,-.25],[0,1.385,-.25],.012,.012,aqua,4);
+}
+function diver(){
+ const s=state,m=motion;
+ const start=cursor;
+ const swing=sin(m.phase),drive=m.pace*(1-m.air);
+ const bounce=.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
+ const yaw=s.yaw,swim=m.dive;
+ const lean=swim*(1.28-s.pitch*.46);
+ const root=[s.x,s.y-1.68+bounce,s.z];
+ const worldXZ=(x,z)=>[root[0]+cos(yaw)*x+sin(yaw)*z,root[2]+sin(yaw)*x-cos(yaw)*z];
+ suit();
+ for(const side of [-1,1]){
+  const beat=side*swing;
+  const step=drive*beat*(.29+.18*m.run);
+  const lift=max(0,side*cos(m.phase))*drive*(.14+.12*m.run);
+  const hip=[side*.098,.938,0];
+  const lateral=side*.118+m.side*step;
+  const fore=m.front*step+side*.13*m.air;
+  const [fx,fz]=worldXZ(lateral,fore);
+  const surface=s.sailing ? .3 : floorAt(fx,fz);
+  const base=.103+clamp(surface-root[1],-.16,.23)*(1-m.air);
+  const ankle=[lateral*(1-swim)+swim*side*.13,base+lift+m.air*(side===1?.32:.12),fore];
+  if(swim){
+   ankle[1]=ankle[1]*(1-swim)+swim*.132;
+   ankle[2]+=swim*side*.23*sin(m.stroke*2);
+  }
+  const knee=kneeJoint(hip,ankle);
+  limb(hip,knee,.102,.064);limb(knee,ankle,.078,.051);
+  oval(add(knee,[0,0,.025]),[.078,.088,.067],metal,0,8);
+  oval(add(ankle,[0,-.034,.05]),[.069,.063,.143],rubber,8,10);
+  oval(add(ankle,[0,-.08,.04]),[.072,.022,.146],neoprene,8,8);
+  if(swim>.45)oval(add(ankle,[0,-.127,-.065]),[.093,.153,.038],copper,8,8);
+  const shoulder=[side*.224,1.41,-step*.17];
+  const wave=m.stroke+(side===1?PI:0);
+  const reach=side===1?sin(m.reach*PI/.42):0;
+  const elbow=mix([side*(.28+.086*m.air),1.12+.105*m.run+.14*reach,-.069-step*.78+.27*reach],
+    [side*(.37+.1*cos(wave)),1.4+.265*cos(wave),.21*sin(wave)],swim);
+  const wrist=mix([side*.235,.877+.22*m.run+.34*reach,.11-step*1.28+.46*reach],
+    [side*(.31+.18*sin(wave)),1.44+.52*cos(wave),.35*sin(wave)],swim);
+  oval(shoulder,[.094,.101,.097],ceramic,8,10);
+  limb(shoulder,elbow,.078,.057);
+  oval(elbow,[.061,.063,.061],rubber,8,8);
+  limb(elbow,wrist,.064,.041);
+  rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
+  glove(wrist,unit(sub(wrist,elbow)),side);
+ }
+ // Tilt about the chest when swimming, around the hips while walking.
+ const pivot=.94+.69*swim;
+ const cy=cos(yaw),sy=sin(yaw),ca=cos(lean),sa=sin(lean);
+ for(let i=start;i<cursor;i+=10){
+  for(let k=i;k<=i+3;k+=3){
+   const position=k===i;
+   const x=vertices[k],y=vertices[k+1]-(position?pivot:0);
+   const shift=position?max(0,y)*drive*m.front*(.06+.14*m.run):0;
+   const z=vertices[k+2]+shift;
+   const front=y*sa+z*ca;
+   vertices[k]=x*cy+front*sy+(position?root[0]:0);
+   vertices[k+1]=y*ca-z*sa+(position?root[1]+pivot:0);
+   vertices[k+2]=x*sy-front*cy+(position?root[2]:0);
+  }
+ }
+}
+function firstPersonHands(){
+ const {eye,right,up,forward}=camera(),m=motion;
+ const start=cursor;
+ for(const side of [-1,1]){
+  const stroke=m.stroke+(side>0?PI:0);
+  const reach=side>0?sin(PI*m.reach/.42):0;
+  const sway=m.pace*sin(m.phase)*side;
+  const arm=[side*.29,-.32,.16];
+  const wrist=mix([side*(.235-.15*reach),-.278+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
+    [side*(.265+.12*sin(stroke)),-.16+.05*cos(stroke),.44+.19*cos(stroke)],m.dive);
+  limb(arm,wrist,.071,.042);
+  glove(wrist,unit([-.18*side,.08+.27*reach,1]),side);
+  if(side<0){
+   const pac=add(mix(arm,wrist,.76),[0,.048,0]);
+   rod(add(pac,[0,-.01,0]),add(pac,[0,.018,0]),.049,.05,metal,0,12);
+   rod(add(pac,[0,.018,0]),add(pac,[0,.02,0]),.039,.039,aqua,4,12);
+  }
+ }
+ for(let i=start;i<cursor;i+=10){
+  for(let k=i;k<=i+3;k+=3){
+   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
+   for(let j=0;j<3;j++)vertices[k+j]=right[j]*x+up[j]*y+forward[j]*z+(k===i?eye[j]:0);
+  }
+ }
 }
 function actors(){
  const s=state;
@@ -1172,18 +1415,7 @@ function actors(){
  if(mode==='game'){
   const g=target();
   if(!g.ready)oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(s.third){
-   let p=[s.x,s.y-.16,s.z],base=add(p,[0,-.77,0]);
-   oval(p,[.26,.29,.26],porcelain);
-   oval(add(p,[sin(s.yaw)*.13,0,-cos(s.yaw)*.13]),[.25,.18,.25],metal);
-   oval(base,[.34,.52,.28],metal);
-   for(let sign of [-1,1]){
-    let side=[cos(s.yaw)*sign,0,sin(s.yaw)*sign],stride=.19*sin(t*10)*sign*Number(!!(axisY||key('KeyW')||key('KeyS')));
-    rod(add(base,mul(side,.15)),add(add(base,mul(side,.19)),[sin(s.yaw)*stride,-.74,-cos(s.yaw)*stride]),.15,.098,metal);
-    rod(add(add(base,mul(side,.33)),[0,.28,0]),add(add(base,mul(side,.43)),[0,-.36,stride]),.11,.08,porcelain);
-   }
-   oval(add(base,[0,.11,0]),[.37,.06,.31],aqua,4,8);
-  }
+  if(s.third)diver();else firstPersonHands();
  }
  upload(moving);
 }
@@ -1204,9 +1436,11 @@ function camera(){
   }
   forward=unit(sub(target,eye));
  }else if(s.third){
-  eye=add(sub(eye,mul(forward,3.9)),[0,1.1,0]);
-  eye[1]=max(eye[1],height(eye[0],eye[2])+.32);
-  forward=unit(sub(add([s.x,s.y-.3,s.z],mul(forward,2)),eye));
+  eye=add(sub(eye,mul(forward,2.85)),[0,.68,0]);
+  eye[1]=max(eye[1],floorAt(eye[0],eye[2])+.32);
+  forward=unit(sub(add([s.x,s.y-.42,s.z],mul(forward,1.5)),eye));
+ }else{
+  eye[1]+=.016*motion.pace*cos(2*motion.phase)-motion.land*.42+.004*sin(t*2.3);
  }
  if(mode==='film'&&s.ending===1){
   eye=[-21+sin(t*.2)*3,3,25];forward=unit(sub([-17,.35,7],eye));
@@ -1259,6 +1493,7 @@ function frame(now){
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera();
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
+ gl.uniform3fv(loc.foot,mode==='game'&&!swimming?[state.x,state.y-1.68,state.z]:[0,-500,0]);
  const phase=TAU*(state.calendar/secondsPerDay-.25);
  const sun=unit([cos(phase),.82*sin(phase),-.62*sin(phase)]);
  const storm=forecast(state.calendar,state.zone);
