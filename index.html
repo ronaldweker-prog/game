@@ -442,7 +442,10 @@ function makeWorld(){
     tri(tip,add(mid,offset),sub(mid,offset),leaf,3,[sin(a),.75,cos(a)]);
    }
   }
-  capsule(-4,10);relay(6,-3,2.8);relay(1,-29,3.7);
+  for(const port of ports){
+   if(port.x===-4||state.ending>=0)capsule(port.x,port.z);
+  }
+  relay(6,-3,2.8);relay(1,-29,3.7);
   for(let i=0;i<52;i++){
    const a=i*2.4,r=5+random()*11,x=cos(a)*r,z=-29+sin(a)*r,y=height(x,z);
    if(y>-2)continue;
@@ -494,6 +497,12 @@ function makeWorld(){
  upload(ocean);
 }
 
+const ports=[
+ {name:'Maré Baixa',x:-4,z:10,stock:[14,7],cargo:'sementes'},
+ {name:'Porto Leste',x:37,z:-28,stock:[4,19],cargo:'peças de bomba'},
+ {name:'Desfiladeiro',x:-45,z:-33,stock:[9,13],cargo:'kits de resgate'},
+ {name:'Baía Sul',x:58,z:32,stock:[16,6],cargo:'filtros'}
+];
 const story=[
  ['Ilha das Marés','Ache a cápsula','Ler rádio',-4,10,'Lia • O último sinal','A bomba de nitrogênio rompeu o gelo do Ártico. Eu vi o que saiu de lá. Se ouvir esta mensagem, procure meu relógio nos destroços.'],
  ['Enseada','Colete 3 fibras e 2 ligas','Coletar',0,0,'PAC • Sinal recuperado','Ainda estou aqui. A pulseira identifica suas mãos, mas o pulso que ela escuta vem do fundo do mar.'],
@@ -512,7 +521,7 @@ const endings=[
 ];
 const resources=[[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-7,1,0],[8,1,1],[0,-2,0],[-2,-5,0],[8,-6,1]];
 const spawns=[[0,18],[0,16],[0,16],[0,17]];
-const fresh=()=>({zone:0,x:0,y:2,z:18,yaw:0,pitch:-.1,stage:0,loot:[],fiber:0,alloy:0,oxygen:100,hp:100,stamina:100,third:false,builds:[],ending:-1,clock:0});
+const fresh=()=>({economy:newEconomy(),zone:0,x:0,y:2,z:18,yaw:0,pitch:-.1,stage:0,loot:[],fiber:0,alloy:0,oxygen:100,hp:100,stamina:100,third:false,builds:[],ending:-1,clock:0});
 function read(key,fallback){
  try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}
 }
@@ -573,8 +582,106 @@ function scene(title,words,done){
 function skip(){if(mode==='film'){const callback=afterFilm;afterFilm=null;callback()}}
 $('skip').onclick=skip;
 function play(){screen('game');hud()}
+function newEconomy(){
+ return {credits:18,stock:ports.map(p=>p.stock.slice()),deliveries:0,contract:null,regen:0};
+}
+state.economy??=newEconomy();
+function portGoal(){
+ const contract=state.economy.contract;
+ const id=contract?contract.to:state.destination||0;
+ const p=ports[id],y=height(p.x,p.z)+1.2;
+ const dist=hypot(state.x-p.x,state.z-p.z,state.y-y);
+ return {area:p.name,task:contract?'Entregue '+contract.cargo:'Chegue ao entreposto',label:'Negociar',id,x:p.x,z:p.z,y,dist,ready:dist<4.6};
+}
+function logbook(){
+ const m=state.economy;
+ panel('Rotas de navegação','<p>'+m.credits+' créditos • '+m.deliveries+' entregas</p>');
+ if(m.contract){
+  const job=m.contract;
+  $('panel').insertAdjacentHTML('beforeend','<p>Transporte '+job.cargo+' até '+ports[job.to].name+' por '+job.reward+' créditos. O destino está marcado.</p>');
+  button('Cancelar entrega',()=>{m.contract=null;save();logbook()});
+ }else{
+  ports.forEach((port,id)=>button(port.name+' · '+Math.round(hypot(port.x-state.x,port.z-state.z))+' m',()=>{
+   state.destination=id;save();play();
+  }));
+ }
+ button('Voltar',inventory);
+}
+function exchange(){
+ const g=portGoal();
+ if(!g.ready)return play();
+ const id=g.id,p=ports[id],m=state.economy,stock=m.stock[id];
+ if(m.contract?.to===id){
+  m.credits+=m.contract.reward;m.deliveries++;m.contract=null;
+  state.destination=id;stock[0]+=2;stock[1]+=1;save();chime(740);
+ }
+ panel(p.name,'<small>Entreposto costeiro</small><p>Saldo '+m.credits+' créditos • '+m.deliveries+' entregas</p>');
+ for(const [slot,kind,name] of [[0,'fiber','Fibra'],[1,'alloy','Liga']]){
+  const price=max(2,(slot?12:9)-floor(stock[slot]/2));
+  $('panel').insertAdjacentHTML('beforeend','<p>'+name+' · '+state[kind]+' na mochila · '+stock[slot]+' no porto</p>');
+  button('Comprar • '+price,()=>{
+   if(!stock[slot]||m.credits<price)return;
+   m.credits-=price;state[kind]++;stock[slot]--;save();exchange();
+  }).disabled=!stock[slot]||m.credits<price;
+  button('Vender • '+(price-1),()=>{
+   if(!state[kind])return;
+   state[kind]--;stock[slot]++;m.credits+=price-1;save();exchange();
+  }).disabled=!state[kind];
+ }
+ const to=(id+1+m.deliveries%3)%ports.length;
+ const reward=12+Math.round(hypot(ports[to].x-p.x,ports[to].z-p.z)*.28);
+ button('Levar '+p.cargo+' a '+ports[to].name+' • +'+reward,()=>{
+  if(m.contract)return;
+  m.contract={to,reward,cargo:p.cargo};save();play();
+ },true);
+ button('Voltar',play);
+}
+function dockyard(raft){
+ const tier=raft.tier||0;
+ const titles=['Jangada','Catamarã','Base navegável'];
+ panel(titles[tier],'<p>'+state.fiber+' fibras • '+state.alloy+' ligas • '+state.economy.credits+' créditos</p>');
+ if(tier<2){
+  const cost=10+tier*20;
+  button('Construir '+titles[tier+1]+' • 2 fibras, 1 liga e '+cost+' créditos',()=>{
+   if(state.fiber<2||state.alloy<1||state.economy.credits<cost)return;
+   state.fiber-=2;state.alloy--;state.economy.credits-=cost;
+   raft.tier=tier+1;raft.nextHarvest=state.economy.regen+55;
+   save();dockyard(raft);
+  }).disabled=state.fiber<2||state.alloy<1||state.economy.credits<cost;
+ }else{
+  const left=max(0,Math.ceil(raft.nextHarvest-state.economy.regen));
+  button(left?'Hidroponia • '+left+' s':'Colher fibras e recuperar vida',()=>{
+   if(left)return;
+   state.fiber+=2;state.hp=100;raft.nextHarvest=state.economy.regen+55;save();dockyard(raft);
+  }).disabled=!!left;
+ }
+ button('Voltar',inventory);
+}
+function drawRaft(b){
+ const {x,z}=b;
+ const tier=b.tier||0;
+ const width=4+tier*2;
+ for(let i=-width;i<=width;i++)rod([x+i*.34,.17,z-2],[x+i*.34,.17,z+2],.18,.18,wood,6);
+ if(!tier)return;
+ for(let sign of [-1,1]){
+  const u=x+sign*width*.34;
+  oval([u,.16,z],[.42,.52,3.26],porcelain,0,12);
+  rod([u,.64,z-2],[u,.64,z+2],.052,.052,aqua,4);
+  if(tier===2){
+   for(let side of [-1,1])rod([u,.34,z+side*1.83],[u,3.06,z+side*1.83],.069,.069,metal);
+   for(let i=0;i<5;i++){
+    const v=z-1.45+.72*i;
+    rod([u,.56,v],[u,.8,v],.22,.25,metal);
+    if(state.economy.regen>=b.nextHarvest)oval([u,1,v],[.23,.3,.23],[.23,.65,.18],3,8);
+   }
+  }
+ }
+ if(tier===2)quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
+}
+
 function start(){
  beginAudio();
+ if(state.free)return play();
  if(state.ending>=0)return finale();
  if(saved)return state.stage===9?choice():play();
  respawn();save();
@@ -600,6 +707,7 @@ function nextStage(){
  save();scene(previous[5],previous[6],state.stage===9?choice:play);
 }
 function target(){
+ if(state.free)return portGoal();
  let [area,task,label,x,z]=story[state.stage];
  let id=-1;
  if(state.stage===1){
@@ -622,6 +730,7 @@ function interact(){
  let goal=target();
  if(!goal.ready){toast('Siga o marcador dourado');return}
  chime(554);
+ if(state.free)return exchange();
  if(state.stage===1){
   if(goal.id<0)return;
   state.loot.push(goal.id);
@@ -643,7 +752,8 @@ function button(label,run,primary=false){
  $('panel').appendChild(b);return b;
 }
 function inventory(){
- panel('Relógio • PAC','<small>'+story[state.stage][0]+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+story[state.stage][1]+'</p>');
+ panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
+ if(state.free)button('Mapa de rotas e contratos',logbook,true);
  if(state.stage===2)button('Fabricar respirador • 3 fibras + 2 ligas',()=>{
   state.fiber-=3;state.alloy-=2;nextStage();
  },true);
@@ -663,6 +773,7 @@ function inventory(){
    state.fiber-=2;state.alloy--;state.builds.push({kind,x,z});save();toast(kind+' construído');
   }).disabled=state.fiber<2||state.alloy<1;
   const raft=nearRaft();
+  if(raft&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
   if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',()=>{state.sailing=!state.sailing;play()});
  }
  if(state.stage>0)button('Diário de Lia',()=>{
@@ -696,6 +807,9 @@ function choice(){
 }
 function finale(){
  panel('RENASCER • Fim','<small>'+endings[state.ending][0]+'</small><p>'+endings[state.ending][1]+'</p><p>Arquivo da classe VISÃO completo • 5/5</p>');
+ button('Continuar no arquipélago',()=>{
+  state.free=true;state.destination=0;save();play();toast('Chegue à cápsula para negociar e fazer entregas.');
+ },true);
  button('Rever o final',()=>scene(...endings[state.ending],finale));
  button('Nova partida',reset);
 }
@@ -779,12 +893,16 @@ const key=code=>Number(keys.has(code));
 const pulse=()=>((state.clock%6)/6)*32;
 function update(dt){
  state.clock+=dt;
+ if(state.free){
+  state.economy.regen+=dt;
+  if(state.economy.regen%75<dt&&state.loot.length)state.loot.shift();
+ }
  let strafe=axisX+key('KeyD')-key('KeyA'),ahead=axisY+key('KeyW')-key('KeyS');
  let intensity=hypot(strafe,ahead),running=(key('ShiftLeft')||hypot(axisX,axisY)>.91)&&intensity>.1&&state.stamina>1;
  state.stamina=clamp(state.stamina+dt*(running?-8:6),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
- const speed=dt*(raft?10:swimming?4.5:running?7.7:4.3)/max(1,intensity);
+ const speed=dt*(raft?10+(raft.tier||0)*4:swimming?4.5:running?7.7:4.3)/max(1,intensity);
  let x=state.x+(sin(state.yaw)*ahead+cos(state.yaw)*strafe)*speed;
  let z=state.z+(sin(state.yaw)*strafe-cos(state.yaw)*ahead)*speed;
  const allowed=[hypot(x,z)<90,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
@@ -875,7 +993,7 @@ function actors(){
   for(const b of s.builds){
    const {x,z}=b;
    if(b.kind==='Jangada'){
-    for(let i=-4;i<=4;i++)rod([x+i*.34,.17,z-2],[x+i*.34,.17,z+2],.18,.18,wood,6);
+    drawRaft(b);
    }else{
     const y=height(x,z);
     for(let sign of [-1,1]){
