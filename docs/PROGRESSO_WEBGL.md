@@ -56,6 +56,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Abrigo com pilares sólidos, tecido segmentado, travessas, sapatas e luminária. A orientação determina a área de proteção e cura. Geometria estática por região com descarte fora da vista, separada dos objetos animados.
 - Simulação local confirmou rotação, cancelamento sem custo, recusa de sobreposição, construção de jangada, recarga, colisão com pilar, proteção e troca de região. Verificados os dois finais e regressões de frota e coleta. Renderizações OpenGL ES da prévia e do abrigo. Pendentes encaixes modulares, interiores, iluminação local, multitoque real e medição de desempenho no POCO.
 
+### Módulo agrícola do abrigo
+
+- Dentro do abrigo, a mochila permite encaixar uma horta por uma fibra e uma liga. Q ou Trocar lado alterna entre as duas laterais. Posição, reservatório e crescimento persistem com o abrigo. A água da chuva na ilha irriga o cultivo mesmo quando o jogador está em outra região. O ciclo pausa sem água e não acumula safras durante o descanso.
+- E ou botão contextual ao olhar para a horta abre o painel. Cada colheita fornece dois frutos e uma fibra. Comer um fruto recupera até 15 de vida e 30 de fôlego. Valores de balanceamento propostos para este módulo.
+- Simulação local com DOM substituído verificou encaixe, cancelamento, seca, chuva, descanso, troca de região, salvamento, interação, consumo e prevenção de colheita duplicada. Renderização OpenGL ES da prévia e dos frutos maduros. Pendentes navegador, POCO, processamento de alimentos, distribuição de água e agricultura das demais regiões.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

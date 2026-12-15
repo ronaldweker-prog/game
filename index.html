@@ -765,7 +765,7 @@ function weatherPanel(){
   button('Descansar até as 7h',()=>{
    const dawn=secondsPerDay*7/24;
    state.calendar+=((dawn-state.calendar%secondsPerDay+secondsPerDay)%secondsPerDay)||secondsPerDay;
-   state.hp=100;state.stamina=100;save();play();
+   tendAll();state.hp=100;state.stamina=100;save();play();
   });
  }
  button('Voltar',inventory);
@@ -1129,7 +1129,11 @@ function interact(){
  if(draft)return finishSite(true);
  let goal=target();
  if(motion.transfer)return;
- if(!goal.ready&&nearRaft())return changeCrew();
+ if(!goal.ready){
+  const home=facingGarden();
+  if(home)return gardenPanel(home);
+  if(nearRaft())return changeCrew();
+ }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
  if(!goal.ready){toast('Siga o marcador dourado');return}
  motion.pickup=null;motion.reach=.42;chime(554);
@@ -1164,7 +1168,139 @@ function underRoof(b){
  const dx=state.x-b.x,dz=state.z-b.z,a=b.heading||0;
  return abs(dx*cos(a)+dz*sin(a))<1.65&&abs(dz*cos(a)-dx*sin(a))<2;
 }
+// Rain-fed cultivation attached to either inner eave, in shelter coordinates.
+function localBed(home,side){
+ const [x,z]=sitePoint(home,side*1.32,0);
+ return {kind:'Horta',x,z,heading:home.heading||0,side};
+}
+function bedSite(){
+ const home=draft.home,b=localBed(home,draft.side);
+ const w=.31,l=1.13;
+ let low=Infinity,high=-Infinity,reason='';
+ for(const u of [-w,0,w])for(const v of [-l,0,l]){
+  const y=floorAt(...sitePoint(b,u,v));
+  low=min(low,y);high=max(high,y);
+ }
+ if(low<.1||high-low>1.1)reason='Solo irregular';
+ if(!underRoof(home)||state.sailing||state.zone!==0)reason='Entre no abrigo';
+ else if(home.bed)reason='Horta já instalada';
+ else if(state.fiber<1||state.alloy<1)reason='Faltam materiais';
+ if(!reason){
+  for(const v of [-.9,-.45,0,.45,.9]){
+   const [x,z]=sitePoint(b,0,v);
+   if(hypot(x-state.x,z-state.z)<.6)reason='Afaste-se do encaixe';
+   for(const o of obstacles)if(o.solid&&hypot(x-o.x,z-o.z)<o.radius+.36)reason='Encaixe ocupado';
+  }
+ }
+ return {b,w,l,high,reason};
+}
+function bedSupports(home){
+ const b=localBed(home,home.bed.side);
+ for(const v of [-.9,-.45,0,.45,.9]){
+  const [x,z]=sitePoint(b,0,v),y=floorAt(x,z);
+  block(x,z,.3,y-.15,y+1.86);
+ }
+}
+function bedStage(g){
+ return g.growth>=90?4:floor(g.growth/22.5);
+}
+// Integrate whole seconds only, using the surface forecast even in other zones.
+// Stop at maturity with a full reservoir. Sleeping cannot stack harvests.
+function tend(g){
+ const now=floor(state.calendar),before=bedStage(g),water=floor(g.water/15);
+ for(let i=g.tick;i<now;i++){
+  if(g.growth>=90&&g.water>=60)break;
+  const rain=forecast(i+.5,0);
+  if(rain>.25)g.water=min(60,g.water+rain*3);
+  const used=min(.5,g.water,(90-g.growth)*.5);
+  g.water-=used;g.growth+=used*2;
+ }
+ g.tick=now;
+ return before!==bedStage(g)||water!==floor(g.water/15);
+}
+function tendAll(){
+ let changed=false;
+ for(const b of state.builds)if(b.bed&&tend(b.bed))changed=true;
+ if(changed&&state.zone===0)rebuildShelters();
+}
+function facingGarden(){
+ if(state.zone!==0||state.sailing||motion.transfer||state.pitch>.28)return null;
+ for(const home of state.builds){
+  if(!home.bed||!underRoof(home))continue;
+  const bed=localBed(home,home.bed.side),dx=bed.x-state.x,dz=bed.z-state.z;
+  if(dx*sin(state.yaw)-dz*cos(state.yaw)>.67*hypot(dx,dz))return home;
+ }
+ return null;
+}
+function gardenPanel(home){
+ const g=home.bed;
+ if(!underRoof(home)||state.zone!==0||!g)return play();
+ const ready=g.growth>=90;
+ panel('Horta de chuva','<p>Reservatório · '+Math.round(g.water/60*100)+'%<br>Cultivo · '+floor(g.growth/90*100)+'%</p><p>'+(ready?'Frutos maduros. Colha para iniciar outro ciclo.':g.water>0?'A calha recolhe chuva e irriga as raízes.':'Cultivo pausado até a próxima chuva.')+'</p>');
+ if(ready)button('Colher 2 frutos e 1 fibra',()=>{
+  if(g.growth<90||!underRoof(home)||state.zone!==0)return;
+  state.fruit=(state.fruit||0)+2;state.fiber++;
+  g.growth=0;g.tick=floor(state.calendar);
+  rebuildShelters();save();play();toast('Colheita guardada na mochila');
+ },true);
+ button('Voltar',inventory);
+}
+function gardenMenu(home){
+ if(home.bed){
+  button(home.bed.growth>=90?'Horta · colher':'Horta · acompanhar',()=>gardenPanel(home));
+  return;
+ }
+ button('Encaixar horta • 1 fibra + 1 liga',()=>{
+  draft={kind:'Horta',home,side:1};
+  if(bedSite().reason)draft.side=-1;
+  play();
+ }).disabled=state.fiber<1||state.alloy<1||!!motion.transfer;
+}
+function drawGarden(home,eave){
+ const g=home.bed,b=localBed(home,g.side),s=g.side;
+ const at=(x,y,z)=>{const p=sitePoint(b,x,z);return [p[0],y,p[1]]};
+ let high=-Infinity;
+ for(const u of [-.31,0,.31])for(const v of [-1.13,0,1.13])high=max(high,floorAt(...sitePoint(b,u,v)));
+ const top=high+.79;
+ const link=(a,d,r,col,m=0)=>rod(a,d,r,r,col,m,7);
+ for(const u of [-.24,.24]){
+  for(const v of [-.94,.94]){
+   const y=floorAt(...sitePoint(b,u,v));
+   link(at(u,y-.1,v),at(u,top,v),.035,metal);
+  }
+  link(at(u,top-.095,-1.1),at(u,top-.095,1.1),.107,wood,6);
+  link(at(u,top,-1.1),at(u,top,1.1),.026,ceramic);
+ }
+ for(const v of [-1,1])link(at(-.26,top-.1,v),at(.26,top-.1,v),.095,wood,6);
+ quad(at(-.25,top-.035,-1),at(-.25,top-.035,1),at(.25,top-.035,1),at(.25,top-.035,-1),[.14,.085,.046],6,[0,1,0]);
+ link(at(.51*s,eave-.07,-1.45),at(.51*s,eave-.07,1.45),.061,metal);
+ link(at(.51*s,eave-.07,.79),at(.17*s,eave-.25,.79),.035,ceramic);
+ link(at(.17*s,eave-.25,.79),at(.17*s,top+.14,.79),.035,ceramic);
+ link(at(.17*s,top,.79),at(.17*s,top+.26,.79),.134,metal);
+ for(let j=0;j<4;j++){
+  const y=top+.047+j*.052;
+  link(at(.03*s,y,.73),at(.03*s,y,.85),.014,g.water>=15*(j+1)?aqua:rubber,4);
+ }
+ const stage=bedStage(g),h=.1+.105*stage;
+ for(let i=0;i<4;i++){
+  const v=-.78+.4*i;
+  link(at(0,top-.04,v),at(0,top+h,v),.014,[.25,.49,.16]);
+  for(let j=0;j<7;j++){
+   const a=j*2.4+i,f=j/7,y=top+.02+f*h,r=(1-.38*f)*(.09+.036*stage);
+   const u=cos(a)*r*.54,d=v+sin(a)*r*.54;
+   const mid=at(u,y+r*.56,d);
+   const tip=at(cos(a)*r,y+r*.28,v+sin(a)*r);
+   for(const sign of [-1,1]){
+    const edge=at(u-sign*.04*sin(a),y+r*.56-.023,d+sign*.04*cos(a));
+    quad(at(0,y,v),edge,tip,mid,[.12+.16*f,.37+.24*f,.14],3,[0,1,0]);
+   }
+  }
+  if(stage===4)for(const sign of [-1,1])oval(at(sign*.063,top+h-.068,v),[.065,.085,.059],[.98,.26,.06],0,8);
+ }
+}
+
 function locateSite(){
+ if(draft.kind==='Horta')return bedSite();
  const {kind,angle}=draft,land=kind==='Abrigo';
  const d=land?4.3:3.65;
  const x=state.x+sin(state.yaw)*d,z=state.z-cos(state.yaw)*d;
@@ -1198,19 +1334,27 @@ function finishSite(confirm){
  if(confirm){
   const {b,reason}=locateSite();
   if(reason){toast(reason);return}
-  state.fiber-=2;state.alloy--;state.builds.push(b);
+  if(b.kind==='Horta'){
+   state.fiber--;state.alloy--;
+   draft.home.bed={side:b.side,water:0,growth:0,tick:floor(state.calendar)};
+   bedSupports(draft.home);rebuildShelters();
+  }else{
+   state.fiber-=2;state.alloy--;state.builds.push(b);
+  }
   if(b.kind==='Abrigo'){registerPosts(b);rebuildShelters()}
-  save();chime(390);toast(b.kind+' concluído');
+  save();chime(390);toast(b.kind==='Abrigo'?'Abrigo construído':b.kind+' instalada');
  }
  draft=null;nextAnimation=0;hud();
 }
 function rotateSite(){
  if(!draft)return;
- draft.angle=(draft.angle+PI/12)%TAU;nextAnimation=0;hud();
+ if(draft.kind==='Horta')draft.side*=-1;
+ else draft.angle=(draft.angle+PI/12)%TAU;
+ nextAnimation=0;hud();
 }
 function previewSite(){
  const {b,w,l,high,reason}=locateSite();
- const land=b.kind==='Abrigo',base=land?high+.06:.42;
+ const land=b.kind==='Abrigo',garden=b.kind==='Horta',base=land?high+.06:garden?high+.79:.42;
  const color=reason?[1,.19,.09]:aqua;
  function line(u,v,h,U,V,H){
   const [x,z]=sitePoint(b,u,v),[X,Z]=sitePoint(b,U,V);
@@ -1219,7 +1363,12 @@ function previewSite(){
  for(const sign of [-1,1]){
   line(sign*w,-l,0,sign*w,l,0);
   line(-w,sign*l,0,w,sign*l,0);
-  line(0,-l*.87,.03,sign*.5,-l*.46,.03);
+  if(garden){
+   for(const end of [-1,1]){
+    const y=floorAt(...sitePoint(b,sign*w,end*l));
+    line(sign*w,end*l,y-base,sign*w,end*l,0);
+   }
+  }else line(0,-l*.87,.03,sign*.5,-l*.46,.03);
   if(land){
    line(sign*w,-l,2.1,sign*w,l,2.1);
    for(const k of [-1,1]){
@@ -1230,9 +1379,10 @@ function previewSite(){
   }
  }
  if(land)line(0,-l,2.65,0,l,2.65);
- else line(0,-.6,0,0,-.48,1.15);
+ else if(!garden)line(0,-.6,0,0,-.48,1.15);
 }
 function registerPosts(b){
+ if(b.bed)bedSupports(b);
  for(const u of [-1.65,1.65])for(const v of [-1.9,1.9]){
   const [x,z]=sitePoint(b,u,v),y=floorAt(x,z);
   block(x,z,.085,y-.3,y+3.6);
@@ -1248,6 +1398,7 @@ function fieldShelter(b){
  let high=-Infinity;
  for(const u of [-1.86,0,1.86])for(const v of [-2.12,0,2.12])high=max(high,floorAt(...sitePoint(b,u,v)));
  const eave=high+2.16,ridge=eave+.55;
+ if(b.bed)drawGarden(b,eave);
  const pipe=(a,c,r,col,mat=0)=>rod(a,c,r,r,col,mat,7);
  for(const s of [-1,1]){
   const edge=s*1.86;
@@ -1274,6 +1425,10 @@ function fieldShelter(b){
 
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
+ if(state.fruit>0)button('Comer fruto ('+state.fruit+') • +15 vida, +30 fôlego',()=>{
+  if(state.fruit<1||state.hp>=100&&state.stamina>=100)return;
+  state.fruit--;state.hp=min(100,state.hp+15);state.stamina=min(100,state.stamina+30);save();play();
+ }).disabled=state.hp>=100&&state.stamina>=100;
  if(state.zone===0)button('Mapa e frota · M',chart,true);
  button('Clima · '+skyClock(),weatherPanel);
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
@@ -1284,6 +1439,8 @@ function inventory(){
  },true);
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
+  const home=state.builds.find(underRoof);
+  if(home&&!state.sailing)gardenMenu(home);
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -1459,7 +1616,7 @@ function align(){
 function choice(){
  panel('O último sinal','<p>Lia aguarda sua decisão. Para onde vão as memórias?</p>');
  ['Transmitir às colônias','Devolver ao oceano'].forEach((label,i)=>button(label,()=>{
-  state.ending=i;state.zone=0;state.clock=i?195:0;state.calendar=secondsPerDay*(floor(state.calendar/secondsPerDay)+1)+(i?420:150);state.sailing=false;respawn();makeWorld();save();
+  state.ending=i;state.zone=0;state.clock=i?195:0;state.calendar=secondsPerDay*(floor(state.calendar/secondsPerDay)+1)+(i?420:150);tendAll();state.sailing=false;respawn();makeWorld();save();
   scene(...endings[i],finale);
  },i===0));
 }
@@ -1700,7 +1857,9 @@ function update(dt){
  }
  state.clock+=dt;
  const before=forecast(state.calendar,state.zone);
+ const previousSecond=floor(state.calendar);
  state.calendar+=dt;
+ if(floor(state.calendar)!==previousSecond)tendAll();
  const weather=forecast(state.calendar,state.zone);
  if(before<=.74&&weather>.74)toast('PAC • '+weatherLabel(weather,state.zone)+' à vista');
  if(state.free){
@@ -1788,9 +1947,10 @@ function hud(){
  const boat=nearRaft();
  const aboard=state.sailing;
  $('jump').hidden=aboard;
- const id=!g.ready&&!boat?nearbyMaterial():-1;
- $('act').hidden=!!motion.transfer||(!g.ready&&!boat&&id<0);
- $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
+ const garden=!g.ready&&facingGarden();
+ const id=!g.ready&&!garden&&!boat?nearbyMaterial():-1;
+ $('act').hidden=!!motion.transfer||(!g.ready&&!boat&&!garden&&id<0);
+ $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -1803,8 +1963,9 @@ function hud(){
  if(draft){
   const {reason,b}=locateSite();
   $('act').hidden=$('pointer').hidden=true;
+  $('rotateSite').textContent=b.kind==='Horta'?'Trocar lado':'Girar';
   $('placeSite').disabled=!!reason;
-  $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':'Q gira · E confirma · Esc cancela'));
+  $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(b.kind==='Horta'?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
  }
  if(t>toastTimer)$('toast').hidden=true;
 }
