@@ -24,7 +24,8 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 
 - O personagem vai até o convés da jangada próxima. A seleção e o rumo persistem no save. A saída exige baixa velocidade e busca uma margem ou água livre ao lado ou atrás. O alcance permite reembarcar pela popa da base.
 - Aceleração, ré, inércia, leme e sondagem do fundo com teclado ou direcional. Mãos no comando, casco e piloto acompanham a ondulação. A cobertura acompanha o rumo para proteger da chuva e sai da vista do piloto em terceira pessoa.
-- Verificados em simulação local seleção entre duas jangadas, movimento, bloqueio de saída, recarga com e sem identificador, desembarque, abrigo girado e regressões de campanha, economia e avatar. Inspeção de imagens OpenGL ES dos três níveis e correção da câmera sob o teto. Pendem colisões entre cascos, embarque com apoio individual das mãos, validação no navegador e POCO.
+- Verificados em simulação local seleção entre duas jangadas, movimento, bloqueio de saída, recarga com e sem identificador, desembarque, abrigo girado e regressões de campanha, economia e avatar. Inspeção de imagens OpenGL ES dos três níveis e correção da câmera sob o teto. Pendem embarque com apoio individual das mãos, validação no navegador e POCO.
+- Colisões entre embarcações usam retângulos orientados, incluindo flutuadores, durante manobras, construção, ampliação e escolha do ponto de saída. Simulados bloqueio lateral, rotação, falta de espaço no estaleiro e separação de cascos sobrepostos de saves antigos. A aproximação retangular pode limitar manobras junto às pontas estreitas.
 
 ## Próximas lacunas
 
