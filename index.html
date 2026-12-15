@@ -1089,9 +1089,9 @@ function collectMaterial(id){
  toast(type?'Liga +1':'Fibra +1');
  return true;
 }
-const cargoTypes=[['fiber','fibra'],['alloy','liga'],['fruit','fruto'],['rations','ração']];
+const cargoTypes=[['fiber','fibra'],['alloy','liga'],['fruit','fruto'],['rations','ração'],['flasks','cantil']];
 function cargoCount(box){
- return box.fiber+box.alloy+(box.fruit||0)+(box.rations||0);
+ return box.fiber+box.alloy+(box.fruit||0)+(box.rations||0)+(box.flasks||0);
 }
 function cargoPanel(boat){
  const box=boat.cargo;
@@ -1135,6 +1135,8 @@ function interact(){
  let goal=target();
  if(motion.transfer)return;
  if(!goal.ready){
+  const tap=facingPurifier();
+  if(tap)return waterPanel(tap);
   const home=facingGarden();
   if(home)return gardenPanel(home);
   const kitchen=facingGarden('kitchen');
@@ -1227,10 +1229,111 @@ function tend(g){
  g.tick=now;
  return before!==bedStage(g)||water!==floor(g.water/15);
 }
+// One unit is one flask. Only finished batches enter the drinking supply.
+function waterTick(p){
+ const now=floor(state.calendar),old=p.clean,status=p.source;
+ for(let i=p.tick;i<now;i++){
+  if(p.clean>=4&&p.rain>=4)break;
+  const rain=forecast(i+.5,0);
+  if(rain>.25)p.rain=min(4,p.rain+rain/12);
+  if(p.clean>=4)continue;
+  if(!p.source){
+   // Process manually supplied seawater before resuming automatic rain batches.
+   if(p.salt>=1){p.salt--;p.source='salt'}
+   else if(p.rain>=1){p.rain--;p.source='rain'}
+   else continue;
+   p.left=p.source==='rain'?15:40;
+  }
+  if(--p.left<=0){p.source=null;p.clean++}
+ }
+ p.tick=now;
+ return old!==p.clean||status!==p.source;
+}
+function facingPurifier(){
+ if(state.zone!==0||state.sailing||motion.transfer)return null;
+ for(const b of state.builds){
+  if(!b.purifier||!underRoof(b))continue;
+  const [x,z]=sitePoint(b,1.44,-1.88);
+  const dx=x-state.x,dz=z-state.z;
+  const y=floorAt(...sitePoint(b,1.65,-1.9))+1.22;
+  const dy=y-state.y+.395*motion.crouch;
+  const aim=(dx*sin(state.yaw)-dz*cos(state.yaw))*cos(state.pitch)+dy*sin(state.pitch);
+  if(aim>.95*hypot(dx,dy,dz))return b;
+ }
+ return null;
+}
+function waterAccess(home){
+ return state.zone===0&&!state.sailing&&!motion.transfer&&underRoof(home)&&state.builds.includes(home);
+}
+function waterMenu(home){
+ if(home.purifier){
+  button('Água potável · '+home.purifier.clean+'/4',()=>waterPanel(home));
+  return;
+ }
+ button('Instalar purificador • 1 fibra',()=>{
+  if(!waterAccess(home)||home.purifier||state.fiber<1)return;
+  state.fiber--;
+  home.purifier={tick:floor(state.calendar),rain:0,salt:0,clean:0,source:null,left:0};
+  save();rebuildShelters();waterPanel(home);
+ }).disabled=state.fiber<1||!!motion.transfer;
+}
+function waterPanel(home){
+ const p=home.purifier;
+ if(!p||!waterAccess(home))return play();
+ const status=p.source?(p.source==='rain'?'Filtrando chuva':'Dessalinizando')+' · '+p.left+' s':p.clean===4?'Reserva cheia':'Aguardando chuva ou água do mar';
+ panel('Purificador do abrigo','<small>'+status+'</small><p>Água potável · '+p.clean+'/4<br>Chuva coletada · '+p.rain.toFixed(1)+'/4<br>Água salgada na fila · '+p.salt+'/4</p><p>A calha recolhe chuva. Para trazer água do mar, abra a mochila na superfície ou a bordo. O preparo continua enquanto você explora.</p>');
+ const valid=()=>waterAccess(home)&&home.purifier===p;
+ button('Encher cantil • 1 porção',()=>{
+  if(!valid()||p.clean<1)return;
+  p.clean--;state.flasks=(state.flasks||0)+1;save();rebuildShelters();waterPanel(home);
+ },true).disabled=p.clean<1;
+ button('Adicionar água do mar ('+(state.brine||0)+')',()=>{
+  if(!valid()||!(state.brine>0)||p.salt>=4)return;
+  state.brine--;p.salt++;save();waterPanel(home);
+ }).disabled=!(state.brine>0)||p.salt>=4;
+ if(home.bed)button('Irrigar horta • 1 porção',()=>{
+  if(!valid()||p.clean<1||home.bed.water>=60)return;
+  p.clean--;home.bed.water=min(60,home.bed.water+30);save();rebuildShelters();waterPanel(home);
+ }).disabled=p.clean<1||home.bed.water>=60;
+ button('Voltar à mochila',inventory);
+}
+function atSea(){
+ return state.zone===0&&!motion.transfer&&(state.sailing||(swimming&&state.y>=0));
+}
+function waterInventory(){
+ if(atSea())button('Coletar água do mar · '+(state.brine||0)+'/2',()=>{
+  if(!atSea()||state.brine>=2)return;
+  state.brine=(state.brine||0)+1;save();play();toast('Água salgada • leve ao purificador');
+ }).disabled=state.brine>=2;
+ if(state.flasks>0)button('Beber água ('+state.flasks+') • +40 fôlego e recuperação rápida por 60 s',()=>{
+  if(!(state.flasks>0)||state.hydratedUntil>state.calendar||swimming||state.sailing||motion.transfer)return;
+  state.flasks--;state.stamina=min(100,state.stamina+40);
+  state.hydratedUntil=state.calendar+60;eatGesture('water');save();play();
+ }).disabled=state.hydratedUntil>state.calendar||swimming||state.sailing||!!motion.transfer;
+}
+function drawPurifier(home,eave){
+ const p=home.purifier;
+ const at=(x,y,z)=>{const [a,c]=sitePoint(home,x,z);return [a,y,c]};
+ const base=floorAt(...sitePoint(home,1.65,-1.9))+.87;
+ const tube=(a,b,r,col,mat=0)=>rod(a,b,r,r,col,mat,10);
+ tube(at(1.82,eave,-2.08),at(1.82,eave,-1.48),.067,metal);
+ tube(at(1.82,eave,-1.88),at(1.44,eave-.26,-1.88),.032,ceramic);
+ tube(at(1.44,eave-.26,-1.88),at(1.44,base+.69,-1.88),.032,ceramic);
+ tube(at(1.44,base,-1.88),at(1.44,base+.69,-1.88),.147,metal);
+ for(const y of [0,.1,.57,.68])tube(at(1.44,base+y,-1.88),at(1.44,base+y+.033,-1.88),.158,ceramic);
+ for(let j=0;j<4;j++){
+  const y=base+.17+j*.098;
+  tube(at(1.34,y,-1.75),at(1.42,y,-1.72),.021,j<p.clean?aqua:rubber,4);
+ }
+ tube(at(1.44,base+.06,-1.83),at(1.44,base+.06,-1.61),.027,metal);
+ tube(at(1.44,base+.09,-1.61),at(1.44,base-.02,-1.61),.028,p.source?amber:ceramic,p.source?4:0);
+}
+
 function tendAll(previous=floor(state.calendar)-1){
  let changed=false;
  for(const b of state.builds){
   if(b.bed&&tend(b.bed))changed=true;
+  if(b.purifier&&waterTick(b.purifier))changed=true;
   const end=b.kitchen?.readyAt;
   if(end!=null&&end>previous&&end<=state.calendar)changed=true;
  }
@@ -1481,6 +1584,7 @@ function fieldShelter(b){
  const eave=high+2.16,ridge=eave+.55;
  if(b.bed)drawGarden(b,eave);
  if(b.kitchen)drawKitchen(b);
+ if(b.purifier)drawPurifier(b,eave);
  const pipe=(a,c,r,col,mat=0)=>rod(a,c,r,r,col,mat,7);
  for(const s of [-1,1]){
   const edge=s*1.86;
@@ -1507,6 +1611,7 @@ function fieldShelter(b){
 
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
+ waterInventory();
  if(state.rations>0)button('Comer ração ('+state.rations+') • vigor por 90 s',()=>{
   if(!state.rations||state.vigorUntil>state.calendar)return;
   state.rations--;state.hp=min(100,state.hp+30);state.stamina=min(100,state.stamina+60);
@@ -1527,7 +1632,7 @@ function inventory(){
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
-  if(home&&!state.sailing){gardenMenu(home);kitchenMenu(home)}
+  if(home&&!state.sailing){gardenMenu(home);kitchenMenu(home);waterMenu(home)}
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -1966,7 +2071,8 @@ function update(dt){
  const low=key('KeyC')&&!key('Space')&&!swimming&&!state.sailing;
  motion.crouch=approach(motion.crouch,low?1:0,10,dt);
  const running=!low&&sprint&&intensity>.1&&!state.windDown&&!swimming&&!state.sailing;
- state.stamina=clamp(state.stamina+dt*(running?(state.vigorUntil>state.calendar?-4:-8):6),0,100);
+ const regen=state.hydratedUntil>state.calendar?12:6;
+ state.stamina=clamp(state.stamina+dt*(running?(state.vigorUntil>state.calendar?-4:-8):regen),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
  const oldX=state.x,oldZ=state.z;
@@ -2024,6 +2130,7 @@ function hud(){
  const g=target();
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
  if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
+ if(state.hydratedUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>');
  if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<div>'+frameRate+' FPS · '+canvas.width+' × '+canvas.height+'</div>');
  $('camera').hidden=!state.sailing||!!motion.transfer;
  $('orbit').hidden=!state.sailing||!state.third||!!motion.transfer;
@@ -2036,11 +2143,12 @@ function hud(){
  const boat=nearRaft();
  const aboard=state.sailing;
  $('jump').hidden=aboard;
- const garden=!g.ready&&facingGarden();
- const kitchen=!g.ready&&!garden&&facingGarden('kitchen');
- const id=!g.ready&&!garden&&!boat&&!kitchen?nearbyMaterial():-1;
- $('act').hidden=!!motion.transfer||(!g.ready&&!boat&&!garden&&!kitchen&&id<0);
- $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
+ const tap=!g.ready&&facingPurifier();
+ const garden=!g.ready&&!tap&&facingGarden();
+ const kitchen=!g.ready&&!tap&&!garden&&facingGarden('kitchen');
+ const id=!g.ready&&!tap&&!garden&&!boat&&!kitchen?nearbyMaterial():-1;
+ $('act').hidden=!!motion.transfer||(!g.ready&&!tap&&!boat&&!garden&&!kitchen&&id<0);
+ $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -2486,7 +2594,14 @@ function mealPose(wrist,meal){
  wrist[0]+=(.042-wrist[0])*lift;wrist[1]+=(-.128-wrist[1])*lift;wrist[2]+=(.097-wrist[2])*lift;
  const portion=1-.6*clamp((p-.45)*10,0,1);
  const at=(x,y,z)=>add(wrist,[x-.025,y,z+.117]);
- if(meal.packed){
+ if(meal.packed==='water'){
+  const axis=unit([-.08*lift,1,-1.45*lift]);
+  const point=d=>add(at(0,0,0),mul(axis,d));
+  rod(point(-.096),point(.079),.041,.041,metal,0,14);
+  rod(point(.079),point(.105),.041,.018,ceramic,8,14);
+  rod(point(.105),point(.135),.018,.014,rubber,8,10);
+  for(const y of [-.083,.058])rod(point(y),point(y+.011),.042,.042,aqua,4,14);
+ }else if(meal.packed){
   rod(at(0,-.063,0),at(0,.073*portion,0),.033,.035,metal,8,8);
   rod(at(0,.073*portion,0),at(0,.141*portion,0),.031,.028,[.86,.46,.16],6,8);
   rod(at(0,.004,0),at(0,.018,0),.036,.036,aqua,4,8);

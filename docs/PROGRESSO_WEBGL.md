@@ -68,6 +68,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Frutos e rações compartilham os 16 espaços do baú com os materiais. Em terra, o personagem leva a comida à boca. A ração recupera até 30 de vida e 60 de fôlego e reduz pela metade o custo de correr por 90 segundos sem acumular efeitos. Valores propostos para balanceamento.
 - Simulação local confirmou encaixe sem sobrepor a horta, recarga durante o preparo, proteção contra duplicação, consumo, custo de corrida e transferências em baú antigo. Regressões de campanha, movimento, frota e agricultura passaram. Renderizações OpenGL ES da bancada e dos gestos. Pendentes validação de toque, desempenho no POCO, receitas adicionais e abastecimento de água potável.
 
+### Água potável e expedições
+
+- Purificador preso ao pilar do abrigo por uma fibra. Acesso pela mochila ou mirando no aparelho. Recebe chuva automaticamente e água salgada coletada pelo jogador na superfície ou a bordo. Filtragem em 15 segundos de jogo e dessalinização em 40, com prioridade para a água salgada na próxima porção. A reserva comporta quatro porções para cantis e irrigação.
+- Cantis ocupam espaço nos baús. Beber em terra recupera 40 de fôlego e dobra a recuperação por 60 segundos, com gesto em primeira pessoa. Valores de balanceamento propostos. Os saves antigos podem instalar o equipamento sem conversão.
+- Simulação local confirmou seca, fila de tratamento, recarga durante a dessalinização, produção em outra região, limite de estoque, irrigação, acesso pela mira, consumo, recuperação e transferência de cantis. Regressões de campanha, frota e agricultura passaram. Imagens OpenGL ES do aparelho e do cantil. Pendentes saneamento de comunidades, reúso, tratamento de contaminação, validação no navegador e no POCO.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
