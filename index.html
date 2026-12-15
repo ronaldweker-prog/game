@@ -1690,6 +1690,26 @@ function suit(sealed,close=false){
  rod([0,1.12,-.195],[0,1.418,-.195],.054,.058,metal);
  rod([0,1.225,-.25],[0,1.385,-.25],.012,.012,aqua,4);
 }
+// Sample heel and toe in world space, then rotate the boot around its ankle.
+function solePitch(x,z,yaw,weight){
+ if(weight<=.001)return 0;
+ const dx=sin(yaw),dz=-cos(yaw);
+ const heel=floorAt(x-.102*dx,z-.102*dz);
+ const toe=floorAt(x+.186*dx,z+.186*dz);
+ return clamp(atan2(toe-heel,.288),-.48,.48)*weight;
+}
+function tiltBoot(start,ankle,pitch){
+ if(abs(pitch)<.001)return;
+ const c=cos(pitch),s=sin(pitch);
+ for(let i=start;i<cursor;i+=10){
+  const y=vertices[i+1]-ankle[1],z=vertices[i+2]-ankle[2];
+  vertices[i+1]=ankle[1]+y*c+z*s;
+  vertices[i+2]=ankle[2]+z*c-y*s;
+  const ny=vertices[i+4],nz=vertices[i+5];
+  vertices[i+4]=ny*c+nz*s;
+  vertices[i+5]=nz*c-ny*s;
+ }
+}
 function diver(){
  const s=state,m=motion;
  const start=cursor;
@@ -1717,11 +1737,16 @@ function diver(){
    ankle[1]=ankle[1]*(1-swim)+swim*.132;
    ankle[2]+=swim*side*.23*sin(m.stroke*2);
   }
+  const planted=s.sailing||m.transfer?0:(1-swim)*(1-m.air)*clamp(1-(foot.lift||0)*8,0,1);
+  const pitch=solePitch(fx,fz,yaw,planted);
+  ankle[1]+=.102*(1/cos(pitch)-1);
   const knee=kneeJoint(hip,ankle);
   limb(hip,knee,.102,.064);limb(knee,ankle,.078,.051);
   oval(add(knee,[0,0,.025]),[.078,.088,.067],metal,0,8);
+  const bootStart=cursor;
   oval(add(ankle,[0,-.034,.05]),[.069,.063,.143],rubber,8,10);
   oval(add(ankle,[0,-.08,.04]),[.072,.022,.146],neoprene,8,8);
+  tiltBoot(bootStart,ankle,pitch);
   if(swim>.45)oval(add(ankle,[0,-.127,-.065]),[.093,.153,.038],copper,8,8);
   const shoulder=[side*.224,1.41,-step*.17];
   const wave=m.stroke+(side===1?PI:0);

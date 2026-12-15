@@ -27,6 +27,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Verificados em simulação local seleção entre duas jangadas, movimento, bloqueio de saída, recarga com e sem identificador, desembarque, abrigo girado e regressões de campanha, economia e avatar. Inspeção de imagens OpenGL ES dos três níveis e correção da câmera sob o teto. Pendem embarque com apoio individual das mãos, validação no navegador e POCO.
 - Colisões entre embarcações usam retângulos orientados, incluindo flutuadores, durante manobras, construção, ampliação e escolha do ponto de saída. Simulados bloqueio lateral, rotação, falta de espaço no estaleiro e separação de cascos sobrepostos de saves antigos. A aproximação retangular pode limitar manobras junto às pontas estreitas.
 
+### Apoio em rampas
+
+- Em terceira pessoa, cada bota gira pelo tornozelo conforme a diferença de altura entre calcanhar e ponta. A inclinação diminui ao levantar o pé, saltar ou nadar e fica desativada no convés e nas transferências.
+- Simulação local em 832 posições da primeira varredura, com 817 inclinações acima de 0,01 rad em módulo. Conferidos limites, peso zero, vértices finitos, regressões de campanha e pilotagem e renderização da ilha em OpenGL ES. Faltam inclinação lateral, degraus e avaliação em movimento no aparelho.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
