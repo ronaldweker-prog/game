@@ -44,6 +44,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Luvas com três segmentos por dedo, polegar em oposição, proteção e cor do traje. Flexão varia com corrida, alcance, nado e leme. PAC no pulso da exploração indica oxigênio em 12 segmentos e direção da marca ou objetivo.
 - Simulação local de save anterior, bloqueio da troca a pé, órbita, troca a bordo, saída e regressões de campanha, PAC e frota. Imagens OpenGL ES de repouso, alcance, nado e leme. Pendentes contato preciso dos dedos com objetos, anatomia facial, ferramentas equipadas, câmera de inspeção contextual e desempenho no navegador e POCO. A referência visual de Ronald ainda não foi alcançada.
 
+### Coleta na ilha e carga de convés
+
+- Depois do respirador, E ou ação de toque recolhe fibra ou liga a pé quando a missão e o embarque não têm prioridade. Seleção por distância, direção e obstrução do cenário. A mochila fabrica um coletor por uma liga, com alcance de 6 m em vez de 4 m. Dedos, pinça e amostra acompanham o gesto. O crédito é imediato para preservar saves durante a animação.
+- Cada embarcação aceita um baú de 16 unidades por uma fibra. Transferências individuais de liga e fibra persistem por barco. Uma faixa luminosa indica a ocupação.
+- Simulação local confirmou alcance, obstáculo, orientação, coleta dos dois materiais, bloqueio de duplicação, limite do baú, retirada, recarga e separação da carga. Regressões de campanha e frota passaram. Renderizações OpenGL ES da ferramenta, amostras e baú. Pendentes validação por toque no POCO, desempenho e contato físico preciso. A animação aproxima a amostra na tela e não simula física de objetos soltos.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
