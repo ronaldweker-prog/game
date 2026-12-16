@@ -507,7 +507,18 @@ void main(){
     c+=C*vec3(1.07,.72,.54)*key*(1.-smoothstep(.6,3.1,dist));
    }
   }
-  if(P.y<0. && zone==0){
+  if(M==39){
+   float sheen=pow(max(0.,dot(reflect(v,n),sun)),26.);
+   float patina=noise(uv*21.)*.6+noise(uv*79.)*.4;
+   c=c*(.88+.18*patina)+vec3(.136,.17,.172)*sheen*(1.-storm*.7);
+   c+=vec3(.025,.047,.051)*pow(1.-abs(dot(n,v)),3.);
+  }
+  if(M==38){
+   float fresnel=pow(1.-abs(dot(n,v)),3.);
+   c=mix(C*.6,vec3(.24,.47,.53),.19+.66*fresnel)+vec3(.04,.075,.09)*pow(max(0.,dot(reflect(v,n),sun)),22.);
+   c*=.94+.06*noise(uv*42.);
+  }
+  if(P.y<0. && zone==0 && M!=37){
    float ripple=abs(fb(uv*1.5+time*.29)-fb(uv*1.7-time*.21));
    // Direct sun disappears progressively in the deep basin and in storms.
    float descent=max(0.,-P.y-6.);
@@ -516,7 +527,7 @@ void main(){
       +vec3(.17,.43,.38)*pow(1.-ripple,24.)*max(0.,n.y)*caustic;
   }
  }
- if(wet){
+ if(wet&&M!=37){
   float descent=max(0.,-eye.y-6.);
   float scatter=exp(-descent*.058)*(1.-.38*storm);
   vec3 deep=mix(vec3(.004,.072,.17),vec3(.04,.58,.66),clamp(.52+v.y*.62+eye.y*.03,0.,1.))*scatter;
@@ -524,7 +535,7 @@ void main(){
   c=mix(c,deep,1.-exp(-dist*(.072+.014*storm+.0015*descent)));
   c+=vec3(.05,.18,.19)*pow(noise(vec2(v.x*.9+v.z*.37+time*.003,v.y*.04)*53.),3.)*max(.0,.6+v.y)*exp(-descent*.135)*(1.-.65*storm);
  }else if(zone==1)c=mix(c,vec3(.008,.045,.088),1.-exp(-dist*.047));
- if(M!=5 && zone!=1){
+ if(M!=5 && M!=37 && zone!=1){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
   if(!wet)c=mix(c,mix(horizon(),vec3(.28,.37,.46)*(.55+.62*light),storm),1.-exp(-(.004+.024*storm)*dist));
  }
@@ -564,9 +575,15 @@ void main(){
  if(cabinFade>0.&&zone==0&&M!=5&&M!=4&&M!=2)
   c=cabinLight(c,M==11?vec3(.18):M==32?C*.6:C,v);
  if(M==4)c+=C*(.16+.72*(1.-light));
- if(M!=5 && lamp>.5){
+ if(M!=5 && M!=37 && lamp>.5){
   float spot=smoothstep(.8,.982,dot(v,forward));
   c+=vec3(.88,.94,.85)*spot*(.17+.62*clamp(C,0.,1.))/(1.+.047*dist*dist);
+ }
+ if(M==37){
+  vec3 normal=normalize(N);
+  float fill=.48+.24*max(0.,normal.y)+.12*max(0.,dot(normal,-forward));
+  float grain=.94+.12*noise((P.xz+P.y*vec2(.43,.71))*49.);
+  c=C*fill*grain+vec3(.035,.052,.055)+vec3(.04,.065,.07)*pow(1.-abs(dot(normal,v)),3.);
  }
  color=vec4(pow(max(c,vec3(0.)),vec3(.92)),alpha);
 }`;
@@ -875,6 +892,11 @@ function resolveObstacles(x,z,slide=true,dt=1/60){
   const nx=distance>.00001?dx/distance:1,nz=distance>.00001?dz/distance:0;
   x=o.x+nx*gap;z=o.z+nz*gap;
   if(slide)slideAlong(nx,nz);
+ }
+ const sub=state.zone===0&&!state.subPilot&&state.sub;
+ if(sub&&state.y+.12>sub.y-1&&state.y-1.61<sub.y+1){
+  const dx=x-sub.x,dz=z-sub.z,d=hypot(dx,dz),r=1.35;
+  if(d<r){x=sub.x+r*(d>.001?dx/d:1);z=sub.z+r*(d>.001?dz/d:0);if(slide)slideAlong(d>.001?dx/d:1,d>.001?dz/d:0)}
  }
  if(slide&&!state.sailing&&state.zone===0&&cabins.length)return resolveDecks(x,z,dt);
  return [x,z];
@@ -1902,10 +1924,11 @@ function chart(){
  if(s.free)ports.forEach(p=>map+=dot(p,'#e9fff3',2));
  if(s.stage>=3)marineSites.forEach((p,i)=>map+=dot(p,marineRecord(i)?.seenAt!=null?'#55d8ff':'#45789f',2.2));
  s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
+ if(s.sub)map+=dot(s.sub,'#c6ff78',3);
  map+=dot(g,'#fae56b',2.7);
  if(s.pin&&shown(s.pin))map+='<path stroke="#ff88bc" stroke-width="'+factor+'" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
  map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+') scale('+factor+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
- panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos · azul indica sinais submersos. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
+ panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos · verde-lima indica submersível · azul indica sinais submersos. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
  const el=$('chart');
  el.onclick=e=>{
   const r=el.getBoundingClientRect();
@@ -1915,6 +1938,7 @@ function chart(){
  };
  button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
  if(s.stage>=3)button('Carta batimétrica',marinePanel);
+ if(s.sub)button('Submersível · '+floor(s.sub.charge)+'%',subPanel);
  if(s.pin)button('Remover marca',()=>{delete s.pin;save();chart()});
  button('Continuar',play,true);
  if(s.free)button('Rotas e contratos',logbook);
@@ -1926,7 +1950,7 @@ function chart(){
    if(s.alloy<1||integrity(b)>=100)return;
    s.alloy--;b.hull=min(100,integrity(b)+40);save();chart();
   }).disabled=s.alloy<1;
-  if(!b.tier||s.sailing||motion.transfer)return;
+  if(!b.tier||s.sailing||activeSub()||motion.transfer)return;
   if(s.call?.id===i)button('Cancelar chamada',()=>{delete s.call;save();chart()});
   else if(distance>3.7&&!s.call)button('Chamar até aqui',()=>{
    s.call={id:i,x:s.x,z:s.z};save();play();
@@ -2098,6 +2122,7 @@ function hull(b){
 
 function start(){
  beginAudio();
+ if(state.subPilot&&!restoreSub())delete state.subPilot;
  if(state.sailing){
   const boat=nearRaft();
   if(boat){
@@ -2107,7 +2132,7 @@ function start(){
   }else state.sailing=false;
  }
  state.pilotThird??=!!state.third;
- state.third=!!state.sailing&&state.pilotThird;
+ state.third=!!(state.sailing||activeSub())&&state.pilotThird;
  centerView();
  if(state.free)return play();
  if(state.ending>=0)return finale();
@@ -2119,6 +2144,7 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
+ delete state.subPilot;resetSubMotion();
  draft=null;
  state.third=false;
  delete state.call;
@@ -2211,7 +2237,7 @@ function marinePoint(p){
  return p.type?[b[0]+.16*cos(p.site),b[1]+.82,b[2]+.16*sin(p.site)]:add(b,[0,.76,0]);
 }
 function surveyMarine(){
- if(state.zone!==0||state.stage<3||!swimming||state.sailing||state.y>-.8)return;
+ if(state.zone!==0||state.stage<3||(!swimming&&!activeSub())||state.sailing||state.y>-.8)return;
  for(const [i,s] of marineSites.entries()){
   if(marineRecord(i)?.seenAt!=null||hypot(s.x-state.x,s.z-state.z)>9.4)continue;
   if(s.kind==='deep'&&state.y> -7)continue;
@@ -2310,6 +2336,7 @@ function deckChest(x,z,cargo){
 
 function interact(){
  if(mode!=='game')return;
+ if(activeSub())return enterExitSub();
  if(draft)return finishSite(true);
  let goal=target();
  if(motion.transfer||motion.task)return;
@@ -2324,6 +2351,7 @@ function interact(){
   const kitchen=facingGarden('kitchen');
   if(kitchen)return kitchenPanel(kitchen);
   if(collectMarine()){hud();return}
+  if(nearSub())return enterExitSub();
   if(nearRaft())return changeCrew();
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
@@ -2766,6 +2794,7 @@ function shelterPowerMenu(home){
 }
 
 function tendAll(previous=floor(state.calendar)-1){
+ tickSubPower(max(0,floor(state.calendar)-previous));
  let changed=false;
  for(const b of state.builds){
   if(b.kind==='Abrigo'&&advanceShelterPower(b))changed=true;
@@ -3515,6 +3544,7 @@ function fieldShelter(b,layout){
 }
 
 function inventory(){
+ if(activeSub())return subPanel();
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
  guideMenu();
  if(state.zone===3)$('panel').insertAdjacentHTML('beforeend','<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor. O frio atrasa a recuperação do fôlego e, em 100%, tira vida. Os aquecedores não bloqueiam os pulsos.</small>');
@@ -3539,6 +3569,7 @@ function inventory(){
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
+  button(state.sub?'Submersível • '+floor(state.sub.charge)+'%':'Estaleiro submersível',subPanel);
   if(state.extendedTank)$('panel').insertAdjacentHTML('beforeend','<p>Respirador reforçado · 32% menos consumo de O₂</p>');
   else button('Reforçar respirador • 2 fibras + 3 ligas',()=>{
    if(installDiveTank())play();
@@ -3587,7 +3618,7 @@ function inventory(){
  button('Voltar',play);
 }
 function nearRaft(){
- if(state.zone!==0)return null;
+ if(state.zone!==0||activeSub())return null;
  const active=state.builds[state.vessel];
  if(state.sailing&&active?.kind==='Jangada')return active;
  let closest=null,range=3.9;
@@ -3618,6 +3649,12 @@ function overlapHull(x,z,yaw,w,l,b){
             v+l*parallel+w*across-abs(dz*a-dx*h));
 }
 function clearHull(boat,x,z,yaw,tier,building=false){
+ const parked=state.sub;
+ if(parked&&parked.y> -2.75){
+  const radius=hypot(beam[tier],lengthZ[tier])+1.65;
+  const d=hypot(x-parked.x,z-parked.z);
+  if(d<radius&&(building||!boat||d<hypot(boat.x-parked.x,boat.z-parked.z)-.00001))return false;
+ }
  for(const b of state.builds){
   if(b===boat||b.kind!=='Jangada'||abs(x-b.x)>10||abs(z-b.z)>10)continue;
   const depth=overlapHull(x,z,yaw,beam[tier],lengthZ[tier],b);
@@ -3644,6 +3681,7 @@ function landingPoint(boat){
  return best;
 }
 function changeCrew(){
+ if(activeSub()||nearSub())return enterExitSub();
  if(motion.transfer)return;
  const boat=nearRaft();
  if(!boat)return;
@@ -3786,14 +3824,14 @@ function centerView(){
  orbit.active=false;orbit.yaw=0;orbit.pitch=0;
 }
 $('orbit').onclick=()=>{
- if(!state.sailing||!state.third)return;
+ if((!state.sailing&&!activeSub())||!state.third)return;
  if(orbit.active)centerView();
  else orbit.active=true;
  hud();
 };
 $('camera').onclick=()=>{
- if(!state.sailing||motion.transfer)return;
- centerView();state.pilotThird=state.third=!state.third;hud();save();
+ if((!state.sailing&&!activeSub())||motion.transfer)return;
+ centerView();subMotion.lookX=subMotion.lookY=0;state.pilotThird=state.third=!state.third;hud();save();
 };
 $('act').onclick=interact;
 $('placeSite').onclick=()=>finishSite(true);
@@ -3802,6 +3840,10 @@ $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
  if(motion.transfer&&state.sailing)return;
+ if(activeSub()&&!orbit.active){
+  subMotion.lookX=clamp(subMotion.lookX+dx*.004*settings.sensitivity,-.91,.91);
+  subMotion.lookY=clamp(subMotion.lookY-dy*.004*settings.sensitivity,-.72,.57);return;
+ }
  if(orbit.active){
   orbit.yaw+=dx*.004*settings.sensitivity;
   orbit.pitch=clamp(orbit.pitch-dy*.004*settings.sensitivity,-1.32-state.pitch,1.12-state.pitch);
@@ -4201,11 +4243,17 @@ function update(dt){
  }
  if(movingShutters.length)advanceShutters(dt);
  if(state.call)rendezvous(dt,weather);
+ if(state.sub?.recall&&!activeSub())advanceSubRecall(dt,weather);
  if(state.pin&&state.zone===0&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2){
   delete state.pin;save();toast('PAC • Ponto alcançado');
  }
  let strafe=axisX+key('KeyD')-key('KeyA'),ahead=axisY+key('KeyW')-key('KeyS');
  const intensity=hypot(strafe,ahead);
+ if(activeSub()){
+  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
+  driveSub(clamp(strafe,-1,1),clamp(ahead,-1,1),weather,dt);
+  surveyMarine();if(t-lastSave>6){save();lastSave=t}return;
+ }
  if(state.stamina<1)state.windDown=true;
  if(state.stamina>25)state.windDown=false;
  const sprint=key('ShiftLeft')||key('ShiftRight')||hypot(axisX,axisY)>.91;
@@ -4301,8 +4349,8 @@ function hud(){
  if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
  if(state.hydratedUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>');
  if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<div>'+frameRate+' FPS · '+canvas.width+' × '+canvas.height+'</div>');
- $('camera').hidden=!state.sailing||!!motion.transfer;
- $('orbit').hidden=!state.sailing||!state.third||!!motion.transfer;
+ $('camera').hidden=(!state.sailing&&!activeSub())||!!motion.transfer;
+ $('orbit').hidden=(!state.sailing&&!activeSub())||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
  $('camera').textContent=state.third?'3ª':'1ª';
  const dive=diveReading(),cue=waveCue();
@@ -4338,6 +4386,7 @@ function hud(){
  const id=!g.ready&&!tap&&!garden&&!boat&&!kitchen&&!marine?nearbyMaterial():-1;
  $('act').hidden=!!motion.transfer||!!motion.task||(!direct&&!g.ready&&!tap&&!boat&&!garden&&!kitchen&&!marine&&id<0);
  $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):marine?(marine.type?'Recuperar liga':'Colher alga'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
+ if(!g.ready&&!direct&&!tap&&!garden&&!kitchen&&!marine&&nearSub()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Entrar na cabine'}
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -4354,6 +4403,7 @@ function hud(){
   $('placeSite').disabled=!!reason;
   $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(draft.home?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
  }
+ if(activeSub())subHud();
  if(t>toastTimer)$('toast').hidden=true;
 }
 // VISÃO projects the observed signal onto the existing ray silhouette.
@@ -6383,6 +6433,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
+  if(s.sub&&(activeSub()||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,activeSub()&&subMotion.cabin&&mode==='game');
   for(const b of s.builds){
    if(b.kind!=='Jangada')continue;
    const tier=b.tier||0;
@@ -6420,7 +6471,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  if(mode==='game'){
   const g=target();
   if(!draft&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}
+  if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
  }
  upload(moving);
 }
@@ -6474,6 +6525,7 @@ function cameraLimit(origin,delta,bench=null){
 }
 function camera(dt=0){
  const s=state;
+ if(activeSub()&&mode==='game')return subCamera(dt);
  let eye=bodyOrigin(),forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
  if(mode==='game')eye[1]+=motion.stepOffset-.395*motion.crouch;
  if(mode==='home'||mode==='film'){
@@ -6599,14 +6651,14 @@ function frame(now){
  lightShelter(cam.eye);
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
  gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
- gl.uniform3fv(loc.foot,mode==='game'&&!swimming?[state.x,state.y-1.68,state.z]:[0,-500,0]);
+ gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()?[state.x,state.y-1.68,state.z]:[0,-500,0]);
  const phase=TAU*(state.calendar/secondsPerDay-.25);
  const sun=unit([cos(phase),.82*sin(phase),-.62*sin(phase)]);
  const storm=forecast(state.calendar,state.zone);
  gl.uniform3fv(loc.sun,sun);
  gl.uniform1f(loc.light,clamp((sun[1]+.19)*2.75,0,1));
  gl.uniform1f(loc.storm,storm);
- gl.uniform1f(loc.lamp,Number(state.lamp&&mode==='game'));
+ gl.uniform1f(loc.lamp,Number((state.lamp||activeSub())&&mode==='game'));
  gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
@@ -6623,7 +6675,7 @@ function frame(now){
   meshView={forward:cam.forward,eye:cam.eye,aspect,zoom:viewZoom()};
   actors(cam,planes);
   const [left,right]=shoeShadows;
-  const visible=mode==='game'&&!state.third&&left.center[1]>-400;
+  const visible=mode==='game'&&!state.third&&!activeSub()&&left.center[1]>-400;
   gl.uniform3fv(loc.soleL,visible?left.center:[0,-500,0]);
   if(visible){
    gl.uniform3fv(loc.axisL,left.axis);
@@ -6650,5 +6702,376 @@ function frame(now){
  }
  requestAnimationFrame(frame);
 }
+// A small two-module pressure vessel, independent of the surface fleet.
+// All permanent properties belong to the save. Velocity and camera offsets do not.
+const subMotion={speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1};
+const subCosts={fiber:4,alloy:6},subSurface=-.82;
+function activeSub(){return state.zone===0&&state.subPilot&&state.sub||null}
+function resetSubMotion(){Object.assign(subMotion,{speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1})}
+function subPoint(b,u,h,v){
+ const c=cos(b.heading),s=sin(b.heading);
+ return [b.x+c*u+s*v,b.y+h,b.z+s*u-c*v];
+}
+function subRating(b){return b.reinforced?29:16}
+function subClear(b,x=b.x,y=b.y,z=b.z,heading=b.heading){
+ if(hypot(x,z)>worldRadius-2.2||y>subSurface+.001)return false;
+ const c=cos(heading),s=sin(heading);
+ // Tapered fore and aft, plus the two outboard thrusters. The full
+ // swept footprint is checked at each physics substep, including turns.
+ for(const [u,v,r] of [[0,0,1],[.94,.1,.69],[-.94,.1,.69],[0,1.51,.61],[0,-1.46,.62],[.65,-.93,.78],[-.65,-.93,.78]]){
+  const px=x+c*u+s*v,pz=z+s*u-c*v;
+  if(floorAt(px,pz)>y-r-.12)return false;
+  for(const o of obstacles){
+   if(!o.solid||y+r<o.low||y-r>o.high)continue;
+   if(abs(px-o.x)<o.radius+.48&&abs(pz-o.z)<o.radius+.48&&hypot(px-o.x,pz-o.z)<o.radius+.48)return false;
+  }
+ }
+ if(y> -3)for(const ship of state.builds){
+  if(ship.kind==='Jangada'&&hypot(x-ship.x,z-ship.z)<hypot(beam[ship.tier||0],lengthZ[ship.tier||0])+1.95)return false;
+ }
+ return true;
+}
+function subLaunch(){
+ if(state.zone!==0||state.sailing||activeSub()||motion.transfer||state.y<-.35||state.sub||state.stage<3)return null;
+ // Locate a genuine safe launching site in sight, close to the shore.
+ for(const distance of [3,4,5,6])for(const angle of [0,-.35,.35,-.75,.75,-1.3,1.3]){
+  const heading=state.yaw+angle;
+  const b={x:state.x+sin(heading)*distance,y:subSurface,z:state.z-cos(heading)*distance,
+   heading:state.yaw,charge:100,hull:100,reinforced:false,powerAt:state.calendar};
+  if(subClear(b))return b;
+ }
+ return null;
+}
+function buildSub(){
+ if(state.fiber<subCosts.fiber||state.alloy<subCosts.alloy)return false;
+ const b=subLaunch();if(!b)return false;
+ state.fiber-=subCosts.fiber;state.alloy-=subCosts.alloy;
+ state.sub=b;save();play();toast('Submersível lançado • PAC localiza a cabine');return true;
+}
+function nearSub(){
+ if(activeSub())return state.sub;
+ const b=state.sub;
+ if(!b||state.zone!==0||state.sailing||motion.transfer||motion.task||motion.pickup||abs(b.y+.3-state.y)>2.7)return null;
+ const distance=hypot(state.x-b.x,state.z-b.z);
+ if(distance>3.25||distance<.1)return null;
+ const eye=[state.x,state.y,state.z],point=[b.x,b.y+.35,b.z];
+ if(cameraLimit(eye,sub(point,eye))<.94)return null;
+ return b;
+}
+function subExitPoint(b,emergency=false){
+ for(const radius of [2.35,2.85,3.4])for(const angle of [PI/2,-PI/2,PI,0,PI*.75,-PI*.75]){
+  const heading=b.heading+angle;
+  const x=b.x+sin(heading)*radius,z=b.z-cos(heading)*radius;
+  const y=max(b.y+.5,floorAt(x,z)+1.68);
+  if(hypot(x,z)>worldRadius-.2||y>.55)continue;
+  if(cameraLimit([b.x,b.y+.28,b.z],[x-b.x,y-b.y-.28,z-b.z])<.94)continue;
+  if(obstacles.some(o=>o.solid&&o.low<y+.12&&o.high>y-1.61&&hypot(o.x-x,o.z-z)<o.radius+.32))continue;
+  return {x,y:b.y> -1.4?.44:y,z};
+ }
+ return null;
+}
+function restoreSub(){
+ const b=activeSub();
+ if(!b||![b.x,b.y,b.z,b.heading,b.hull,b.charge].every(Number.isFinite)||!subClear(b))return false;
+ resetMotion();resetSubMotion();swimming=false;state.sailing=false;
+ state.x=b.x;state.y=b.y+.25;state.z=b.z;state.yaw=b.heading;state.pitch=0;
+ return true;
+}
+function enterExitSub(){
+ const aboard=activeSub(),b=aboard||nearSub();
+ if(!b)return false;
+ if(aboard){
+  if(hypot(subMotion.speed,subMotion.vertical)>.85)return toast('Pare o submersível antes de abrir a escotilha');
+  if(b.y< -1.4&&state.oxygen<15)return toast('Aguarde a reserva de O₂ ou suba à superfície');
+  const p=subExitPoint(b);if(!p)return toast('Não há espaço seguro para abrir a escotilha');
+  delete state.subPilot;Object.assign(state,p);state.third=false;state.pitch=0;swimming=true;
+  // Exit with a clean physics state, no teleport through the hull or floor.
+  resetMotion();resetSubMotion();centerView();velocity=0;save();play();toast('Escotilha fechada • submersível estacionado');return true;
+ }
+ if(integrity(b)<=0)return toast('Repare o casco antes de embarcar');
+ if(!subClear(b))return toast('Cabine bloqueada');
+ if(mode!=='game'&&mode!=='panel')return false;
+ delete state.call;delete b.recall;state.subPilot=true;state.third=!!state.pilotThird;
+ restoreSub();centerView();save();play();
+ toast('Cabine pressurizada • avanço, giro, ↑ e ↓ para controlar a profundidade');return true;
+}
+// The solar cell charges while parked or piloted at the surface,
+// including time spent in other zones. No real-world elapsed time reward.
+function tickSubPower(seconds){
+ const b=state.sub;if(!b)return;
+ const passed=max(0,state.calendar-(b.powerAt??state.calendar-seconds));
+ b.powerAt=state.calendar;
+ if(b.y> -1.1&&integrity(b)>0&&passed){
+  const phase=TAU*(state.calendar/secondsPerDay-.25);
+  const daylight=max(0,sin(phase)),weather=forecast(state.calendar,0);
+  b.charge=min(100,(b.charge??100)+min(passed,seconds)*daylight*(1-.72*weather)*2.35);
+ }
+}
+function serviceSub(kind){
+ const b=state.sub;
+ if(!b||activeSub()||!nearSub()||b.y< -1.4)return false;
+ if(kind==='reinforce'){
+  if(b.reinforced||state.fiber<2||state.alloy<4)return false;
+  b.reinforced=true;state.fiber-=2;state.alloy-=4;
+ }else if(kind==='repair'){
+  if(integrity(b)>=100||state.alloy<1)return false;
+  state.alloy--;b.hull=min(100,integrity(b)+40);
+ }else if(kind==='charge'){
+  if(b.charge>=100||state.alloy<1)return false;
+  state.alloy--;b.charge=min(100,b.charge+55);
+ }else return false;
+ save();subPanel();return true;
+}
+function subPanel(){
+ const b=state.sub;
+ if(!b){
+  panel('PAC • Estaleiro submersível','<p>Veículo individual com cabine pressurizada, propulsão elétrica e célula solar. O casco padrão suporta 16 m. Construa junto à água funda.</p><small>Materiais: '+state.fiber+' / 4 fibras · '+state.alloy+' / 6 ligas</small>');
+  button('Construir e lançar',()=>{if(!buildSub())toast('Aproxime-se de água mais funda com os materiais')},true).disabled=!subLaunch()||state.fiber<4||state.alloy<6;
+ }else{
+  const d=hypot(state.x-b.x,state.z-b.z,state.y-b.y);
+  const ready=!!nearSub()&&!activeSub()&&b.y> -1.4;
+  panel('PAC • Submersível Nimbo','<p>Casco '+floor(integrity(b))+'% · Bateria '+floor(b.charge)+'%<br>Profundidade '+max(0,-b.y).toFixed(1)+' m · Limite nominal '+subRating(b)+' m</p><small>'+Math.ceil(d)+' m de distância. Recarga solar junto à superfície; use o kit de liga se necessário.</small>');
+  if(!activeSub()){
+   button('Marcar submersível',()=>{state.pin={x:b.x,z:b.z};save();play()});
+   button('Entrar na cabine',enterExitSub,true).disabled=!nearSub()||integrity(b)<=0;
+   if(b.recall)button('Cancelar chamada',()=>{delete b.recall;save();subPanel()});
+   else{
+    if(b.y<subSurface-.1)button('Ordenar subida até a superfície',()=>{if(callSub(false))play()}).disabled=state.zone!==0||hypot(b.x-state.x,b.z-state.z)>120;
+    button('Chamar ao ponto de encontro',()=>{if(callSub(true))play()}).disabled=state.zone!==0||state.y<-.35||state.sailing||hypot(b.x-state.x,b.z-state.z)>120||b.charge<8||integrity(b)<18;
+   }
+  }else{
+   button('Abrir escotilha',enterExitSub,true);
+   button('Carta batimétrica',marinePanel);
+   button('Mapa e frota',chart);
+  }
+  if(!b.reinforced)button('Reforçar casco • 2 fibras + 4 ligas',()=>serviceSub('reinforce')).disabled=!ready||state.fiber<2||state.alloy<4;
+  if(integrity(b)<100)button('Reparar 40% • 1 liga',()=>serviceSub('repair')).disabled=!ready||state.alloy<1;
+  if(b.charge<100)button('Instalar célula de reserva • 1 liga',()=>serviceSub('charge')).disabled=!ready||state.alloy<1;
+ }
+ if(!activeSub())button('Voltar ao PAC',inventory);
+ button('Continuar',play,true);
+}
+// A PAC command first uses ballast to ascend in place. Only then
+// may a charged, intact vessel travel toward the fixed rendezvous.
+function callSub(travel){
+ const b=state.sub;if(!b||activeSub()||state.zone!==0||hypot(b.x-state.x,b.z-state.z)>120)return false;
+ if(travel&&(state.y<-.35||state.sailing||b.charge<8||integrity(b)<18))return false;
+ let destination=null;
+ if(travel){
+  // Pick a physically open point offshore near the caller, not on sand.
+  const direction=atan2(b.x-state.x,state.z-b.z);
+  for(const distance of [2.8,3.1,4.2,5.2,6.4]){
+   for(const offset of [0,-.4,.4,-.85,.85,-1.6,1.6,PI]){
+    const a=direction+offset,x=state.x+sin(a)*distance,z=state.z-cos(a)*distance;
+    if(subClear(b,x,subSurface,z,a+PI)){destination={x,z};break}
+   }
+   if(destination)break;
+  }
+  if(!destination){toast('PAC • Procure uma margem de água funda');return false}
+ }
+ b.recall={destination};save();toast('PAC • Sinal enviado ao submersível');return true;
+}
+function stopSubRecall(b,message){
+ delete b.recall;save();toast('PAC • '+message);
+}
+function advanceSubRecall(dt,weather){
+ const b=state.sub,job=b?.recall;
+ if(!job||activeSub())return;
+ if(state.zone!==0)return stopSubRecall(b,'Chamada suspensa fora da costa');
+ if(b.y<subSurface-.001){
+  const y=min(subSurface,b.y+dt*1.35);
+  if(!subClear(b,b.x,y,b.z))return stopSubRecall(b,'Subida bloqueada; posição preservada');
+  b.y=y;b.charge=max(0,b.charge-dt*.22);
+  return;
+ }
+ const p=job.destination;
+ if(!p)return stopSubRecall(b,'Submersível na superfície');
+ if(weather>.83||b.charge<.7||integrity(b)<18)return stopSubRecall(b,'Chamada suspensa por clima ou manutenção');
+ const dx=p.x-b.x,dz=p.z-b.z,d=hypot(dx,dz);
+ if(d<.25)return stopSubRecall(b,'Submersível no ponto de encontro');
+ const angle=atan2(dx,-dz),offset=atan2(sin(angle-b.heading),cos(angle-b.heading));
+ const heading=b.heading+clamp(offset,-dt*1.1,dt*1.1);
+ if(!subClear(b,b.x,b.y,b.z,heading))return stopSubRecall(b,'Giro bloqueado');
+ b.heading=heading;
+ if(abs(offset)>.09)return;
+ const step=min(d,dt*2.7*(1-.3*weather));
+ const x=b.x+dx/d*step,z=b.z+dz/d*step;
+ if(!subClear(b,x,b.y,z))return stopSubRecall(b,'Rota bloqueada por relevo ou frota');
+ b.x=x;b.z=z;b.charge=max(0,b.charge-step*.58);
+}
+function subImpact(b,speed){
+ if(speed<1.3||state.calendar<subMotion.impactAt+.7)return;
+ subMotion.impactAt=state.calendar;
+ b.hull=max(0,integrity(b)-max(1,Math.ceil(speed*2.8)));
+ chime(96,.18);toast('Impacto • Casco '+floor(b.hull)+'%');save();
+}
+function driveSub(strafe,ahead,weather,dt){
+ const b=activeSub(),m=subMotion;if(!b)return;
+ const depth=-b.y,limit=subRating(b);
+ const emergency=b.charge<.7||integrity(b)<8;
+ const power=.32+.68*integrity(b)/100;
+ const vertical=key('Space')-key('KeyC');
+ m.rudder=approach(m.rudder,emergency?0:strafe,4.5,dt);
+ let heading=b.heading+m.rudder*1.13*dt;
+ if(subClear(b,b.x,b.y,b.z,heading))b.heading=heading;
+ const goal=emergency?0:clamp(ahead,-.42,1)*5.8*power;
+ m.speed=approach(m.speed,goal,goal===0?2.3:1.25,dt);
+ const rise=emergency?(b.y<subSurface-.03?1.5:0):vertical*2.65*power;
+ m.vertical=approach(m.vertical,rise,3.4,dt);
+ currentAt(b.x,b.y,b.z,state.calendar,weather,motion);
+ const x=b.x+(sin(b.heading)*m.speed+motion.flowX*.55)*dt;
+ const z=b.z+(-cos(b.heading)*m.speed+motion.flowZ*.55)*dt;
+ const y=min(subSurface,b.y+m.vertical*dt);
+ if(subClear(b,x,b.y,z)){b.x=x;b.z=z}
+ else{subImpact(b,abs(m.speed));m.speed=0}
+ if(subClear(b,b.x,y,b.z)){b.y=y;if(y===subSurface&&m.vertical>0)m.vertical=0}
+ else{subImpact(b,abs(m.vertical)*.83);m.vertical=0}
+ b.charge=max(0,b.charge-dt*(.095+.31*abs(m.speed)+.51*abs(m.vertical)+.13*abs(m.rudder)));
+ if(depth>limit+.5)b.hull=max(0,integrity(b)-dt*(depth-limit)*.53);
+ state.x=b.x;state.y=b.y+.25;state.z=b.z;state.yaw=b.heading;state.pitch=0;
+ // The cabin provides air and warmth only while it retains pressure.
+ const leaking=integrity(b)<15;
+ state.oxygen=clamp(state.oxygen+dt*(leaking&&b.y< -1.2?-oxygenRate(.5,state.y):15),0,100);
+ state.cold=max(0,(state.cold||0)-dt*7);
+ state.stamina=min(100,state.stamina+dt*8);
+ if(!state.oxygen)state.hp=max(0,state.hp-dt*12);
+ if(state.hp<=0){delete state.subPilot;respawn();save();toast('PAC • resgate de emergência')}
+}
+function subHud(){
+ const b=activeSub();if(!b)return;
+ const emergency=b.charge<.7||integrity(b)<8,over=-b.y>subRating(b);
+ $('goal').innerHTML='<div class="depth">NIMBO · '+(-b.y).toFixed(1).replace('.',',')+' m · '+(abs(subMotion.speed)*3.6).toFixed(0)+' km/h</div>'+
+ '<small>Casco '+floor(integrity(b))+'% · Carga '+floor(b.charge)+'% · '+waterPressure(b.y).toFixed(2)+' bar</small><br>'+
+ '<span class="'+(emergency||over?'ascent':'')+'">'+(emergency?'Subida de emergência':over?'Pressão crítica • suba':touch?'↑ subir · ↓ descer':'Espaço sobe · C desce · A/D gira')+'</span>';
+ $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Escotilha';
+ $('jump').hidden=$('dive').hidden=false;$('dive').textContent='↓';$('dive').ariaLabel='Descer com submersível';
+ $('jump').classList.toggle('cue',emergency||over);
+}
+function subCamera(dt){
+ const b=activeSub(),m=subMotion;
+ const lookYaw=b.heading+(orbit.active?orbit.yaw:m.lookX)+(state.third&&!orbit.active?.18:0);
+ const pitch=clamp(orbit.active?orbit.pitch:m.lookY-(state.third?0:.13),-1.18,1.02);
+ const direction=[sin(lookYaw)*cos(pitch),sin(pitch),-cos(lookYaw)*cos(pitch)];
+ let eye=subPoint(b,0,.25,.19),forward=direction;m.cabin=!state.third;
+ if(state.third){
+  const pivot=subPoint(b,0,.25,0),boom=add(mul(direction,-max(3.5,settings.distance+2.7)),[0,settings.cameraHeight+.85,0]);
+  const limit=cameraLimit(pivot,boom);
+  m.boom=min(limit,approach(m.boom,limit,7,dt));
+  if(m.boom*hypot(...boom)>2.1){eye=add(pivot,mul(boom,m.boom));forward=unit(sub(add(pivot,mul(direction,1.8)),eye))}else m.cabin=true;
+ }
+ const right=unit(cross(forward,[0,1,0]));
+ return {eye,forward,right,up:cross(right,forward)};
+}
+// Hull loft and separate cabin frame built from original geometry.
+// External glazing is reflective; inside the optical viewport is unobstructed.
+function drawSub(b,cabin){
+ const at=(u,h,v)=>subPoint(b,u,h,v),detail=cabin||hypot(state.x-b.x,state.y-b.y,state.z-b.z)<16;
+ const rings=detail?24:14,grey=[.20,.30,.34],shell=[.56,.65,.62],glass=[.035,.15,.19],yellow=[.95,.59,.14],navy=[.08,.12,.14];
+ const ring=(v,rx,ry,i)=>at(rx*cos(TAU*i/rings),ry*sin(TAU*i/rings),v);
+ const band=(v,rx,ry,tint,thick=.032)=>{
+  for(let j=0;j<rings;j++)rod(ring(v,rx,ry,j),ring(v,rx,ry,j+1),thick,thick,tint,cabin?37:0,6,false);
+ };
+ const loft=[[-1.72,.16,.16],[-1.42,.61,.57],[-.75,.9,.81],[.16,.93,.84],[.82,.84,.75],[1.35,.62,.57],[1.66,.25,.23],[1.74,.018,.018]];
+ // Shared section normals remove faceting without increasing geometry.
+ const hullVertex=(section,j)=>{
+  const [v,r,h]=loft[section],prev=loft[max(0,section-1)],next=loft[min(section+1,loft.length-1)];
+  const slopeR=(next[1]-prev[1])/(next[0]-prev[0]),slopeH=(next[2]-prev[2])/(next[0]-prev[0]);
+  const a=TAU*j/rings,u=cos(a)/r,k=sin(a)/h,n=-(slopeR*u*cos(a)+slopeH*k*sin(a));
+  const c=cos(b.heading),s=sin(b.heading);
+  return [ring(v,r,h,j),unit([c*u+s*n,k,s*u-c*n])];
+ };
+ for(let i=0;i<loft.length-1;i++)for(let j=0;j<rings;j++){
+  const [v,r,h]=loft[i],[w,R,H]=loft[i+1];
+  const open=cabin&&(w>1.35||w>.16&&sin(TAU*(j+.5)/rings)>-.5);
+  if(open)continue;
+  const viewport=v>=.16&&sin(TAU*(j+.5)/rings)>-.44;
+  const col=viewport?glass:sin(TAU*(j+.5)/rings)<-.15?grey:((j===1||j===rings-2)?yellow:shell);
+  for(const [i0,j0] of [[i,j],[i+1,j],[i+1,j+1],[i,j],[i+1,j+1],[i,j+1]]){
+   const [pos,normal]=hullVertex(i0,j0);
+   point(pos,normal,col,cabin?37:viewport?38:39);
+  }
+ }
+ for(const [v,r,h] of [[-.76,.91,.82],[.16,.94,.85],[.83,.85,.76],[1.35,.63,.58]])band(v,r,h,metal,.045);
+ for(const side of [-1,1]){
+  const u=side*1.02;
+  // Twin shrouded thrusters: intake cage, hub and blades.
+  rod(at(u,-.18,-1.25),at(u,-.18,.2),.285,.19,metal,0,12);
+  rod(at(u,-.18,-1.34),at(u,-.18,-1.23),.31,.31,yellow,0,16,false);
+  rod(at(u,-.18,-1.38),at(u,-.18,-1.29),.09,.09,navy,0,8);
+  for(let j=0;j<5;j++){
+   const a=j*TAU/5+state.calendar*abs(subMotion.speed)*2.8;
+   const root=at(u+.055*cos(a),-.18+.055*sin(a),-1.39),tip=at(u+.235*cos(a),-.18+.235*sin(a),-1.39);
+   rod(root,tip,.034,.013,grey,0,6);
+  }
+  rod(at(side*.64,-.55,-1.31),at(side*.65,-.55,.95),.055,.055,yellow,0,8);
+  rod(at(side*.64,-.55,.95),at(side*.55,-.35,1.32),.055,.055,yellow,0,8);
+  rod(at(side*.83,-.24,.88),at(side*.83,-.24,1.28),.133,.115,metal,cabin?37:0,12);
+  rod(at(side*.83,-.24,1.28),at(side*.83,-.24,1.30),.10,.10,integrity(b)>8&&b.charge>.7?porcelain:navy,4,12);
+  if(!cabin){
+   // Hydroplane fins with a reinforced edge and angled tail vane.
+   const fin=[at(side*.8,-.18,-.83),at(side*1.44,-.19,-1.48),at(side*.88,-.21,-1.43)];
+   tri(...fin,grey);tri(fin[2],fin[1],fin[0],grey);
+   rod(fin[0],fin[1],.024,.012,yellow,0,6);
+  }
+  if(detail){
+   for(let j=0;j<5;j++)oval(at(side*.86,.17,-.65+j*.13),[.033,.033,.033],navy,8,6);
+   rod(at(side*.63,-.67,-1.04),at(side*.63,-.87,-.75),.045,.04,metal,0,6);
+   rod(at(side*.63,-.87,-.75),at(side*.63,-.87,.72),.045,.045,metal,0,8);
+  }
+ }
+ // Access hatch behind the pilot, folding aerial and photovoltaic tiles.
+ if(!cabin){
+  rod(at(0,.72,-.46),at(0,.88,-.46),.39,.35,metal,0,20);
+  rod(at(0,.88,-.46),at(0,.93,-.46),.31,.31,shell,0,16);
+  rod(at(-.18,.97,-.46),at(.18,.97,-.46),.036,.036,yellow,0,8);
+  rod(at(0,.7,-1.15),at(0,1.22,-1.15),.023,.013,metal,0,6);
+  oval(at(0,1.23,-1.15),[.047,.045,.047],aqua,4,8);
+  for(let u=-.4;u<.39;u+=.2)for(let v=-1.23;v<-.79;v+=.22)
+   quad(at(u,.64,v),at(u+.18,.64,v),at(u+.18,.64,v+.20),at(u,.64,v+.20),glass,12);
+ }
+ if(b.reinforced)for(const [v,r,h] of [[-.48,.925,.845],[.54,.91,.80]])band(v,r,h,yellow,.047);
+ if(!cabin)return;
+ // Instrument console, separate pressure/cell meters and dual grips.
+ const a=at;
+ quad(a(-.74,-.35,.65),a(.74,-.35,.65),a(.62,-.18,1.08),a(-.62,-.18,1.08),navy,37);
+ quad(a(-.74,-.35,.65),a(-.7,-.57,.78),a(.7,-.57,.78),a(.74,-.35,.65),grey,37);
+ for(const [j,val] of [[-1,b.charge/100],[1,integrity(b)/100]]){
+  const x=j*.42;
+  quad(a(x-.143,-.308,.74),a(x+.143,-.308,.74),a(x+.143,-.238,.91),a(x-.143,-.238,.91),glass,37);
+  for(let k=0;k<6;k++){
+   const u=x-.13+k*.044;
+   quad(a(u,-.297,.756),a(u+.034,-.297,.756),a(u+.034,-.253,.867),a(u,-.253,.867),k/6<val?(val<.2?amber:aqua):metal,k/6<val?4:37);
+  }
+ }
+ // Fixed digital depth display (decimetres), reading the saved hull position.
+ const display=(u,v)=>a(u,-.305+.41*(v-.74),v);
+ quad(display(-.21,.74),display(.21,.74),display(.21,1.06),display(-.21,1.06),[.025,.087,.10],37);
+ const digits=String(Math.round(-b.y*10)).padStart(3,'0');
+ const segments=[[[0,1],[1,1]],[[1,1],[1,.52]],[[1,.48],[1,0]],[[0,0],[1,0]],[[0,.48],[0,0]],[[0,1],[0,.52]],[[0,.5],[1,.5]]];
+ const patterns=['012345','12','01643','01236','5612','05623','054632','012','0123456','012356'];
+ for(let i=0;i<3;i++){
+  for(const k of patterns[Number(digits[i])]||''){
+   const [p,q]=segments[Number(k)],base=-.167+i*.112;
+   const pt=([x,y])=>add(display(base+x*.075,.789+y*.19),[0,.009,0]);
+   rod(pt(p),pt(q),.006,.006,waterPressure(b.y)>1.01+.1*subRating(b)?amber:aqua,4,5);
+  }
+ }
+ oval(add(display(.045,.79),[0,.012,0]),[.011,.008,.011],aqua,4,6);
+ for(const side of [-1,1]){
+  const displacement=subMotion.rudder*side*.064;
+  const handle=[side*.235,-.15+displacement,.70+side*.038*subMotion.rudder];
+  rod(a(side*.235,-.35,.84),a(...handle),.034,.034,metal,37,8);
+  rod(a(...add(handle,[-.085,0,0])),a(...add(handle,[.085,0,0])),.037,.037,rubber,37,8);
+  // Shoulder, elbow and wrist solve in the seated frame; actual fingers curl around each grip.
+  const shoulder=[side*.235,-.055,.015],wrist=add(handle,[0,-.005,-.125]);
+  const pose=solveArm(side,shoulder,wrist);
+  const S=a(...shoulder),E=a(...pose.elbow),W=a(...pose.wrist),first=cursor;
+  limb(S,E,.073,.056);fieldSleeve(E,W,side);
+  glove(W,unit(sub(a(...handle),W)),side,.91,[cos(b.heading),0,sin(b.heading)],true);
+  for(let k=first+9;k<cursor;k+=10)if(vertices[k]!==4)vertices[k]=37;
+  if(side<0)wristPAC(sub(E,W),W);
+ }
+}
+
 resize();precipitation();makeWorld();requestAnimationFrame(frame);
 </script></body></html>
