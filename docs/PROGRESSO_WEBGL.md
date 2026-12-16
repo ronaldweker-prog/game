@@ -156,6 +156,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - A sombra de cada bota acompanha a rotação e a inclinação da sola em primeira pessoa. Suaviza na elevação e desaparece acima do piso. As posições acompanham a malha em cache, sem passes extras de renderização. A sombra ampla de contato também perde força no salto.
 - `node tests/passos.cjs` compara os centros com vértices da sola e verifica a desativação quando as pernas estão ocultas. Passaram abrigo, Lia e simulações de campanha, frota, braços e editor. OpenGL ES por software renderizou cinco quadros de piso, escadas, caminhada e salto. O custo no POCO não foi medido. Encontrada interseção de bota em saltos nos degraus.
 
+### Impulsão e aterrissagem
+
+- A pose de salto agora entra no cálculo de contato antes de posicionar os pés contra os degraus. A correção acompanha a velocidade vertical e permanece ativa durante a aterrissagem.
+- `node tests/abrigo.cjs` inclui 48 saltos nos oito degraus, em três orientações, parados ou em movimento. Na escada inclinada simulada a 60 Hz, as interseções superiores a 3 mm caíram de 117 para zero em 6.912 amostras de pés por quadro. Passaram passos, Lia e simulações de campanha, frota, braços e editor. Aterrissagem conferida em OpenGL ES por software. Faltam as demais superfícies e o desempenho real.
+
 ## Próximas lacunas
 
-Priorizar salto nos degraus, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar contato em solo irregular, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

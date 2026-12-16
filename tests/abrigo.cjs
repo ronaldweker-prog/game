@@ -102,6 +102,25 @@ for(let i=0;i<60;i++){
 }
 assert.equal(silent,hits.length);
 assert.ok(cameraLimit([state.x,state.y,state.z],[0,3,0])<.4);
+// Inspect both heels and toes during takeoff and landing. During the
+// transition the airborne offset must not undo the tread correction.
+for(const end of [-1,1])for(let j=0;j<4;j++)for(const turn of [0,PI/2,PI]){
+ for(const walk of [true,false]){
+  stand(0,end*(landing+tread*(j+.5)),turn+(end===1?0:PI));
+  state.pitch=-1.35;update(.18);keys.add('Space');
+  if(walk)keys.add('KeyW');
+  let peak=0;
+  for(let frame=0;frame<72;frame++){
+   update(1/60);
+   peak=max(peak,motion.air);
+   if(frame===8)keys.delete('Space');
+   if(frame===30)keys.clear();
+   checkBoots();
+  }
+  assert.ok(peak>.8&&motion.air<.01);
+  if(!walk)checkBoots(true);
+ }
+}
 function localBody(){
  const dx=state.x-home.x,dz=state.z-home.z;
  const c=cos(home.heading),s=sin(home.heading);

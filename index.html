@@ -2760,7 +2760,7 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
   m.step=null;
   stepContacts(dx,dz,speed,dt,stepping);
  }
- fitBoots(dt,stepping);
+ fitBoots(dt,stepping||air);
  advanceTask(dt,stepping);
  railContact(dt,stepping);
  if(swimming)m.stroke=(m.stroke+dt*(1.25+4.55*m.effort))%TAU;
@@ -3854,7 +3854,11 @@ function bootExtent(forward,across){
 }
 function floorBoot(f,side,dt,layout){
  const {b,c,s,steps,top}=layout;
- const dx=f.x-b.x,dz=f.z-b.z;
+ // Resolve the jump pose before testing the boards. The trailing heel
+ // still moves back as the knees unfold in the first frames on landing.
+ const air=motion.air,offset=side*.12*air;
+ const fx=f.x+sin(state.yaw)*offset,fz=f.z-cos(state.yaw)*offset;
+ const dx=fx-b.x,dz=fz-b.z;
  const u=dx*c+dz*s,v=dz*c-dx*s;
  const su=u<0?-1:1,sv=v<0?-1:1;
  const angle=state.yaw+bootTurn(f,side)-(b.heading||0);
@@ -3864,16 +3868,17 @@ function floorBoot(f,side,dt,layout){
  const a=abs(u),d=abs(v);
  // The previous landing height limits vertical travel during the swing.
  // Lift before crossing an edge, lower only after the heel has cleared it.
- const terrain=floorAt(f.x,f.z);
+ const terrain=floorAt(fx,fz);
  const board=plankHeight(layout,a,v);
  const base=board>root+.245?terrain:max(terrain,board);
  const prior=f.boot;
- let y=base+f.lift,out=a,end=d;
+ let y=base+(root-base)*air+f.lift+air*(side>0?.29:.12);
+ let out=a,end=d;
  const speed=min(5,hypot(motion.vx,motion.vz));
  const travel=dt*(2.85+speed*1.15);
  if(prior){
-  const vertical=dt*(2.35+min(1.7,speed*.64));
-  const x=prior.x-f.x,z=prior.z-f.z;
+  const vertical=dt*(2.35+min(1.7,speed*.64)+air*(abs(velocity)+2));
+  const x=prior.x-fx,z=prior.z-fz;
   const lag=1-travel/max(travel,hypot(x,z));
   out+=su*(x*c+z*s)*lag;
   end+=sv*(z*c-x*s)*lag;
@@ -3899,8 +3904,8 @@ function floorBoot(f,side,dt,layout){
   if(clear>move){y=h;break}
  }
  const moved=out!==a||end!==d;
- const x=moved?b.x+c*su*out-s*sv*end:f.x;
- const z=moved?b.z+s*su*out+c*sv*end:f.z;
+ const x=moved?b.x+c*su*out-s*sv*end:fx;
+ const z=moved?b.z+s*su*out+c*sv*end:fz;
  const ground=moved?floorAt(x,z):terrain;
  y=max(y,ground);
  const boot=prior||{};
@@ -3908,10 +3913,10 @@ function floorBoot(f,side,dt,layout){
  boot.level=moved||board>=ground-.003;
  f.boot=boot;
 }
-function fitBoots(dt,grounded){
+function fitBoots(dt,onFoot){
  if(!cabins.length&&!motion.feet[0].boot)return;
  let layout=null;
- if(grounded&&state.zone===0){
+ if(onFoot&&state.zone===0){
   for(const cabin of cabins){
    if(!cabin.b.foundation)continue;
    const dx=state.x-cabin.b.x,dz=state.z-cabin.b.z;
@@ -3939,13 +3944,14 @@ function legPose(){
   const f=m.feet[(side+1)/2],width=side*.118;
   const x=f.boot?.x??f.x??s.x+width*cy,z=f.boot?.z??f.z??s.z+width*sy;
   const dx=x-s.x,dz=z-s.z;
-  const u=dx*cy+dz*sy,v=dx*sy-dz*cy+side*.12*m.air;
+  const u=dx*cy+dz*sy,v=dx*sy-dz*cy+(f.boot?0:side*.12*m.air);
   const lift=f.lift||0;
   const contact=(1-m.air)*clamp(1-lift*8,0,1);
   const toeAngle=bootTurn(f,side);
   const slope=f.boot?.level?0:solePitch(x,z,s.yaw+toeAngle,contact);
-  const surface=f.boot?max(-.245,f.boot.y-root):clamp(supportAt(x,z)-root,-.245,.245);
-  const h=surface*(1-m.air)+.103/cos(slope)+(f.boot?0:lift)+m.air*(side>0?.29:.12);
+  const surface=f.boot?max(-.245,f.boot.y-root):
+   clamp(supportAt(x,z)-root,-.245,.245)*(1-m.air)+lift+m.air*(side>0?.29:.12);
+  const h=surface+.103/cos(slope);
   const hip=side*.098+shift;
   const reach=sqrt(max(0,.873**2-(hip-u)**2-(v+lean)**2));
   hipY=min(hipY,h+reach);
