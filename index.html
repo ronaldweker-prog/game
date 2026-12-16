@@ -452,11 +452,16 @@ const obstacles=[];
 function block(x,z,radius,low,high,solid=true,bench=null){
  obstacles.push({x,z,radius,low,high,solid,bench});
 }
-function resolveObstacles(x,z,slide=true){
+const bodyRadius=.235;
+function slideAlong(nx,nz){
+ const speed=min(0,motion.vx*nx+motion.vz*nz);
+ motion.vx-=nx*speed;motion.vz-=nz*speed;
+}
+function resolveObstacles(x,z,slide=true,dt=1/60){
  const head=state.y+.12-motion.crouch*.395;
  for(const o of obstacles){
   if(!o.solid||head<o.low||state.y-1.61>o.high)continue;
-  const gap=o.radius+.235;
+  const gap=o.radius+bodyRadius;
   const dx=x-o.x,dz=z-o.z;
   if(abs(dx)>=gap||abs(dz)>=gap)continue;
   const distance=hypot(dx,dz);
@@ -464,26 +469,53 @@ function resolveObstacles(x,z,slide=true){
   // Saves made before the obstacle existed can load directly inside it.
   const nx=distance>.00001?dx/distance:1,nz=distance>.00001?dz/distance:0;
   x=o.x+nx*gap;z=o.z+nz*gap;
-  if(!slide)continue;
-  const normalSpeed=min(0,motion.vx*nx+motion.vz*nz);
-  motion.vx-=nx*normalSpeed;motion.vz-=nz*normalSpeed;
+  if(slide)slideAlong(nx,nz);
  }
- if(slide&&!state.sailing&&state.zone===0&&cabins.length){
-  // Walk up one riser at a time. High sides require a jump. Project
-  // the remaining travel onto the local edge rather than freezing.
-  const reachable=state.y-1.68+.228;
-  if(deckAt(x,z)>reachable){
-   for(const {b,c,s} of cabins){
-    if(!b.foundation||abs(b.x-x)>3||abs(b.z-z)>3)continue;
-    const dx=x-state.x,dz=z-state.z;
-    const du=dx*c+dz*s,dv=dz*c-dx*s;
-    const ax=state.x+c*du,az=state.z+s*du;
-    const bx=state.x-s*dv,bz=state.z+c*dv;
-    if(deckAt(ax,az)<=reachable){x=ax;z=az}
-    else if(deckAt(bx,bz)<=reachable){x=bx;z=bz}
-    else{x=state.x;z=state.z}
-    break;
-   }
+ if(slide&&!state.sailing&&state.zone===0&&cabins.length)return resolveDecks(x,z,dt);
+ return [x,z];
+}
+// Use the same body radius at raised decks as at posts. Each tread
+// is deeper than this radius, leaving room to climb from both ends.
+function resolveDecks(x,z,dt){
+ const feet=state.y-1.68;
+ for(const {b,c,s,top,steps} of cabins){
+  const dx=x-b.x,dz=z-b.z;
+  if(!b.foundation||top<=feet||abs(dx)>3||abs(dz)>3)continue;
+  let u=dx*c+dz*s,v=dz*c-dx*s;
+  const rise=steps[v<0?0:1];
+  let reachable=feet+.228;
+  // On a downhill approach, check the ground at the lip as well.
+  // Otherwise a small change in height can alternately block and
+  // unblock the same ledge, producing a stream of phantom footsteps.
+  if(top<=reachable&&(abs(u)>stairWidth||abs(v)<landing)&&
+     abs(u)<=1.66+bodyRadius&&abs(v)<=landing+bodyRadius){
+   const a=clamp(u,-1.66,1.66),d=clamp(v,-landing,landing);
+   if((u!==a||v!==d)&&feet<=floorAt(state.x,state.z)+.001)
+    reachable=min(reachable,floorAt(b.x+c*a-s*d,b.z+s*a+c*d)+.228);
+  }
+  if(top<=reachable)continue;
+  const ox=state.x-b.x,oz=state.z-b.z;
+  const pu=ox*c+oz*s,pv=oz*c-ox*s;
+  // The platform and the outermost unreachable tread form the
+  // silhouette of all the boards above the player's step height.
+  const last=clamp(Math.ceil((top-reachable)/rise)-1,0,4);
+  for(let j=0;j<=last;j+=max(1,last)){
+   const w=j?stairWidth:1.66,d=landing+j*tread;
+   let a=u-clamp(u,-w,w),e=v-clamp(v,-d,d);
+   const gap=hypot(a,e);
+   if(gap>=bodyRadius)continue;
+   const oldGap=hypot(max(0,abs(pu)-w),max(0,abs(pv)-d));
+   // Falling past a rim or loading an older save can leave the
+   // player inside the contact band. Recover without teleporting.
+   const radius=min(bodyRadius,oldGap+dt*1.15);
+   if(gap>=radius)continue;
+   if(gap<.00001){
+    if(abs(pu)-w>abs(pv)-d){a=pu<0?-1:1;e=0;u=a*w}
+    else{a=0;e=pv<0?-1:1;v=e*d}
+   }else{a/=gap;e/=gap}
+   u+=a*(radius-gap);v+=e*(radius-gap);
+   x=b.x+c*u-s*v;z=b.z+s*u+c*v;
+   slideAlong(a*c-e*s,a*s+e*c);
   }
  }
  return [x,z];
@@ -2766,7 +2798,7 @@ function update(dt){
  else steer(strafe,ahead,intensity,running,dt);
  let x=state.x+motion.vx*dt,z=state.z+motion.vz*dt;
  const allowed=[hypot(x,z)<90,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
- [x,z]=resolveObstacles(x,z);
+ [x,z]=resolveObstacles(x,z,true,dt);
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}

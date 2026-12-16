@@ -146,6 +146,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Na caminhada em primeira pessoa, a ponta, as laterais e o calcanhar respeitam as tábuas das duas escadas. A correção limita o deslocamento entre quadros, acompanha giros e alimenta o som do passo. Os ajustes são locais à animação e dispensam migração de saves.
 - `node tests/abrigo.cjs` cobre os oito degraus, giros em 24 posições e travessias com teclado e toque simulado. Em quatro travessias a 60 Hz, 221 de 1.034 amostras por pé e quadro atravessavam a madeira em mais de 12 mm antes da correção e nenhuma depois. Passaram passos, Lia e simulações locais de campanha, frota, braços e editor. Subida e descida conferidas em OpenGL ES por software. Faltam salto junto às quinas e validação física no POCO.
 
+### Colisão com as bordas do abrigo
+
+- O corpo mantém distância de paredes altas e contorna quinas arredondadas. A colisão remove a velocidade contra o obstáculo e conserva o deslocamento lateral. Ao cair junto à borda, o afastamento é gradual. O desnível é conferido também no ponto de entrada para evitar passos falsos em declive.
+- `node tests/abrigo.cjs` cobre bloqueio em encosta, movimento oblíquo, salto bem-sucedido, salto curto e saída da plataforma a 30, 60 e 120 Hz simulados, além de duas quinas. A colheita começa em período seco fixo para ficar independente da duração dos cenários de movimento. Passaram passos, Lia, campanha, frota, braços e editor. Ainda falta avaliar quinas em conjunto com mobiliário e medir no aparelho.
+
 ## Próximas lacunas
 
-Priorizar colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar contato visual com o terreno, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

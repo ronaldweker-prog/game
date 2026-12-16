@@ -102,8 +102,49 @@ for(let i=0;i<60;i++){
 }
 assert.equal(silent,hits.length);
 assert.ok(cameraLimit([state.x,state.y,state.z],[0,3,0])<.4);
-stand(1.9,0,-PI/2);keys.add('KeyW');update(.4);
-assert.ok(hypot(state.x-home.x,state.z-home.z)>=1.66);
+function localBody(){
+ const dx=state.x-home.x,dz=state.z-home.z;
+ const c=cos(home.heading),s=sin(home.heading);
+ return [dx*c+dz*s,dz*c-dx*s,motion.vx*c+motion.vz*s,motion.vz*c-motion.vx*s];
+}
+for(const fps of [30,60,120]){
+ // Tall wall, including a downhill approach close to the step limit.
+ for(const [side,offset] of [[1,0],[-1,-.47]]){
+  stand(side*2.36,offset,-side*PI/2);keys.add('KeyW');
+  for(let i=0;i<fps;i++){
+   update(1/fps);
+   const [u,v,du]=localBody();
+   assert.ok(side*u>=1.66+bodyRadius-.0001);
+   if(i>fps*.6)assert.ok(abs(du)<.0001);
+  }
+ }
+ // Lateral movement against a face retains its tangential component.
+ stand(1.90,0,-PI/2-.55);keys.add('KeyW');update(.5);
+ const [u,v,du,dv]=localBody();
+ assert.ok(abs(u-1.66-bodyRadius)<.0001&&abs(du)<.0001);
+ assert.ok(v>.15&&dv>.3);
+ // Jumping onto a low side or falling off a high one must not cause
+ // a horizontal snap as the collider changes height.
+ for(const [start,angle,jump] of [[-1.95,PI/2,true],[1.42,PI/2,false],[1.95,-PI/2,true]]){
+  stand(start,0,angle);keys.add('KeyW');
+  if(jump)keys.add('Space');
+  for(let i=0;i<fps;i++){
+   const x=state.x,z=state.z;
+   update(1/fps);
+   assert.ok(hypot(x-state.x,z-state.z)<2.3/fps);
+  }
+  if(start<0)assert.equal(deckAt(state.x,state.z),planCabin(home).top);
+  else assert.ok(localBody()[0]>=1.66+bodyRadius-.001);
+ }
+}
+for(const sign of [-1,1]){
+ // Rounded corner between platform and roof post.
+ stand(1.94,sign*1.36,sign>0?-PI/4:-3*PI/4);keys.add('KeyW');
+ update(.45);
+ const [u,v]=localBody();
+ assert.ok(u>1.66&&sign*v>landing);
+ assert.ok(abs(hypot(u-1.66,v-sign*landing)-bodyRadius)<.001);
+}
 for(const end of [-1,1])for(const face of [-1,1])for(const side of [-1,1]){
  stand(.414*side*face,1.595*end,face>0?0:PI);
  state.pitch=-.98;update(.35);
@@ -122,6 +163,9 @@ const local=(state.x-home.x)*cos(home.heading)+(state.z-home.z)*sin(home.heading
 assert.ok(local>.46&&local<.55);
 keys.clear();keys.add('Space');update(.22);assert.equal(motion.hold,null);
 stand(0,0);audio=null;
+// Start the harvest in a dry spell regardless of time spent on locomotion.
+// Otherwise rain can water the next crop before the save is checked.
+state.calendar=240;
 for(const part of ['horta','cozinha']){
  inventory();buttonFor('Encaixar '+part).onclick();assert.equal(locateSite().reason,'');finishSite(true);
 }
