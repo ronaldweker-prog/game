@@ -983,7 +983,9 @@ function helmGrip(side,steer){
 }
 function drawRaft(b){
  const start=cursor,heading=b.heading||0;
- const turn=state.sailing&&state.builds[state.vessel]===b?motion.rudder:0;
+ const leaving=motion.transfer&&!state.sailing&&motion.transfer.origin[0]===b.x&&motion.transfer.origin[2]===b.z;
+ const turn=state.sailing&&state.builds[state.vessel]===b?motion.rudder:
+            leaving?releaseSteering(motion.transfer):0;
  hull(b);
  if(b.cargo)deckChest(b.x,b.z,b.cargo);
  const hub=[b.x,1.57,b.z-.475];
@@ -1764,9 +1766,9 @@ function changeCrew(){
  if(leaving&&abs(motion.throttle)>1.2)return toast('Solte o acelerador para desembarcar');
  if(!destination)return toast('Procure uma margem livre');
  if(!leaving&&state.y<-.4)return toast('Suba à superfície para embarcar');
- const origin=[state.x,state.y,state.z];
+ const origin=[state.x,state.y,state.z],rudder=motion.rudder;
  resetMotion();centerView();velocity=0;
- motion.transfer={origin,elapsed:0};
+ motion.transfer={origin,elapsed:0,rudder,yaw:state.yaw,pitch:state.pitch};
  delete state.call;
  state.sailing=!leaving;
  state.third=state.sailing&&!!state.pilotThird;
@@ -1912,6 +1914,7 @@ $('cancelSite').onclick=()=>finishSite(false);
 $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
+ if(motion.transfer&&state.sailing)return;
  if(orbit.active){
   orbit.yaw+=dx*.004*settings.sensitivity;
   orbit.pitch=clamp(orbit.pitch-dy*.004*settings.sensitivity,-1.32-state.pitch,1.12-state.pitch);
@@ -2768,7 +2771,24 @@ function drawLeg(hip,ankle,pitch,copper,swim,close=false){
   tiltMesh(bootStart,ankle,pitch);
   if(swim>.45)oval(add(ankle,[0,-.127,-.065]),[.093,.153,.038],copper,8,8);
 }
-function drawArm(side,shoulder,elbow,wrist,copper,sailing,curl,close=false){
+// Solve a two-link arm in local space. Keep a little bend even at full
+// extension and use the outside of the body as the elbow pole.
+function solveArm(side,shoulder,goal,swim=0){
+ const upper=.307,lower=.268;
+ const delta=sub(goal,shoulder),length=hypot(...delta);
+ const axis=length>.0001?mul(delta,1/length):[0,-1,0];
+ const span=clamp(length,.19,upper+lower-.003);
+ const wrist=add(shoulder,mul(axis,span));
+ const along=(upper*upper-lower*lower+span*span)/(2*span);
+ const radius=sqrt(max(0,upper*upper-along*along));
+ const pole=[side*(.48+.9*swim),-.92+.76*swim,-.83];
+ let normal=cross(axis,pole);
+ if(hypot(...normal)<.001)normal=cross(axis,[0,1,0]);
+ const bend=unit(cross(normal,axis));
+ const elbow=add(add(shoulder,mul(axis,along)),mul(bend,radius));
+ return {wrist,elbow};
+}
+function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0){
   oval(shoulder,[.087,.094,.092],rubber,8,close?16:10);
   const cap=add(shoulder,[.014*side,.024,0]);
   oval(cap,[.079,.083,.098],ceramic,8,close?20:10);
@@ -2782,8 +2802,8 @@ function drawArm(side,shoulder,elbow,wrist,copper,sailing,curl,close=false){
   oval(elbow,[.061,.063,.061],rubber,8,8);
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
-  glove(wrist,sailing?[0,.14,1]:unit(sub(wrist,elbow)),side,sailing?1.36:curl,
-        sailing?[1,0,0]:[.55,0,-.83*side],close);
+  const hand=mix(unit(sub(wrist,elbow)),[-sin(inward),.14,cos(inward)],grip);
+  glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close);
 }
 function diver(){
  const s=state,m=motion;
@@ -2792,13 +2812,13 @@ function diver(){
  const bounce=.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
  const yaw=s.yaw,swim=m.dive;
  const lean=swim*(1.28-s.pitch*.46);
+ const bend=(drive*m.front*(.06+.14*m.run)+.36*m.crouch)*(1-swim);
+ const pivot=.94+.69*swim;
  const root=add(bodyOrigin(),[0,-1.68+bounce-.395*m.crouch,0]);
  const worldXZ=(x,z)=>[root[0]+cos(yaw)*x+sin(yaw)*z,root[2]+sin(yaw)*x-cos(yaw)*z];
  const copper=suitColors[(s.look||basicLook).trim];
- wearSuit(!!(swimming||m.dive>.08||s.zone===3||s.look?.sealed),m.headPitch);
+
  for(const side of [-1,1]){
-  const beat=side*swing;
-  const step=drive*beat*(.29+.18*m.run);
   const foot=m.feet[(side+1)/2];
   const hip=[side*.098,.969,0];
   const [rx,rz]=worldXZ(side*.118,0);
@@ -2816,31 +2836,67 @@ function diver(){
   const pitch=solePitch(fx,fz,yaw,planted);
   ankle[1]+=.102*(1/cos(pitch)-1);
   drawLeg(hip,ankle,pitch,copper,swim);
+ }
+ const upperStart=cursor;
+ wearSuit(!!(swimming||m.dive>.08||s.zone===3||s.look?.sealed),m.headPitch);
+ for(const side of [-1,1]){
+  const step=drive*side*swing*(.29+.18*m.run);
   const shoulder=[side*.224,1.41,-step*.17];
   const wave=m.stroke+(side===1?PI:0);
   const reach=side===1?sin(m.reach*PI/.42):0;
-  const elbow=mix([side*(.28+.086*m.air),1.12+.105*m.run+.14*reach,-.069-step*.78+.27*reach],
-    [side*(.37+.1*cos(wave)),1.4+.265*cos(wave),.21*sin(wave)],swim);
-  const wrist=mix([side*.235,.877+.22*m.run+.34*reach,.11-step*1.28+.46*reach],
+  let goal=mix([side*(.258+.08*m.air),.88+.22*m.run+.14*abs(step),.105-step*1.16],
     [side*(.31+.18*sin(wave)),1.44+.52*cos(wave),.35*sin(wave)],swim);
+  let inward=0,grip=0,curl=.32+.2*m.run-.23*swim,origin=null;
+  const meal=side===1&&m.meal&&!swimming&&!s.sailing&&!m.transfer?m.meal:null;
+  const tool=side===1&&s.zone===0&&s.collector&&!swimming&&!s.sailing&&!m.transfer&&!meal;
   if(s.sailing){
-   const grip=helmGrip(side,m.rudder);
-   const weight=m.transfer?clamp(m.transfer.elapsed/.7,0,1):1;
-   const arm=mix(elbow,[side*.292,1.135,.17],weight);
-   const hand=mix(wrist,add(grip,[0,.005,-.061]),weight);
-   elbow.splice(0,3,...arm);wrist.splice(0,3,...hand);
+   const steering=pilotArm(side);
+   goal=steering.goal;grip=steering.grip;curl=steering.curl;
+  }else if(meal){
+   const lift=sin(PI*meal.elapsed/.95)**2;
+   const sealed=s.zone===3||s.look?.sealed;
+   // Use the same neck pivot as wearSuit. Lead the mouth by the
+   // distance from the palm to the bottle spout, fruit or ration.
+   const a=m.headPitch,drink=meal.packed==='water';
+   const mouth=[0,1.567+.029*cos(a)+.1*sin(a),.006+.1*cos(a)-.029*sin(a)];
+   inward=lift*(drink ? .38 : 1.27);
+   const contact=drink?[.007,-.076,.114]:meal.packed?[.005,-.13,.036]:[.008,-.022,.044];
+   const target=add(mouth,contact);
+   const offset=mealOffset(inward);
+   goal=mix([.296,1.056,.28],sealed?[.09,1.42,.31]:sub(target,offset),lift);
+   grip=1;curl=1.08;
+  }else if(side===1&&!m.transfer){
+   if(tool){goal=mix(goal,[.29,1.18,.325],.84);grip=1;curl=1.3}
+   if(m.pickup){
+    // Undo the actor's lean, yaw and stride offset so a moving player
+    // pulls from the saved world point even while turning or diving.
+    const [x,y,z]=sub(m.pickup.origin,root);
+    const f=x*sin(yaw)-z*cos(yaw),a=lean+bend;
+    origin=[x*cos(yaw)+z*sin(yaw),pivot+(y-pivot)*cos(a)+f*sin(a),
+      f*cos(a)-(y-pivot)*sin(a)];
+    const aim=unit(sub(origin,shoulder));
+    goal=mix(goal,[clamp(.224+.52*aim[0],.08,.65),1.41+.52*aim[1],max(.23,.53*aim[2])],reach);
+    if(!tool){
+     grip=reach;
+     curl=pickupCurl(curl,reach);
+    }
+   }else if(reach)goal=mix(goal,[.175,1.32,.55],reach);
   }
-  drawArm(side,shoulder,elbow,wrist,copper,s.sailing,.32+.2*m.run);
+  const {elbow,wrist}=solveArm(side,shoulder,goal,swim);
+  drawArm(side,shoulder,elbow,wrist,copper,grip,curl,false,inward);
+  if(meal)mealProp(wrist,meal,inward);
+  else if(tool||origin)gatherProp(wrist,reach,tool,origin);
  }
  // Tilt about the chest when swimming, around the hips while walking.
- const pivot=.94+.69*swim;
- const cy=cos(yaw),sy=sin(yaw),ca=cos(lean),sa=sin(lean);
+ const cy=cos(yaw),sy=sin(yaw);
+ let ca=cos(lean),sa=sin(lean);
  for(let i=start;i<cursor;i+=10){
+  // Rigid rotation keeps arm lengths and normals intact in a crouch.
+  if(i===upperStart){ca=cos(lean+bend);sa=sin(lean+bend)}
   for(let k=i;k<=i+3;k+=3){
    const position=k===i;
    const x=vertices[k],y=vertices[k+1]-(position?pivot:0);
-   const shift=position?max(0,y)*(drive*m.front*(.06+.14*m.run)+.36*m.crouch):0;
-   const z=vertices[k+2]+shift;
+   const z=vertices[k+2];
    const front=y*sa+z*ca;
    vertices[k]=x*cy+front*sy+(position?root[0]:0);
    vertices[k+1]=y*ca-z*sa+(position?root[1]+pivot:0);
@@ -2848,15 +2904,35 @@ function diver(){
   }
  }
 }
+// Both cameras use the same targets, with the left hand leading the
+// approach. Curl the fingers only as the palm reaches the handle.
+function releaseSteering(transfer){
+ return (transfer?.rudder||0)*clamp(1-(transfer?.elapsed||0)/.38,0,1);
+}
+function pilotArm(side){
+ const transfer=motion.transfer;
+ const board=state.sailing;
+ const progress=transfer?transfer.elapsed/.78:1;
+ const phase=board?progress:1-progress;
+ const p=clamp(side<0?(phase-.42)/.55:(phase-.5)/.5,0,1);
+ const grip=p*p*(3-2*p);
+ const steer=board?motion.rudder:releaseSteering(transfer);
+ const goal=mix([side*.263,.993,.187],add(helmGrip(side,steer),[0,.005,-.061]),grip);
+ goal[1]+=.082*sin(PI*grip);
+ const curl=.4-.23*sin(PI*grip)+.96*clamp((grip-.71)/.29,0,1);
+ return {goal,grip,curl};
+}
 function helmHands(){
- const cy=cos(state.yaw),sy=sin(state.yaw);
- const world=([x,y,z])=>[state.x+cy*x+sy*z,state.y-1.68+y,state.z+sy*x-cy*z];
+ const cy=cos(state.yaw),sy=sin(state.yaw),base=bodyOrigin();
+ const world=([x,y,z])=>[base[0]+cy*x+sy*z,base[1]-1.68+y,base[2]+sy*x-cy*z];
  for(const side of [-1,1]){
-  const hand=helmGrip(side,motion.rudder);
-  const elbow=world([side*.292,1.135,.17]),wrist=world(add(hand,[0,.005,-.061]));
+  const {goal,grip,curl}=pilotArm(side);
+  const pose=solveArm(side,[side*.224,1.41,0],goal);
+  const elbow=world(pose.elbow),wrist=world(pose.wrist);
   limb(elbow,wrist,.064,.041);
   const start=cursor;
-  glove([0,0,0],[0,.14,1],side,1.36,[1,0,0],true);
+  const direction=mix(unit(sub(pose.wrist,pose.elbow)),[0,.14,1],grip);
+  glove([0,0,0],direction,side,curl,mix([.55,0,-.83*side],[1,0,0],grip),true);
   for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
    const x=vertices[k],z=vertices[k+2];
    vertices[k]=x*cy+z*sy+(k===i?wrist[0]:0);
@@ -2880,6 +2956,15 @@ function gatherPose(wrist,cam,reach){
   wrist[0]+=(dx*.48+(equipped?.023:-.045))*reach;
   wrist[1]+=(dy*.38+(equipped?-.034:.02))*reach;
  }
+ gatherProp(wrist,reach,equipped,job?[dx*.85,dy*.85,.85]:null);
+}
+function pickupCurl(rest,reach){
+ const progress=1-motion.reach/.42;
+ const close=clamp((progress-.38)/.21,0,1)*clamp((1-progress)/.18,0,1);
+ return rest*(1-reach)+.08*reach+.88*close;
+}
+function gatherProp(wrist,reach,equipped,origin){
+ const m=motion,job=m.pickup;
  if(equipped){
   const p=(x,y,z)=>add(wrist,[x,y,z]);
   const trim=suitColors[(state.look||basicLook).trim];
@@ -2894,12 +2979,12 @@ function gatherPose(wrist,cam,reach){
    rod(b,p(-.024+sign*.024,.026,.232),.01,.006,trim,8,7);
   }
  }
- if(!job)return;
+ if(!job||!origin)return;
  const progress=1-m.reach/.42;
  const scale=clamp(min(progress*5,(1-progress)*6),0,1);
  const anchor=add(wrist,equipped?[-.024,.026,.228]:[-.02,-.035,.119]);
  const flight=clamp(progress/.53,0,1);
- const point=mix([dx*.85,dy*.85,.85],anchor,flight*flight*(3-2*flight));
+ const point=mix(origin,anchor,flight*flight*(3-2*flight));
  point[1]+=.042*sin(PI*flight);
  const len=.054*scale;
  if(scale<.015)return;
@@ -2917,8 +3002,16 @@ function eatGesture(packed){
 function mealPose(wrist,meal){
  const p=meal.elapsed/.95,lift=sin(PI*p)**2;
  wrist[0]+=(.042-wrist[0])*lift;wrist[1]+=(-.128-wrist[1])*lift;wrist[2]+=(.097-wrist[2])*lift;
- const portion=1-.6*clamp((p-.45)*10,0,1);
- const at=(x,y,z)=>add(wrist,[x-.025,y,z+.117]);
+ mealProp(wrist,meal);
+}
+function mealOffset(inward){
+ return [-.025*cos(inward)-.117*sin(inward),0,.117*cos(inward)-.025*sin(inward)];
+}
+function mealProp(wrist,meal,inward=0){
+ const p=meal.elapsed/.95,lift=sin(PI*p)**2;
+ const portion=1-.6*clamp((p-.49)*10,0,1);
+ const center=add(wrist,mealOffset(inward));
+ const at=(x,y,z)=>add(center,[x,y,z]);
  if(meal.packed==='water'){
   const axis=unit([-.08*lift,1,-1.45*lift]);
   const point=d=>add(at(0,0,0),mul(axis,d));
@@ -2932,18 +3025,18 @@ function mealPose(wrist,meal){
   rod(at(0,.004,0),at(0,.018,0),.036,.036,aqua,4,8);
  }else{
   oval(at(0,.021,0),[.046,.063*portion,.045],[.98,.26,.06],0,10);
-  if(p<.51)rod(at(0,.077,0),at(.008,.098,0),.005,.003,wood,6,5);
+  if(p<.42)rod(at(0,.077,0),at(.008,.098,0),.005,.003,wood,6,5);
  }
 }
 function firstPersonHands(){
- if(state.sailing&&!motion.transfer)return helmHands();
+ if(state.sailing||motion.transfer)return helmHands();
  const cam=camera(),m=motion;
  const start=cursor;
  for(const side of [-1,1]){
   const stroke=m.stroke+(side>0?PI:0);
   const reach=side>0?sin(PI*m.reach/.42):0;
   const sway=m.pace*sin(m.phase)*side*(1-m.air);
-  const arm=[side*.29,-.32,.16];
+  const sleeve=[side*.29,-.32,.16];
   const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
     [side*(.257+(.037+.089*m.effort)*sin(stroke)),
      -.195+(.018+.054*m.effort)*cos(stroke)-.032*m.vertical/3.45,
@@ -2955,8 +3048,15 @@ function firstPersonHands(){
   const eating=side>0&&m.meal&&!swimming;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0)gatherPose(wrist,cam,reach);
-  limb(arm,wrist,.071,.042);
-  const curl=(.42+.32*m.run)*(1-m.dive)*(1-reach)+.09+.5*(side>0&&m.reach>0&&m.reach<.21?sin(TAU*m.reach/.42):0);
+  const axis=unit(sub(wrist,sleeve));
+  const arm=sub(wrist,mul(axis,.268));
+  limb(arm,wrist,.064,.041);
+  if(arm[2]>.18){
+   oval(arm,[.059,.063,.061],rubber,8,8);
+   limb([side*.325,-.39,.01],arm,.078,.057);
+  }
+  const rest=(.42+.32*m.run)*(1-m.dive)+.09;
+  const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
   const sweep=m.dive*(.12+.33*m.effort);
   glove(wrist,[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1],side,eating?1.08:gripping?1.3:curl,[1,0,0],true);
@@ -3082,6 +3182,14 @@ function camera(dt=0){
   }
  }else{
   const m=motion;
+  if(s.sailing&&m.transfer){
+   const tr=m.transfer;
+   const p=clamp(tr.elapsed/.64,0,1),weight=p*p*(3-2*p);
+   const delta=s.yaw-(tr.yaw??s.yaw);
+   const yaw=(tr.yaw??s.yaw)+atan2(sin(delta),cos(delta))*weight;
+   const pitch=(tr.pitch??s.pitch)*(1-weight)+s.pitch*weight;
+   forward=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
+  }
   const walk=m.pace*(1-m.air)*(1-m.dive);
   const lateral=.012*walk*sin(m.phase)*settings.bob;
   eye[0]+=lateral*cos(s.yaw);eye[2]+=lateral*sin(s.yaw);
