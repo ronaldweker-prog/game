@@ -717,13 +717,19 @@ const ports=[
  {name:'Desfiladeiro',x:-45,z:-33,stock:[9,13],cargo:'kits de resgate'},
  {name:'Baía Sul',x:58,z:32,stock:[16,6],cargo:'filtros'}
 ];
+const rescueCaptions=[
+ [0,'Lia abre os olhos.'],
+ [1.5,'“Fiquei aqui por sete minutos.”'],
+ [3.7,'O relógio dela marca quarenta e dois anos.'],
+ [6.3,'Ela entrega a chave da cidade aérea.']
+];
 const story=[
  ['Ilha das Marés','Ache a cápsula','Ler rádio',-4,10,'Lia • O último sinal','A bomba de nitrogênio rompeu o gelo do Ártico. Eu vi o que saiu de lá. Se ouvir esta mensagem, procure meu relógio nos destroços.'],
  ['Enseada','Colete 3 fibras e 2 ligas','Coletar',0,0,'PAC • Sinal recuperado','Ainda estou aqui. A pulseira identifica suas mãos, mas o pulso que ela escuta vem do fundo do mar.'],
  ['Oficina','Fabrique o respirador na mochila','Fabricar',0,0,'PAC • Arquivo 17','Lia mergulhou com o último cilindro. A antena no alto da ilha ainda guarda a rota dela.'],
  ['Torre de maré','Sintonize o anel da ilha','Sintonizar',6,-3,'Lia • Gravação','As criaturas não estavam presas por acaso. Mantinham em silêncio um coro de milhões de memórias. O primeiro arquivo está no recife.'],
  ['Recife','Mergulhe até o arco azul','Absorver',1,-29,'VISÃO I • Eco','Um menino vê neve pela primeira vez. Por um instante você sente o frio dele. A essência abriu uma passagem para a câmara sob o recife.'],
- ['Câmara de sal','Resgate Lia na cápsula','Libertar',-3,1,'VISÃO II • Pulso','Lia abre os olhos. “Fiquei aqui por sete minutos.” O relógio dela marca quarenta e dois anos. Ela entrega a chave da cidade aérea.'],
+ ['Câmara de sal','Resgate Lia na cápsula','Libertar',-3,1,'VISÃO II • Pulso',rescueCaptions.map(cue=>cue[1]).join(' ')],
  ['Câmara de sal','Ative o elevador da cidade','Ascender',0,-17,'VISÃO III • Horizonte','O arquivo sobe com vocês. Acima das nuvens, torres vazias continuam recebendo pedidos de socorro do passado.'],
  ['Órbita baixa','Alinhe a antena polar','Alinhar',0,-12,'VISÃO IV • Clarividência','Uma dessas vozes é a sua. “Quando o Observador despertar, não corra para o anel. Escute o intervalo entre os pulsos.”'],
  ['Ártico','Atravesse os pulsos do Observador','Escutar',0,-14,'VISÃO V • Convergência','O Observador abre as asas. Ele carrega as memórias dos desaparecidos. A rede só pode sustentar um destino. Lia coloca o último comando em suas mãos.'],
@@ -835,9 +841,19 @@ function screen(next){
  for(const [id,kind] of [['hud','game'],['film','film'],['cover','home'],['overlay','panel']])$(id).hidden=next!==kind;
  if(next!=='game'&&document.pointerLockElement)document.exitPointerLock();
 }
+let captionIndex=-1;
+function rescueCaption(){
+ let i=0;
+ while(i+1<rescueCaptions.length&&filmTime>=rescueCaptions[i+1][0])i++;
+ if(i===captionIndex)return;
+ captionIndex=i;
+ $('caption').innerHTML='<small>'+shot[0]+'</small><br>'+rescueCaptions[i][1];
+}
 function scene(title,words,done){
  shot=[title,words];afterFilm=done;filmTime=0;screen('film');
- $('caption').innerHTML='<small>'+title+'</small><br>'+words;
+ captionIndex=-1;
+ if(state.stage===6)rescueCaption();
+ else $('caption').innerHTML='<small>'+title+'</small><br>'+words;
  chime(196,3);chime(293.66,4);
 }
 function skip(){if(mode==='film'){const callback=afterFilm;afterFilm=null;callback()}}
@@ -3761,9 +3777,11 @@ function camera(dt=0){
   let target,angle=filmTime*.21;
   if(mode==='film'&&s.stage===6){
    const dolly=smoothPart((filmTime-1.6)/5.6);
-   const watch=readWatch(),radius=.51+.52*dolly+.28*watch,arc=.35+.42*dolly;
-   eye=[-2.3+radius*sin(arc),floorAt(-2.3,4)+1.648-.14*dolly,4+radius*cos(arc)];
-   target=[-2.3,floorAt(-2.3,4)+1.59-.18*dolly-.18*watch,4];
+   const narrow=smoothPart((1-innerWidth/innerHeight)/.55);
+   const radius=.51+(.74+.1*narrow)*dolly+.28*readWatch();
+   const arc=.35+(.33-.31*narrow)*dolly;
+   eye=[-2.3+radius*sin(arc),floorAt(-2.3,4)+1.648-.21*dolly,4+radius*cos(arc)];
+   target=[-2.3,floorAt(-2.3,4)+1.59-.21*dolly-.18*readWatch(),4];
   }else if(mode==='home'||s.ending>=0){
    eye=[-22+sin(t*.11)*3,8+sin(t*.17),28];
    target=[-8,3,0];
@@ -3852,6 +3870,7 @@ function frame(now){
  }
  if(mode==='film'){
   filmTime+=dt;
+  if(state.stage===6)rescueCaption();
   if(filmTime>9)skip();
  }
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);

@@ -112,8 +112,8 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 
 ### Lia e a cena do resgate
 
-- Lia usa traje articulado próprio e capacete no Ártico. Os pés acompanham o terreno. Ela respira, pisca, olha para quem se aproxima e dá pistas por texto com E ou toque. No resgate, abre os olhos, confere a pulseira e oferece a chave. A câmera acompanha os gestos. A pose distante fica em um buffer estático por zona.
-- `node tests/lia.cjs` cobre resgate, enquadramento, recarga, interação, colisão, postura e descarte fora da câmera. `node tests/abrigo.cjs` e as simulações locais de campanha, frota e personagem passaram. Cenas conferidas em OpenGL ES por software. Lia ainda permanece em um ponto por ambiente. Faltam deslocamento autônomo, voz, sincronização labial e validação em hardware real.
+- Lia usa traje articulado próprio e capacete no Ártico. Os pés acompanham o terreno. Ela respira, pisca, olha para quem se aproxima e dá pistas por texto com E ou toque. No resgate, abre os olhos, confere a pulseira e oferece a chave. A câmera acompanha os gestos e se ajusta à largura da tela. As legendas acompanham a cena em quatro trechos. A pose distante fica em um buffer estático por zona.
+- `node tests/lia.cjs` cobre resgate, enquadramento da chave em quatro proporções de tela, legendas, recarga, interação, colisão, postura e descarte fora da câmera. `node tests/abrigo.cjs` e as simulações locais de campanha, frota e personagem passaram. Cenas conferidas em OpenGL ES por software. Lia ainda permanece em um ponto por ambiente. Faltam deslocamento autônomo, voz, sincronização labial e validação em hardware real.
 
 ## Próximas lacunas
 

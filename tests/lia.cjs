@@ -27,6 +27,24 @@ for(const time of [0,.74,2.6,4.4,6.5,8.7]){
  assert.strictEqual(state.look.trim,3);
 }
 assert.notDeepEqual(poses[0],poses[1]);assert.ok(poses[4].length>poses[3].length);
+for(const [time,line] of rescueCaptions){
+ filmTime=time;rescueCaption();assert.ok($('caption').innerHTML.endsWith(line));
+}
+for(const [width,heightPx] of [[390,844],[360,800],[960,540],[800,360]]){
+ innerWidth=width;innerHeight=heightPx;
+ filmTime=6.5;
+ const cam=camera(),data=renderLia(),zoom=width<heightPx?1.03:1.34;
+ let keyPoints=0;
+ for(let i=0;i<data.length;i+=10){
+  if(data[i+9]!==4||abs(data[i+7]-amber[1])>.001)continue;
+  const [u,v,d]=viewPoint(cam,data.subarray(i,i+3));
+  assert.ok(d>0&&abs(u*zoom/d)*heightPx/width<.92);
+  assert.ok(abs(v*zoom/d)<.58,[width,v*zoom/d]);
+  keyPoints++;
+ }
+ assert.ok(keyPoints>0);
+}
+innerWidth=960;innerHeight=540;
 skip();assert.equal(mode,'game');
 state=rescued;makeWorld();
 for(const zone of [1,2,3]){
