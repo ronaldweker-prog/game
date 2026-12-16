@@ -1,29 +1,66 @@
 // node tests/paineis.cjs
 require('./jogo.cjs')(`
 state=fresh();state.stage=4;respawn();play();
-state.fiber=2;state.alloy=1;
-let home={kind:'Abrigo',heading:.63,x:0,z:10,foundation:true};
-state.builds=[home];makeWorld();
+state.fiber=5;state.alloy=3;
+state.yaw=.63;
+draft={kind:'Abrigo',angle:0};
+function placementAt(z){
+ state.x=-sin(state.yaw)*4.3;state.z=z+cos(state.yaw)*4.3;
+ state.y=floorAt(state.x,state.z)+1.68;
+ return locateSite().reason;
+}
+assert.equal(placementAt(10),'Há um obstáculo'); // tree trunk
+assert.equal(placementAt(14),'');
+finishSite(true);
+let home=state.builds[0];
 function stand(u,v=0){
  [state.x,state.z]=sitePoint(home,u,v);
  state.y=supportAt(state.x,state.z)+1.68;
  state.yaw=home.heading+PI/2;state.pitch=0;
 }
 const action=label=>buttons.findLast(b=>b.textContent.startsWith(label));
+stand(0);inventory();action('Piso com').onclick();
+assert.ok(home.foundation);
+const shade={};
+gl.uniform1f=(k,v)=>{shade[k]=v};
+gl.uniform3fv=(k,v)=>{shade[k]=v};
+Object.assign(loc,{cabinOrigin:'origin',cabinAxis:'axis',cabinFade:'fade'});
+function lightAt(eye=camera().eye){
+ lightShelter(eye);
+ return shade.fade;
+}
+assert.equal(lightAt(),1);
+assert.equal(abs(shade.axis[2]),0);
+assert.equal(lightAt([home.x,state.y,home.z+20]),0);
 stand(1.55);inventory();
 const buy=action('Instalar painéis');
 buy.onclick();assert.ok(!home.shutters&&state.fiber===2);
 stand(0);buy.onclick();buy.onclick();
 assert.ok(home.shutters.closed&&state.fiber===0&&state.alloy===0);
 assert.equal(home.shutters.phase,0);
+// The first fiber deposit grows right beside the sheet. Even the peak
+// storm displacement must fit between the leaf and the wall.
+const [fx,fz]=resources[0],wall=depositWalls[0];
+assert.ok(wall&&wall.gap<.5);
+cursor=0;fiberWhorl([fx,supportAt(fx,fz),fz],1,0,false,wall);
+for(let i=0;i<cursor;i+=10){
+ const reach=(vertices[i]-fx)*wall.x+(vertices[i+2]-fz)*wall.z;
+ const bend=clamp(hypot(...vertices.subarray(i+3,i+6))-1,0,1);
+ assert.ok(reach+.28*bend*bend<wall.gap-.039);
+}
+cursor=0;
 update(.56);save();
 const partial=home.shutters.phase;
 assert.ok(abs(partial-.5)<.001&&!panelView(camera().eye));
+assert.equal(lightAt(),1);
+assert.ok(abs(shade.axis[2]+(cabins[0].eave-cabins[0].top)/2)<.001);
 state=read('renascer.coral1');home=state.builds[0];makeWorld();
 assert.equal(home.shutters.phase,partial);
 update(.6);
 assert.ok(home.shutters.phase==null);
 const closed=shelters.count;
+assert.equal(lightAt(),1);
+assert.ok(abs(shade.origin[1]+shade.axis[2]-cabins[0].top)<.0001);
 state=read('renascer.coral1');home=state.builds[0];makeWorld();
 assert.ok(home.shutters.closed);
 const view=panelView(camera().eye);
@@ -130,5 +167,12 @@ for(let i=0;i<30;i++)update(1/60);
 assert.equal(movingShutters.length,0);
 assert.ok(home.shutters.closed&&home.shutters.phase==null);
 assert.deepEqual(read('renascer.coral1').builds[0].shutters,{closed:true});
+// Lighting state cannot leak into another environment or the portrait.
+stand(0);assert.equal(lightAt(),1);
+state.zone=3;assert.equal(lightAt(),0);state.zone=0;
+assert.equal(lightAt(),1);
+$('portrait').getContext=()=>({drawImage(){}});
+characterMenu();assert.equal(shade.fade,0);
+play();frame(last);assert.equal(shade.fade,1);
 `);
-console.log('Painéis, materiais, passagem, oclusão e persistência OK');
+console.log('Painéis, iluminação, vegetação, materiais, passagem, oclusão e persistência OK');

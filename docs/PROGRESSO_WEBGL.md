@@ -232,6 +232,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - As lâminas levam 1,12 s para percorrer o vão. O PAC inverte o movimento e a passagem ocupada interrompe o fechamento. A câmera e a colisão seguem a borda. Só as laterais em movimento entram na atualização do motor, mesmo fora da vista. A posição intermediária é retomada ao carregar um save feito durante o percurso.
 - `node tests/paineis.cjs` cobre acionamento, alcance e apoio nas duas orientações, interrupção, inversão, passagem, movimento fora da câmera e recarga. Onze suítes locais passaram. Três cenas em OpenGL ES por software ficaram iguais com e sem descarte por painel. Faltam validar o toque e medir desempenho no POCO M7 Pro 5G e em PC com GPU real.
 
+### Luz interior e adaptação da vegetação
+
+- A luminária do abrigo emite luz quente sobre piso, materiais e personagem. O shader projeta sombras do telhado inclinado e das duas laterais de acordo com o sol, o clima e a posição real das lâminas. A contribuição adicional é limitada ao entorno do abrigo mais próximo e desativada no retrato e nos outros ambientes. Ainda faltam iluminação de vários abrigos simultâneos, circuitos de energia e medições em GPU móvel.
+- Construções mantêm os obstáculos do terreno. As folhas das fibras junto às guias se dobram e têm limite de deformação pelo vento para não atravessar o painel. O ponto de coleta e o índice dos recursos nos saves não mudaram.
+- `node tests/paineis.cjs` constrói o abrigo pelo fluxo normal, rejeita terreno ocupado, cobre a distância das folhas e o vento, acompanha a iluminação durante o movimento e verifica a restauração da iluminação após retrato e mudança de zona. Renderizações de dia e à noite em OpenGL ES por software conferiram sombras, iluminação do piso e mãos. Em três vistas, o resultado ficou idêntico com e sem oclusão por painel. As onze suítes de jogo locais e a campanha passaram. Falta medir FPS e validar visual e toque em aparelhos físicos.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

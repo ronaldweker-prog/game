@@ -152,6 +152,8 @@ in vec3 P,N,C;
 flat in int M;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
+uniform vec3 cabinOrigin,cabinAxis;
+uniform float cabinFade;
 uniform float time,light,storm,lamp,wave;
 uniform int zone;
 uniform sampler2D noiseMap,shadeMap;
@@ -292,6 +294,59 @@ vec3 sky(vec3 d){
  }
  float s=max(0.,dot(d,sun));
  return c+light*(1.-storm)*vec3(1.,.81,.53)*(.34*pow(s,9.)+.6*pow(s,90.)+2.*pow(s,1400.));
+}
+// Local space with y=0 at the eaves. A single nearby cabin receives a
+// projected roof shadow and warm spill from the existing pendant bulb.
+vec3 cabinLight(vec3 base,vec3 pigment,vec3 view){
+ vec3 p=P-cabinOrigin;
+ float radius2=dot(p.xz,p.xz);
+ if(radius2>36.||p.y>.56||p.y< -4.)return base;
+ vec3 n=(M==13||M==32)?vec3(0.,1.,0.):normalize(N);
+ if(dot(n,view)>0.)n=-n;
+ vec2 x=cabinAxis.xy,z=vec2(-x.y,x.x);
+ vec3 q=vec3(dot(p.xz,x),p.y,dot(p.xz,z));
+ vec2 side=abs(q.xz);
+ float depth=max(0.,-cabinAxis.z);
+ float blend=cabinFade*(1.-smoothstep(16.,36.,radius2))*smoothstep(-4.,-3.,q.y);
+ // Two pitched roof planes, 55 cm rise. Solve for the first exit ray
+ // from below, then clip its intersection to the roof footprint.
+ const float k=.55/1.86;
+ float ceiling=.55-k*side.x-q.y;
+ float roof=smoothstep(.005,.09,ceiling);
+ float interior=roof*(1.-smoothstep(1.62,1.95,side.x))*(1.-smoothstep(1.64,2.31,side.y));
+ float shadow=0.;
+ if(sun.y>.035){
+  vec3 ray=vec3(dot(sun.xz,x),sun.y,dot(sun.xz,z));
+  vec2 den=max(vec2(.001),ray.y+vec2(1.,-1.)*(k*ray.x));
+  vec2 t=(.55-q.y+vec2(-1.,1.)*(k*q.x))/den;
+  float run=min(t.x,t.y);
+  vec2 hit=abs(q.xz+run*ray.xz)-vec2(1.86,2.12);
+  float pen=.035+.035*max(0.,run);
+  shadow=roof*(1.-smoothstep(-pen,pen,max(hit.x,hit.y)));
+  if(depth>.001&&abs(ray.x)>.01){
+   vec2 path=(vec2(-1.65,1.65)-q.x)/ray.x;
+   vec2 h=q.y+path*ray.y,w=abs(q.z+path*ray.z);
+   vec2 rim=max(max(h,-depth-h),w-1.89);
+   vec2 blur=.022+.029*max(vec2(0.),path);
+   vec2 panel=smoothstep(.012,.06,path)*(1.-smoothstep(-blur,blur,rim));
+   shadow=max(shadow,max(panel.x,panel.y)*smoothstep(.01,.09,abs(ray.x))*smoothstep(.0,.08,depth));
+  }
+  shadow*=smoothstep(.035,.23,sun.y)*(1.-.83*storm);
+ }
+ float sealed=smoothstep(.0,2.24,depth);
+ vec3 shaded=base*(1.-vec3(.56,.49,.38)*shadow)*(1.-interior*(.12+.19*sealed));
+ vec3 bulb=vec3(0.,.215,0.)-p;
+ float d2=dot(bulb,bulb);
+ float direct=max(0.,dot(n,bulb)*inversesqrt(.015+d2));
+ // Stop spill at the outward face of a lowered sheet.
+ float crossing=clamp(1.65/max(.01,side.x),0.,1.);
+ float beamY=mix(.215,q.y,crossing),beamZ=crossing*side.y;
+ float cover=smoothstep(1.65,1.73,side.x)*smoothstep(-depth-.04,-depth+.04,beamY)*
+  (1.-smoothstep(-.02,.04,beamY))*(1.-smoothstep(1.85,1.93,beamZ))*smoothstep(.0,.15,depth);
+ float spill=roof*(1.-cover)*(1.-smoothstep(6.,13.,d2));
+ float watts=(.48+.68*(1.-light)+.19*sealed)*(.16+.84*direct)/(.56+.48*d2);
+ shaded+=vec3(1.,.61,.29)*(.1+pigment)*watts*spill;
+ return mix(base,shaded,blend);
 }
 void main(){
  vec3 v=normalize(M==5?P:P-eye);
@@ -479,6 +534,8 @@ void main(){
   c=mix(c,vec3(1.,.39,.065),band*.69);
   c+=core*vec3(.94,.55,.2);
  }
+ if(cabinFade>0.&&zone==0&&M!=5&&M!=4&&M!=2)
+  c=cabinLight(c,M==11?vec3(.18):M==32?C*.6:C,v);
  if(M==4)c+=C*(.16+.72*(1.-light));
  if(M!=5 && lamp>.5){
   float spot=smoothstep(.8,.982,dot(v,forward));
@@ -499,7 +556,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -631,6 +688,23 @@ function behindRidge(planes,x,y,z,rx,ry,rz){
      grid[far+a]>top&&grid[far+b-span]>top)return true;
  }
  return false;
+}
+// Limit additional fragment work to one nearby roof. Fade through a
+// tie so changing the active cabin cannot flash across a settlement.
+function lightShelter(eye){
+ let active=null,closest=225,second=256;
+ if(state.zone===0)for(const layout of cabins){
+  const {b,eave}=layout;
+  const d=(eye[0]-b.x)**2+(eye[1]-eave)**2+(eye[2]-b.z)**2;
+  if(d<closest){second=closest;closest=d;active=layout}
+  else if(d<second)second=d;
+ }
+ if(!active){gl.uniform1f(loc.cabinFade,0);return}
+ const {b,c,s,top,eave}=active;
+ const edge=b.foundation?min(eave,shutterEdge(b,top,eave)):eave;
+ gl.uniform3fv(loc.cabinOrigin,[b.x,eave,b.z]);
+ gl.uniform3fv(loc.cabinAxis,[c,s,edge-eave]);
+ gl.uniform1f(loc.cabinFade,smoothPart((225-closest)/144)*smoothPart((second-closest)/9));
 }
 // The two ends stay open for stairs. Project the entire bounding box
 // onto a closed side, keeping a margin inside the opaque sheet.
@@ -3975,7 +4049,7 @@ function portrait(rebuild=true,blinkOnly=false){
  const values={eye,right,forward,up:cross(right,forward),sun:unit([-.45,.6,.82]),foot:[0,-500,0]};
  for(const [name,v] of Object.entries(values))gl.uniform3fv(loc[name],v);
  gl.uniform1i(loc.zone,0);
- for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0}))gl.uniform1f(loc[name],v);
+ for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0}))gl.uniform1f(loc[name],v);
  // Eyelids occupy the last fixed-size vertex range. Rotation needs only
  // new camera uniforms. A blink updates that range, never the whole suit.
  const look=state.look;
@@ -5286,7 +5360,7 @@ function updateLiaMesh(cam=camera(),planes=viewingVolume(cam)){
 }
 // A whorl of folded blades, with a lighter underside and translucent
 // tips. The same profile folds into the small bundle held in the palm.
-function fiberWhorl(base,size,spin,held=false){
+function fiberWhorl(base,size,spin,held=false,wall=null){
  const count=held?5:13,steps=held?3:5;
  const start=cursor;
  for(let j=0;j<count;j++){
@@ -5303,6 +5377,16 @@ function fiberWhorl(base,size,spin,held=false){
    const w=width*(.22+.94*sin(PI*p))*(i===steps?.13:1);
    const x=base[0]+d*c,y=base[1]+h,z=base[2]+d*s;
    const ring=[[x-w*s,y,z+w*c],[x-w*.34*c,y+w*.32,z-w*.34*s],[x+w*s,y,z-w*c]];
+   // Bend only blades growing toward a nearby shutter. Keep the root
+   // and pickup anchor fixed, even when the deposit regenerates.
+   if(wall)for(const pt of ring){
+    const reach=(pt[0]-base[0])*wall.x+(pt[2]-base[2])*wall.z;
+    const room=max(.003,wall.gap-.05);
+    if(reach>.6*room){
+     const fold=reach-.6*room-.4*room*Math.tanh((reach-.6*room)/(.4*room));
+     pt[0]-=wall.x*fold;pt[2]-=wall.z*fold;pt[1]+=.45*fold;
+    }
+   }
    if(prior){
     const lit=i===steps;
     const green=[.022+.045*p,.17+.42*p+.09*q,.14+.43*p+.21*q];
@@ -5320,7 +5404,13 @@ function fiberWhorl(base,size,spin,held=false){
   // Keep the root still in wind. Encode bend weight in normal length
   // so adjoining triangles that share a vertex always move together.
   for(let i=start;i<cursor;i+=10){
-   const weight=1+clamp((vertices[i+1]-base[1])/size,0,1);
+   let bend=clamp((vertices[i+1]-base[1])/size,0,1);
+   if(wall){
+    const reach=(vertices[i]-base[0])*wall.x+(vertices[i+2]-base[2])*wall.z;
+    // Bound the vertex shader's two-axis gust even in a storm.
+    bend=min(bend,Math.sqrt(max(0,wall.gap-reach-.04)/.28));
+   }
+   const weight=1+bend;
    for(let k=3;k<=5;k++)vertices[i+k]*=weight;
   }
  }
@@ -5358,7 +5448,19 @@ function salvageCell(base,size,spin,held=false){
 }
 // Only rebuild the static batch when a pickup appears, disappears or
 // changes height. Wind animation stays on the GPU. IDs remain save indices.
-const deposits=buffer(),depositHeights=[];
+const deposits=buffer(),depositHeights=[],depositWalls=[];
+function fiberBarrier(x,z){
+ let wall=null;
+ for(const {b,c,s} of cabins){
+  if(!b.foundation||!b.shutters)continue;
+  const u=(x-b.x)*c+(z-b.z)*s,v=(z-b.z)*c-(x-b.x)*s;
+  const delta=(u<0?-1.65:1.65)-u,gap=abs(delta);
+  if(abs(v)>2.9||gap>=1||gap>=(wall?.gap??1))continue;
+  const sign=delta<0?-1:1;
+  wall={gap,x:c*sign,z:s*sign};
+ }
+ return wall;
+}
 function updateDeposits(reseat=false){
  if(state.zone!==0){deposits.count=0;deposits.mask=null;return}
  let mask=0;
@@ -5366,8 +5468,10 @@ function updateDeposits(reseat=false){
  let dirty=mask!==deposits.mask;
  if(reseat||deposits.mask==null){
   for(let i=0;i<resources.length;i++){
-   const [x,z]=resources[i],h=supportAt(x,z);
-   if(h!==depositHeights[i])dirty=true;
+   const [x,z,type]=resources[i],h=supportAt(x,z);
+   const wall=type?null:fiberBarrier(x,z),old=depositWalls[i];
+   if(h!==depositHeights[i]||wall?.gap!==old?.gap||wall?.x!==old?.x||wall?.z!==old?.z)dirty=true;
+   depositWalls[i]=wall;
    depositHeights[i]=h;
   }
  }
@@ -5376,7 +5480,7 @@ function updateDeposits(reseat=false){
   if(mask&(1<<i))continue;
   const [x,z,type]=resources[i],base=[x,depositHeights[i],z];
   if(type)salvageCell(base,1,i*2.4);
-  else fiberWhorl(base,1+.08*sin(i*4),i*2.4);
+  else fiberWhorl(base,1+.08*sin(i*4),i*2.4,false,depositWalls[i]);
  }
  spatialUpload(deposits);deposits.mask=mask;
 }
@@ -5670,6 +5774,7 @@ function frame(now){
  }
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera(dt);
+ lightShelter(cam.eye);
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
  gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
  gl.uniform3fv(loc.foot,mode==='game'&&!swimming?[state.x,state.y-1.68,state.z]:[0,-500,0]);
