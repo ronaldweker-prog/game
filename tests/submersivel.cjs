@@ -114,5 +114,25 @@ state.x=state.sub.x+2.35;state.z=state.sub.z;state.y=-2.5;swimming=true;
 assert.ok(nearSub());assert.ok(enterExitSub());settle();
 keys.add('KeyC');update(5);release();assert.ok(subClear(state.sub)&&state.sub.hull<100,[state.sub.y,state.sub.hull]);
 assert.ok(state.sub.y> -16);
+// A parked hull remains solid to an approaching diver, including motion
+// under its belly; a saved overlap can still move away.
+delete state.subPilot;resetSubMotion();resetMotion();
+state.sub={x:trench.x,z:trench.z,y:-4,heading:0,hull:100,charge:100,powerAt:270};
+state.x=trench.x+2.2;state.z=trench.z;state.y=-4;state.yaw=-PI/2;state.pitch=0;swimming=true;release();
+assert.equal(subBodyOverlap(state.x,state.y,state.z),0);
+keys.add('KeyW');update(1.1);release();
+assert.ok(state.x>state.sub.x+1.1&&state.x<state.sub.x+2,[state.x,state.sub.x]);
+assert.ok(subBodyOverlap(state.x,state.y,state.z)<.01);
+state.x=state.sub.x;state.y=state.sub.y;state.z=state.sub.z;const overlap=subBodyOverlap(state.x,state.y,state.z);
+assert.ok(overlap>.8);
+state.yaw=PI/2;keys.add('KeyW');update(.9);release();
+assert.ok(subBodyOverlap(state.x,state.y,state.z)<overlap);
+state.x=state.sub.x;state.z=state.sub.z;state.y=-5.2;swimming=true;resetMotion();release();
+keys.add('Space');update(.2);release();
+assert.ok(state.y<state.sub.y-.85&&subBodyOverlap(state.x,state.y,state.z)<.01,[state.x,state.y,state.z,state.sub.y,subBodyOverlap(state.x,state.y,state.z),floorAt(state.x,state.z)]);
+state.x=state.sub.x;state.z=state.sub.z;state.y=-2.55;swimming=true;resetMotion();release();
+assert.ok(!subApproachPlayer(state.sub,state.sub.x,-4,state.sub.z));
+state.sub.recall={destination:null};update(2);
+assert.ok(!state.sub.recall&&state.sub.y<subSurface-.1,[state.sub.y,state.sub.recall,state.x,state.y,state.z,state.sub.x,state.sub.z]);
 `);
 console.log('Submersível: construção, controles, cabine, pressão, casco, bateria, cartografia e persistência OK');

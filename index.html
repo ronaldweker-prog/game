@@ -1063,11 +1063,6 @@ function resolveObstacles(x,z,slide=true,dt=1/60){
   x=o.x+nx*gap;z=o.z+nz*gap;
   if(slide)slideAlong(nx,nz);
  }
- const sub=state.zone===0&&!state.subPilot&&state.sub;
- if(sub&&state.y+.12>sub.y-1&&state.y-1.61<sub.y+1){
-  const dx=x-sub.x,dz=z-sub.z,d=hypot(dx,dz),r=1.35;
-  if(d<r){x=sub.x+r*(d>.001?dx/d:1);z=sub.z+r*(d>.001?dz/d:0);if(slide)slideAlong(d>.001?dx/d:1,d>.001?dz/d:0)}
- }
  if(slide&&!state.sailing&&state.zone===0&&cabins.length)return resolveDecks(x,z,dt);
  return [x,z];
 }
@@ -4503,6 +4498,7 @@ function update(dt){
  let x=state.x+(motion.vx+motion.flowX)*dt,z=state.z+(motion.vz+motion.flowZ)*dt;
  const allowed=[hypot(x,z)<worldRadius,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
  [x,z]=resolveObstacles(x,z,true,dt);
+ if(!raft&&state.zone===0&&state.sub)[x,z]=subPlayerSlide(x,z);
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}
@@ -4528,8 +4524,12 @@ function update(dt){
  if(swimming){
   if(entering){motion.vertical=clamp(velocity*.52,-2.6,0);swimInput(intensity)}
   velocity=0;
+  const beforeY=state.y;
   if(!motion.verticalGoal&&!key('Space')&&state.y>.05)state.y=approach(state.y,.44,7,dt);
   state.y=clamp(state.y+motion.vertical*dt,ground,.51);
+  if(state.sub&&state.zone===0&&subBodyOverlap(state.x,state.y,state.z)>subBodyOverlap(state.x,beforeY,state.z)+.0001){
+   state.y=beforeY;motion.vertical=0;
+  }
   if((state.y===ground&&motion.vertical<0)||(state.y===.51&&motion.vertical>0))motion.vertical=0;
  }else if(raft){state.y=deckHeight(raft)+1.68;velocity=0}
  else{
@@ -6964,6 +6964,34 @@ function toggleSubLights(b){
  b.lights=!(b.lights??!!(activeSub()||b.recall));
  chime(b.lights?610:420,.19);save();return true;
 }
+// Contact volumes conform to the pressure hull and twin thrusters.
+// Sampling the eye and torso avoids a surface swimmer clipping through
+// the vessel even if the head is above water. Legacy overlap may escape.
+function subBodyOverlap(x,y,z,b=state.sub,bx=b.x,by=b.y,bz=b.z,heading=b.heading){
+ const c=cos(heading),s=sin(heading),dx=x-bx,dz=z-bz,u=dx*c+dz*s,v=dx*s-dz*c;
+ if(abs(u)>1.75||abs(v)>2.2||y<by-1.45||y>by+3)return 0;
+ let penetration=0;
+ const offsets=swimming?[0,.38]:[0,.58,1.24];
+ for(const offset of offsets){
+  const h=y-by-offset;
+  for(const [a,k,r,rx,ry,rz] of [[0,0,0,1.17,1.09,1.99],[-1.02,-.18,-.55,.58,.56,1.1],[1.02,-.18,-.55,.58,.56,1.1]]){
+   penetration=max(penetration,1-hypot((u-a)/rx,(h-k)/ry,(v-r)/rz));
+  }
+ }
+ return penetration;
+}
+function subPlayerSlide(x,z){
+ const a=state.x,b=state.z,y=state.y,old=subBodyOverlap(a,y,b);
+ if(subBodyOverlap(x,y,z)<=old+.0001)return [x,z];
+ if(subBodyOverlap(x,y,b)<=old+.0001){motion.vz=0;return [x,b]}
+ if(subBodyOverlap(a,y,z)<=old+.0001){motion.vx=0;return [a,z]}
+ motion.vx=motion.vz=0;return [a,b];
+}
+function subApproachPlayer(b,x,y,z,heading=b.heading){
+ if(state.zone!==0||state.sailing||activeSub())return false;
+ const old=subBodyOverlap(state.x,state.y,state.z,b);
+ return subBodyOverlap(state.x,state.y,state.z,b,x,y,z,heading)>old+.0001;
+}
 function subClear(b,x=b.x,y=b.y,z=b.z,heading=b.heading){
  if(hypot(x,z)>worldRadius-2.2||y>subSurface+.001)return false;
  const c=cos(heading),s=sin(heading);
@@ -7209,7 +7237,7 @@ function advanceSubRecall(dt,weather){
  if(state.zone!==0)return stopSubRecall(b,'Chamada suspensa fora da costa');
  if(b.y<subSurface-.001){
   const y=min(subSurface,b.y+dt*1.35);
-  if(!subClear(b,b.x,y,b.z))return stopSubRecall(b,'Subida bloqueada; posição preservada');
+  if(!subClear(b,b.x,y,b.z)||subApproachPlayer(b,b.x,y,b.z))return stopSubRecall(b,'Subida bloqueada; posição preservada');
   b.y=y;b.charge=max(0,b.charge-dt*.22);
   return;
  }
@@ -7220,12 +7248,12 @@ function advanceSubRecall(dt,weather){
  if(d<.25)return stopSubRecall(b,'Submersível no ponto de encontro');
  const angle=atan2(dx,-dz),offset=atan2(sin(angle-b.heading),cos(angle-b.heading));
  const heading=b.heading+clamp(offset,-dt*1.1,dt*1.1);
- if(!subClear(b,b.x,b.y,b.z,heading))return stopSubRecall(b,'Giro bloqueado');
+ if(!subClear(b,b.x,b.y,b.z,heading)||subApproachPlayer(b,b.x,b.y,b.z,heading))return stopSubRecall(b,'Giro bloqueado');
  b.heading=heading;
  if(abs(offset)>.09)return;
  const step=min(d,dt*2.7*(1-.3*weather));
  const x=b.x+dx/d*step,z=b.z+dz/d*step;
- if(!subClear(b,x,b.y,z))return stopSubRecall(b,'Rota bloqueada por relevo ou frota');
+ if(!subClear(b,x,b.y,z)||subApproachPlayer(b,x,b.y,z))return stopSubRecall(b,'Rota bloqueada por relevo, embarcação ou mergulhador');
  b.x=x;b.z=z;b.charge=max(0,b.charge-step*.58);
 }
 function subImpact(b,speed){
