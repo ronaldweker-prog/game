@@ -403,7 +403,7 @@ function draw(batch,cam){
  }
  if(!batch.patches){gl.drawArrays(gl.TRIANGLES,0,batch.count);return}
  const {eye,forward,right,up}=cam;
- const v=1/(innerWidth<innerHeight?1.03:1.34),h=v*canvas.width/canvas.height;
+ const v=1/viewZoom(),h=v*canvas.width/canvas.height;
  for(const p of batch.patches){
   const x=p.x-eye[0],y=p.y-eye[1],z=p.z-eye[2];
   const project=a=>a[0]*x+a[1]*y+a[2]*z;
@@ -1557,7 +1557,7 @@ function useStationHand(cam,wrist,direction,job){
  const approach=smoothPart(time/.34),away=smoothPart((time-contact)/.39);
  const weight=approach*(1-away);
  const anchor=viewPoint(cam,point);
- const carry=[side*.152,-.152,.37];
+ const carry=[side*(.152-.072*narrowGrip()),-.152,.37];
  const center=mix(carry,anchor,weight);
  center[1]+=.052*sin(PI*weight)-.41*smoothPart((time-contact-.34)/.25);
  const hand=add(center,[side*.061,.022,-.088]);
@@ -3689,17 +3689,22 @@ function helmHands(){
   const {goal,grip,curl}=pilotArm(side);
   const pose=solveArm(side,[side*.224,1.41,0],goal);
   const elbow=world(pose.elbow),wrist=world(pose.wrist);
+  const shoulder=world([side*.224,1.41,0]);
+  limb(shoulder,elbow,.08,.06);
+  oval(elbow,[.061,.063,.061],rubber,8,8);
+  oval(shoulder,[.089,.094,.09],ceramic,8,10);
   limb(elbow,wrist,.064,.041);
   const start=cursor;
   const direction=mix(unit(sub(pose.wrist,pose.elbow)),[0,.14,1],grip);
   glove([0,0,0],direction,side,curl,mix([.55,0,-.83*side],[1,0,0],grip),true);
+  if(side<0)wristPAC(sub(pose.elbow,pose.wrist),[0,0,0]);
   for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
    const x=vertices[k],z=vertices[k+2];
    vertices[k]=x*cy+z*sy+(k===i?wrist[0]:0);
    vertices[k+1]+=k===i?wrist[1]:0;
    vertices[k+2]=x*sy-z*cy+(k===i?wrist[2]:0);
   }
-  if(side<0)rod(mix(elbow,wrist,.75),mix(elbow,wrist,.87),.055,.055,aqua,4);
+
  }
 }
 function gatherPose(wrist,cam,reach){
@@ -3848,15 +3853,30 @@ function firstPersonLegs(){
   if(position)vertices[j+1]+=root+(belt?hipY:0);
  }
 }
+// Use the horizontal extent at unit depth to bring the elbows in on a
+// narrow display. Do this before the gestures so the point of contact
+// with a rail, a tool or a workstation is still computed in world space.
+function narrowGrip(){
+ const aspect=innerWidth/innerHeight;
+ return clamp((.95-aspect/(aspect<1?1.03:1.34))/.53,0,1);
+}
+function helmFraming(){
+ if(state.third||mode!=='game'||(!state.sailing&&!motion.transfer))return 0;
+ const progress=motion.transfer?smoothPart(motion.transfer.elapsed/.78):1;
+ return narrowGrip()*(state.sailing?progress:1-progress);
+}
+function viewZoom(){
+ return (innerWidth<innerHeight?1.03:1.34)*(1-.175*helmFraming());
+}
 function firstPersonHands(){
  if(state.sailing||motion.transfer)return helmHands();
- const cam=camera(),m=motion;
+ const cam=camera(),m=motion,narrow=narrowGrip();
  const start=cursor;
  for(const side of [-1,1]){
   const stroke=m.stroke+(side>0?PI:0);
   const reach=side>0?sin(PI*m.reach/.42):0;
   const sway=m.pace*sin(m.phase)*side*(1-m.air)*(1-.55*m.stairs);
-  const sleeve=[side*.29,-.32,.16];
+  const sleeve=[side*(.29-.094*narrow),-.32-.075*narrow,.16];
   const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
     [side*(.257+(.037+.089*m.effort)*sin(stroke)),
      -.195+(.018+.054*m.effort)*cos(stroke)-.032*m.vertical/3.45,
@@ -3865,6 +3885,12 @@ function firstPersonHands(){
   wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
   wrist[1]+=(m.lagY-.48*m.land-.012*clamp(velocity,-3,3)+.038*m.air)*free;
   wrist[2]+=(m.drag-.044*m.run+.036*m.air)*free;
+  if(narrow){
+   const weight=narrow*free;
+   wrist[0]*=1-.55*weight;
+   wrist[1]-=(side<0?.029:.049)*weight;
+   wrist[2]+=.103*weight;
+  }
   const working=m.task?.side===side;
   const eating=side>0&&m.meal&&!swimming;
   if(eating)mealPose(wrist,m.meal);
@@ -4118,7 +4144,7 @@ function drawLia(cam=camera()){
 // Use a small margin at the frustum edges for the hands and feet.
 function updateLiaMesh(){
  const cam=camera(),[u,v,d]=viewPoint(cam,[lia.x,lia.y+1,lia.z]);
- const h=1/(innerWidth<innerHeight?1.03:1.34),w=h*canvas.width/canvas.height;
+ const h=1/viewZoom(),w=h*canvas.width/canvas.height;
  lia.distant=false;
  if(d< -1||abs(u)>w*d+1.5||abs(v)>h*d+1.5)return;
  lia.distant=hypot(u,v,d)>9;
@@ -4253,6 +4279,12 @@ function camera(dt=0){
    forward=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
   }
   const walk=m.pace*(1-m.air)*(1-m.dive)*(1-.62*m.stairs);
+  // Keep both handles in the portrait view without moving the controls
+  // relative to the gloves. Ease the seat offset through boarding.
+  if(s.sailing||m.transfer){
+   const offset=.145*helmFraming();
+   eye[0]-=offset*sin(s.yaw);eye[2]+=offset*cos(s.yaw);
+  }
   // Nodding forward moves the eyes slightly ahead of the collar.
   if(!s.sailing&&!m.transfer&&!swimming){
    const reach=.114*smoothPart((-s.pitch-.69)/.59);
@@ -4328,7 +4360,7 @@ function frame(now){
  gl.uniform1f(loc.storm,storm);
  gl.uniform1f(loc.lamp,Number(state.lamp&&mode==='game'));
  gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
- gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,innerWidth<innerHeight?1.03:1.34);
+ gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
  draw(scenery,cam);
  if(grass.count)draw(grass,cam);

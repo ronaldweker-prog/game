@@ -67,5 +67,47 @@ motion.transfer={};geometry(false);motion.transfer=null;
 swimming=true;geometry(false);swimming=false;
 innerHeight=844;innerWidth=390;geometry(true);
 state.pitch=-.08;geometry(false);
+// Project the actual luminous PAC markers into the active viewport.
+// In the cockpit the wrist and the grips live in world coordinates.
+function checkPAC(helm){
+ const cam=camera(),aspect=innerWidth/innerHeight;
+ cursor=0;firstPersonHands();
+ assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));
+ let seen=0,all=0;
+ for(let i=0;i<cursor;i+=10){
+  if(vertices[i+9]!== (helm?4:20)||vertices[i+6]>.2)continue;
+  const point=vertices.subarray(i,i+3);
+  const [x,y,z]=helm?viewPoint(cam,point):point;
+  if(z>0&&abs(x)*viewZoom()<z*aspect&&abs(y)*viewZoom()<z)seen++;
+  all++;
+ }
+ cursor=0;
+ assert.ok(all>0&&seen/all>.91,[aspect,helm,seen,all]);
+}
+for(const [w,h] of [[360,800],[390,844],[412,915],[768,1024],[960,540]]){
+ innerWidth=w;innerHeight=h;
+ state=fresh();state.stage=4;respawn();play();update(.2);
+ checkPAC(false);
+ state.x=1;state.z=38;state.y=.44;swimming=true;
+ state.builds=[{kind:'Jangada',x:1,z:37,heading:PI,tier:1}];
+ changeCrew();
+ let prev=viewZoom();
+ for(let j=0;j<50;j++){
+  update(1/60);
+  assert.ok(abs(prev-viewZoom())<.012);prev=viewZoom();
+ }
+ assert.ok(!motion.transfer&&state.sailing);
+ if(w>h)assert.equal(viewZoom(),1.34);
+ for(const turn of [-1,0,1]){
+  motion.rudder=turn;checkPAC(true);
+  const cam=camera();
+  for(const side of [-1,1]){
+   const [u,v,d]=helmGrip(side,turn);
+   const [x,y,z]=viewPoint(cam,[state.x-u,state.y-1.68+v,state.z+d]);
+   assert.ok(abs(x)*viewZoom()<z*w/h&&abs(y)*viewZoom()<z);
+  }
+ }
+ state.third=true;assert.equal(helmFraming(),0);
+}
 `);
 console.log('Passos, giros, agachamento, apoio e visibilidade OK');
