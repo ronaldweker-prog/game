@@ -139,6 +139,8 @@ void main(){
   gl_Position=vec4(dot(d,right)*zoom/aspect,dot(d,up)*zoom,z*1.00032-.12002,z);
  }
 }`;
+// Coordinates are also compiled into the ice lighting pass.
+const heaters=[[-4.5,10],[4.5,-3]],heatRadius=2.6;
 const fragment=`#version 300 es
 precision highp float;
 precision highp int;
@@ -370,6 +372,17 @@ void main(){
  if(M!=5 && zone!=1){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
   if(!wet)c=mix(c,mix(horizon(),vec3(.28,.37,.46)*(.55+.62*light),storm),1.-exp(-(.004+.024*storm)*dist));
+ }
+ if(zone==3 && M==1 && dist<42.){
+  vec2 a=P.xz-vec2(${heaters[0]}),b=P.xz-vec2(${heaters[1]});
+  float d2=min(dot(a,a),dot(b,b));
+  if(d2<12.){
+   float d=sqrt(d2);
+   float coil=1.-smoothstep(.025,.085,abs(d-${heatRadius}));
+   float pool=1.-smoothstep(.24,3.35,d);
+   c=mix(c,vec3(1.,.57,.18),.62*coil);
+   c=c*(1.-pool*vec3(.08,.36,.62))+vec3(.53,.19,.025)*pool*(.92+.08*sin(3.*time));
+  }
  }
  if(zone==3 && wave>=0. && (M==1||M==14)){
   float offset=abs(length(P.xz-vec2(0.,-14.))-wave);
@@ -758,6 +771,26 @@ function trimGrass(){
  spatialUpload(grass);
 }
 let palms=[];
+// Shielded radiator, built once in the static scenery batch.
+function heatTower(x,z){
+ const y=floorAt(x,z);
+ const at=h=>[x,y+h,z];
+ block(x,z,.39,y-.35,y+1.65);
+ rod(at(-.36),at(.19),.58,.41,metal,0,12);
+ rod(at(.19),at(.32),.41,.29,porcelain,0,12);
+ rod(at(.32),at(1.35),.23,.19,[1,.27,.04],4,12);
+ for(let i=0;i<7;i++){
+  const h=.37+i*.15;
+  rod(at(h),at(h+.04),.32,.31,metal,0,12);
+ }
+ for(let i=0;i<6;i++){
+  const a=TAU*i/6,u=x+.29*cos(a),v=z+.29*sin(a);
+  rod([u,y+.22,v],[u,y+1.41,v],.036,.026,porcelain,0,5);
+ }
+ rod(at(1.33),at(1.46),.38,.31,metal,0,12);
+ rod(at(1.46),at(1.54),.25,.25,amber,4,12);
+ rod(at(1.54),at(1.65),.33,.14,porcelain,0,12);
+}
 function makeWorld(){
  obstacles.length=0;tufts=null;platform=null;
  seed=709;
@@ -848,6 +881,7 @@ function makeWorld(){
    oval([cos(a)*r,-2,sin(a)*r],[9,6+random()*21,10],[.64,.85,1],6,12,.36);
   }
   relay(0,-14,4.3);
+  for(const [x,z] of heaters)heatTower(x,z);
  }
  placeLia();
  spatialUpload();
@@ -2306,6 +2340,7 @@ function fieldShelter(b,layout){
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
  guideMenu();
+ if(state.zone===3)$('panel').insertAdjacentHTML('beforeend','<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor. O frio atrasa a recuperação do fôlego e, em 100%, tira vida. Os aquecedores não bloqueiam os pulsos.</small>');
  waterInventory();
  if(state.rations>0)button('Comer ração ('+state.rations+') • vigor por 90 s',()=>{
   if(!state.rations||state.vigorUntil>state.calendar)return;
@@ -2712,7 +2747,25 @@ function reefTemperature(y,weather){
  return 26-4*weather-13*smoothPart((-y-1.5)/5);
 }
 function coldStress(){return smoothPart(((state.cold||0)-20)/65)}
+function heatDistance(){
+ const x=state.x,z=state.z;
+ return min(hypot(x-heaters[0][0],z-heaters[0][1]),hypot(x-heaters[1][0],z-heaters[1][1]));
+}
+function polarTemperature(weather){return -8-18*weather}
+function polarHands(side){
+ if(state.zone!==3)return 0;
+ const beat=state.clock;
+ return coldStress()*(.64*sin(43*beat+side)+.36*sin(57*beat-.8*side));
+}
 function thermalStep(dt,weather,sheltered){
+ if(state.zone===3){
+  const d=heatDistance(),heat=d<=heatRadius;
+  const exposure=-polarTemperature(weather)*.14*(state.liner?.42:1);
+  const rate=heat?-14:exposure;
+  state.cold=clamp((state.cold||0)+dt*rate,0,100);
+  if(!heat&&state.cold>=100)state.hp-=dt*2;
+  return;
+ }
  const water=swimming&&!state.sailing&&state.zone===0;
  const temperature=water?reefTemperature(state.y,weather):26;
  const chill=clamp((21-temperature)/10,0,1);
@@ -2957,7 +3010,7 @@ function update(dt){
  const low=key('KeyC')&&!key('Space')&&!swimming&&!state.sailing;
  motion.crouch=approach(motion.crouch,low?1:0,10,dt);
  const running=!low&&sprint&&intensity>.1&&!state.windDown&&!swimming&&!state.sailing;
- const regen=state.hydratedUntil>state.calendar?12:6;
+ const regen=(state.hydratedUntil>state.calendar?12:6)*(state.zone===3?1-.65*coldStress():1);
  state.stamina=clamp(state.stamina+dt*(running?(state.vigorUntil>state.calendar?-4:-8):regen),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
@@ -3052,6 +3105,14 @@ function hud(){
  const dive=diveReading(),cue=waveCue();
  $('jump').classList.toggle('cue',!!dive?.urgent||cue.startsWith('Pule'));
  $('goal').innerHTML='<small>'+g.area+'</small><br>'+(cue||g.task);
+ if(state.zone===3){
+  const d=heatDistance(),weather=forecast(state.calendar,3);
+  const cold=floor(state.cold||0);
+  const status=d<=heatRadius?'Aquecendo':cold>=100?'Perdendo vida':weatherLabel(weather,3);
+  const info=status+' · '+Math.round(polarTemperature(weather))+' °C · Frio '+cold+'%';
+  const hint=cold>=55&&d>heatRadius?'Aquecedor âmbar a '+Math.ceil(d)+' m':g.task;
+  $('goal').innerHTML='<small class="'+(cold>=85&&d>heatRadius?'ascent':'depth')+'">'+info+'</small><br>'+(cue||hint);
+ }
  if(dive){
   const flow=dive.arrow+' '+dive.speed.toFixed(1).replace('.',',')+' m/s';
   const advice=dive.urgent?(touch?'Suba agora ↑':'Suba agora · Espaço'):g.task;
@@ -3958,6 +4019,13 @@ function diver(){
     }
    }else if(reach)goal=mix(goal,[.175,1.32,.55],reach);
   }
+  if(s.zone===3&&!meal&&!reach){
+   const brace=coldStress()*(1-.6*m.pace);
+   goal[0]-=side*.07*brace;
+   goal[1]+=.25*brace+.008*polarHands(side);
+   goal[2]+=.21*brace;
+   curl+=.32*brace;
+  }
   const {elbow,wrist}=solveArm(side,shoulder,goal,swim);
   const grasp=drawArm(side,shoulder,elbow,wrist,copper,grip,curl,false,inward);
   if(meal)mealProp(wrist,meal,inward);
@@ -4337,11 +4405,17 @@ function firstPersonHands(){
   // Spread only free hands for balance. Keep the PAC visible on narrow
   // screens and leave object, rail and workstation targets unchanged.
   const busy=m.hold?.side===side||m.task?.side===side||
-   (side>0&&(state.collector||m.meal||m.reach));
+   (side>0&&((state.zone===0&&state.collector)||m.meal||m.reach));
   const balance=busy?0:m.descent*m.pace*(1-m.air)*(1-m.dive);
   const sleeve=[side*(.29-.094*narrow),-.32-.075*narrow,.16];
   const restWrist=[side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach];
   const wrist=stroke?mix(restWrist,stroke.wrist,m.dive):restWrist;
+  const brace=state.zone===3&&!busy?coldStress()*(1-.6*m.pace):0;
+  if(brace){
+   wrist[0]-=side*.063*brace;
+   wrist[1]+=.067*brace+.005*polarHands(side);
+   wrist[2]+=.029*brace;
+  }
   const free=1-reach;
   wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
   wrist[1]+=(m.lagY-.48*m.land-.012*clamp(velocity,-3,3)+.038*m.air)*free;
@@ -4360,7 +4434,7 @@ function firstPersonHands(){
   let origin=null;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0&&!working)origin=gatherPose(wrist,cam,reach);
-  const rest=(.42+.32*m.run)*(1-m.dive)+.09-.23*balance;
+  const rest=(.42+.32*m.run)*(1-m.dive)+.09-.23*balance+.32*brace;
   const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
   let direction=[side*-.18,.08+.27*reach,1];

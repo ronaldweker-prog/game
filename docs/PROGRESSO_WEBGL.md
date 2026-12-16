@@ -189,7 +189,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 ### Pressão e frio no recife
 
 - Pressão calculada pela profundidade e temperatura pela profundidade e pelo clima. O frio acumulado afeta dedos, consumo de O₂ e reserva de subida. O PAC indica a condição da água e o anel do pulso fica âmbar no alerta. Forro térmico opcional custa 2 fibras e 1 liga. A superfície aquece o mergulhador e o abrigo acelera a recuperação.
-- `node tests/mergulho.cjs` verificou exposição com e sem forro a 30/60/120 Hz, fabricação única, saves sem campos térmicos, recarga e recuperação. Passaram também passos, abrigo, coleta, Lia, campanha local e renderização por software. Faltam validar o HUD e o desempenho em PC e POCO físicos, estender o frio ao Ártico e tratar pressão estrutural das bases submersas.
+- `node tests/mergulho.cjs` verificou exposição com e sem forro a 30/60/120 Hz, fabricação única, saves sem campos térmicos, recarga e recuperação. Passaram também passos, abrigo, coleta, Lia, campanha local e renderização por software. Faltam validar o HUD e o desempenho em PC e POCO físicos e tratar pressão estrutural das bases submersas.
+
+### Travessia do Ártico
+
+- A intensidade da neve altera temperatura e exposição. O forro reduz o frio acumulado em 58%. O personagem recolhe os braços e treme, recupera fôlego mais devagar e perde vida no limite. Dois aquecedores com área âmbar permitem recuperação sem interromper os pulsos do Observador. O aviso de salto tem prioridade no PAC.
+- `node tests/artico.cjs` passou com exposição a 30/60/120 Hz simulados, recarga, colisão, aquecimento, prioridade de salto, malhas e resgate. Passaram também mergulho, passos, abrigo, coleta, Lia e campanha local. Conferidos dois enquadramentos em OpenGL ES por software. Faltam medir desempenho e conferir leitura do HUD na nevasca em PC e POCO reais.
 
 ## Próximas lacunas
 
