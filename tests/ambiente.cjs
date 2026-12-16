@@ -26,7 +26,7 @@ assert.ok(subLights(state.sub));
 const b=state.sub,charge=b.charge;
 state.calendar+=10;tickSubPower(10);assert.ok(b.charge<charge);
 state.x=b.x+2.35;state.z=b.z;state.y=b.y+.5;swimming=true;
-assert.ok(enterExitSub());
+assert.ok(enterExitSub());update(subTransferDuration+.02);
 const previous=b.charge;
 toggleLamp();assert.equal(b.lights,false);assert.ok(!subLights(b));update(1);const darkCost=previous-b.charge;
 toggleLamp();assert.equal(b.lights,true);const bright=b.charge;update(1);assert.ok(bright-b.charge>darkCost+.14);

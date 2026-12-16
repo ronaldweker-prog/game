@@ -2098,6 +2098,7 @@ function weatherPanel(){
  button('Voltar',inventory);
 }
 function toggleLamp(){
+ if(subMotion.transfer)return;
  if(activeSub()){toggleSubLights(state.sub);return}
  state.lamp=!state.lamp;chime(state.lamp?610:420,.19);save();
 }
@@ -2340,7 +2341,7 @@ function hull(b){
 }
 
 function start(){
- beginAudio();
+ resetSubMotion();beginAudio();
  if(state.subPilot&&!restoreSub())delete state.subPilot;
  if(state.sailing){
   const boat=nearRaft();
@@ -2554,7 +2555,7 @@ function deckChest(x,z,cargo){
 }
 
 function interact(){
- if(mode!=='game')return;
+ if(mode!=='game'||subMotion.transfer)return;
  if(activeSub())return enterExitSub();
  if(draft)return finishSite(true);
  let goal=target();
@@ -3900,6 +3901,7 @@ function landingPoint(boat){
  return best;
 }
 function changeCrew(){
+ if(subMotion.transfer)return;
  if(activeSub()||nearSub())return enterExitSub();
  if(motion.transfer)return;
  const boat=nearRaft();
@@ -4043,13 +4045,13 @@ function centerView(){
  orbit.active=false;orbit.yaw=0;orbit.pitch=0;
 }
 $('orbit').onclick=()=>{
- if((!state.sailing&&!activeSub())||!state.third)return;
+ if((!state.sailing&&!activeSub())||!state.third||subMotion.transfer)return;
  if(orbit.active)centerView();
  else orbit.active=true;
  hud();
 };
 $('camera').onclick=()=>{
- if((!state.sailing&&!activeSub())||motion.transfer)return;
+ if((!state.sailing&&!activeSub())||motion.transfer||subMotion.transfer)return;
  centerView();subMotion.lookX=subMotion.lookY=0;state.pilotThird=state.third=!state.third;hud();save();
 };
 $('act').onclick=interact;
@@ -4058,7 +4060,7 @@ $('cancelSite').onclick=()=>finishSite(false);
 $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
- if(motion.transfer&&state.sailing)return;
+ if(subMotion.transfer||motion.transfer&&state.sailing)return;
  if(activeSub()&&!orbit.active){
   subMotion.lookX=clamp(subMotion.lookX+dx*.004*settings.sensitivity,-.91,.91);
   subMotion.lookY=clamp(subMotion.lookY-dy*.004*settings.sensitivity,-.72,.57);return;
@@ -4462,7 +4464,12 @@ function update(dt){
  }
  if(movingShutters.length)advanceShutters(dt);
  if(state.call)rendezvous(dt,weather);
- if(state.sub?.recall&&!activeSub())advanceSubRecall(dt,weather);
+ if(state.sub?.recall&&!activeSub()&&!subMotion.transfer)advanceSubRecall(dt,weather);
+ if(subMotion.transfer){
+  subMotion.transfer.elapsed+=dt;
+  if(subMotion.transfer.elapsed>=subTransferDuration){subMotion.transfer=null;release();save();hud()}
+  return;
+ }
  if(state.pin&&state.zone===0&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2){
   delete state.pin;save();toast('PAC • Ponto alcançado');
  }
@@ -4623,6 +4630,10 @@ function hud(){
   $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(draft.home?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
  }
  if(activeSub())subHud();
+ if(subMotion.transfer){
+  $('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;
+  $('goal').textContent=subMotion.transfer.entering?'Nimbo · Acesso à cabine':'Nimbo · Saída pela escotilha';
+ }
  if(t>toastTimer)$('toast').hidden=true;
 }
 // VISÃO projects the observed signal onto the existing ray silhouette.
@@ -6652,7 +6663,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
-  if(s.sub&&(activeSub()||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,activeSub()&&subMotion.cabin&&mode==='game');
+  if(s.sub&&(activeSub()||subMotion.transfer||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,mode==='game'&&(subMotion.transfer?subTransferProgress()>.65:activeSub()&&subMotion.cabin));
   for(const b of s.builds){
    if(b.kind!=='Jangada')continue;
    const tier=b.tier||0;
@@ -6690,7 +6701,8 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  if(mode==='game'){
   const g=target();
   if(!draft&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
+  if(subMotion.transfer)subTransferHands(cam);
+  else if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
  }
  upload(moving);
 }
@@ -6744,6 +6756,7 @@ function cameraLimit(origin,delta,bench=null){
 }
 function camera(dt=0){
  const s=state;
+ if(subMotion.transfer&&mode==='game')return subTransferCamera();
  if(activeSub()&&mode==='game')return subCamera(dt);
  let eye=bodyOrigin(),forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
  if(mode==='game')eye[1]+=motion.stepOffset-.395*motion.crouch;
@@ -6935,10 +6948,11 @@ function frame(now){
 }
 // A small two-module pressure vessel, independent of the surface fleet.
 // All permanent properties belong to the save. Velocity and camera offsets do not.
-const subMotion={speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1};
+const subMotion={speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1,transfer:null};
+const subTransferDuration=1.65;
 const subCosts={fiber:4,alloy:6},subSurface=-.82;
 function activeSub(){return state.zone===0&&state.subPilot&&state.sub||null}
-function resetSubMotion(){Object.assign(subMotion,{speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1})}
+function resetSubMotion(){Object.assign(subMotion,{speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1,transfer:null})}
 function subPoint(b,u,h,v){
  const c=cos(b.heading),s=sin(b.heading);
  return [b.x+c*u+s*v,b.y+h,b.z+s*u-c*v];
@@ -6946,7 +6960,7 @@ function subPoint(b,u,h,v){
 function subRating(b){return b.reinforced?29:16}
 function subLights(b){return b.charge>.7&&integrity(b)>8&&(b.lights??!!(activeSub()||b.recall))}
 function toggleSubLights(b){
- if(b!==state.sub||(!activeSub()&&!nearSub()))return false;
+ if(subMotion.transfer||b!==state.sub||(!activeSub()&&!nearSub()))return false;
  b.lights=!(b.lights??!!(activeSub()||b.recall));
  chime(b.lights?610:420,.19);save();return true;
 }
@@ -6986,6 +7000,7 @@ function buildSub(){
  state.sub=b;save();play();toast('Submersível lançado • PAC localiza a cabine');return true;
 }
 function nearSub(){
+ if(subMotion.transfer)return null;
  if(activeSub())return state.sub;
  const b=state.sub;
  if(!b||state.zone!==0||state.sailing||motion.transfer||motion.task||motion.pickup||abs(b.y+.3-state.y)>2.7)return null;
@@ -7014,22 +7029,97 @@ function restoreSub(){
  state.x=b.x;state.y=b.y+.25;state.z=b.z;state.yaw=b.heading;state.pitch=0;
  return true;
 }
+// The saved state is always a safe endpoint. The hatch traversal is
+// transient, uses real world-space waypoints and cannot be interrupted
+// by a pilot command. Reloading never leaves a diver stuck in the hull.
+function subTransferRoute(b,outside,yaw,pitch,entering){
+ const hatch=subPoint(b,0,1.19,-.46),inner=subPoint(b,0,.46,-.46),seat=subPoint(b,0,.25,.19);
+ const over=[outside[0],max(outside[1],hatch[1]),outside[2]];
+ const path=[outside,over,hatch,inner,seat];
+ for(let i=1;i<path.length;i++)
+  if(cameraLimit(path[i-1],sub(path[i],path[i-1]))<.96)return null;
+ const face=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
+ return {path,face,heading:b.heading,entering,elapsed:0};
+}
+function subTransferProgress(){
+ const tr=subMotion.transfer;if(!tr)return 1;
+ const p=clamp(tr.elapsed/subTransferDuration,0,1);
+ return tr.entering?p:1-p;
+}
+function subTransferOpen(){
+ if(!subMotion.transfer)return 0;
+ const p=subTransferProgress();
+ return smoothPart((p-.14)/.23)*(1-smoothPart((p-.86)/.14));
+}
+function subTransferCamera(){
+ const tr=subMotion.transfer,p=subTransferProgress(),times=[0,.19,.44,.72,1];
+ let i=0;while(i<3&&p>times[i+1])i++;
+ const u=smoothPart((p-times[i])/(times[i+1]-times[i]));
+ const eye=mix(tr.path[i],tr.path[i+1],u);
+ const bearing=unit(sub(tr.path[2],tr.path[0]));
+ const toward=unit([bearing[0],-.54,bearing[2]]);
+ const down=unit([sin(tr.heading)*.31,-.95,-cos(tr.heading)*.31]);
+ const ahead=[sin(tr.heading)*cos(.13),-sin(.13),-cos(tr.heading)*cos(.13)];
+ const dirs=[tr.face,toward,down,down,ahead];
+ const facing=mix(dirs[i],dirs[i+1],u);
+ let forward=hypot(...facing)>.001?unit(facing):down;
+ if(hypot(forward[0],forward[2])<.04)forward=unit(add(forward,mul(ahead,.05)));
+ const right=unit(cross(forward,[0,1,0]));
+ return {eye,forward,right,up:cross(right,forward)};
+}
+function subTransferHands(cam){
+ const p=subTransferProgress(),b=state.sub,begin=cursor;
+ const project=d=>[cam.right,cam.up,cam.forward].map(v=>d.reduce((sum,x,i)=>sum+x*v[i],0));
+ const local=point=>project(sub(point,cam.eye));
+ for(const side of [-1,1]){
+  let shoulder=[side*.22,-.32,.025];
+  const rail=local(subPoint(b,side*.395,1.04,-.46));
+  const grasp=smoothPart((p-.25)/.17)*(1-smoothPart((p-.66)/.18));
+  const rest=[side*.19,-.20,.4];
+  const goal=mix(rest,add(rail,[0,-.02,-.075]),grasp);
+  const arm=solveArm(side,shoulder,goal,.5);
+  let direction=unit(sub(mix(add(rest,[0,.02,.15]),rail,grasp),arm.wrist)),across=[1,0,0],curl=.24+.65*grasp;
+  const seated=smoothPart((p-.76)/.24);
+  if(seated){
+   // Exactly the same joint endpoints as the pilot's stationary grip.
+   const S=[side*.235,-.055,.015],H=[side*.235,-.15,.70];
+   const pose=solveArm(side,S,add(H,[0,-.005,-.125]));
+   const point=v=>local(subPoint(b,...v));
+   shoulder=mix(shoulder,point(S),seated);
+   arm.elbow=mix(arm.elbow,point(pose.elbow),seated);
+   arm.wrist=mix(arm.wrist,point(pose.wrist),seated);
+   direction=unit(mix(direction,unit(sub(point(H),point(pose.wrist))),seated));
+   across=mix(across,project([cos(b.heading),0,sin(b.heading)]),seated);
+   curl+=(.91-curl)*seated;
+  }
+  limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
+  glove(arm.wrist,direction,side,curl,across,true);
+  if(side<0)wristPAC(arm.elbow,arm.wrist);
+ }
+ for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
+}
 function enterExitSub(){
+ if(subMotion.transfer)return false;
  const aboard=activeSub(),b=aboard||nearSub();
  if(!b)return false;
  if(aboard){
   if(hypot(subMotion.speed,subMotion.vertical)>.85)return toast('Pare o submersível antes de abrir a escotilha');
   if(b.y< -1.4&&state.oxygen<15)return toast('Aguarde a reserva de O₂ ou suba à superfície');
   const p=subExitPoint(b);if(!p)return toast('Não há espaço seguro para abrir a escotilha');
-  delete state.subPilot;Object.assign(state,p);state.third=false;state.pitch=0;swimming=true;
+  const yaw=atan2(p.x-b.x,b.z-p.z);
+  const transfer=subTransferRoute(b,[p.x,p.y,p.z],yaw,0,false);
+  if(!transfer)return toast('Acesso à escotilha bloqueado');
+  delete state.subPilot;Object.assign(state,p);state.third=false;state.yaw=yaw;state.pitch=0;swimming=true;
   // Exit with a clean physics state, no teleport through the hull or floor.
-  resetMotion();resetSubMotion();centerView();velocity=0;save();play();toast('Escotilha fechada • submersível estacionado');return true;
+  resetMotion();resetSubMotion();centerView();subMotion.transfer=transfer;velocity=0;save();play();toast('Saindo pela escotilha');return true;
  }
  if(integrity(b)<=0)return toast('Repare o casco antes de embarcar');
  if(!subClear(b))return toast('Cabine bloqueada');
  if(mode!=='game'&&mode!=='panel')return false;
- delete state.call;delete b.recall;state.subPilot=true;state.third=!!state.pilotThird;
- restoreSub();centerView();save();play();
+ const transfer=subTransferRoute(b,[state.x,state.y,state.z],state.yaw,state.pitch,true);
+ if(!transfer)return toast('Acesso à escotilha bloqueado');
+ delete state.call;delete b.recall;state.subPilot=true;state.third=state.pilotThird=false;
+ restoreSub();centerView();subMotion.transfer=transfer;save();play();
  toast('Cabine pressurizada • avanço, giro, ↑ e ↓ para controlar a profundidade');return true;
 }
 // The solar cell charges while parked or piloted at the surface,
@@ -7093,7 +7183,7 @@ function subPanel(){
 // A PAC command first uses ballast to ascend in place. Only then
 // may a charged, intact vessel travel toward the fixed rendezvous.
 function callSub(travel){
- const b=state.sub;if(!b||activeSub()||state.zone!==0||hypot(b.x-state.x,b.z-state.z)>120)return false;
+ const b=state.sub;if(!b||subMotion.transfer||activeSub()||state.zone!==0||hypot(b.x-state.x,b.z-state.z)>120)return false;
  if(travel&&(state.y<-.35||state.sailing||b.charge<8||integrity(b)<18))return false;
  let destination=null;
  if(travel){
@@ -7221,7 +7311,8 @@ function drawSub(b,cabin){
  };
  for(let i=0;i<loft.length-1;i++)for(let j=0;j<rings;j++){
   const [v,r,h]=loft[i],[w,R,H]=loft[i+1];
-  const open=cabin&&(w>1.35||w>.16&&sin(TAU*(j+.5)/rings)>-.5);
+  const hatchOpen=subTransferOpen()>.03&&i===2&&sin(TAU*(j+.5)/rings)>.89;
+  const open=hatchOpen||cabin&&(w>1.35||w>.16&&sin(TAU*(j+.5)/rings)>-.5);
   if(open)continue;
   const viewport=v>=.16&&sin(TAU*(j+.5)/rings)>-.44;
   const col=viewport?glass:sin(TAU*(j+.5)/rings)<-.15?grey:((j===1||j===rings-2)?yellow:shell);
@@ -7259,10 +7350,22 @@ function drawSub(b,cabin){
   }
  }
  // Access hatch behind the pilot, folding aerial and photovoltaic tiles.
- if(!cabin){
-  rod(at(0,.72,-.46),at(0,.88,-.46),.39,.35,metal,0,20);
-  rod(at(0,.88,-.46),at(0,.93,-.46),.31,.31,shell,0,16);
-  rod(at(-.18,.97,-.46),at(.18,.97,-.46),.036,.036,yellow,0,8);
+ if(!cabin||subMotion.transfer){
+  const opening=subTransferOpen()*1.95;
+  // Hollow coaming, hinge and lid rotate about the actual lateral pin.
+  for(let i=0;i<rings;i++){
+   const a=TAU*i/rings,c=TAU*(i+1)/rings;
+   rod(at(.365*cos(a),.87,-.46+.365*sin(a)),at(.365*cos(c),.87,-.46+.365*sin(c)),.047,.047,metal,0,detail?6:4,false);
+  }
+  const lid=(u,h,v)=>at(-.37+(u+.37)*cos(opening)-(h-.88)*sin(opening),.88+(u+.37)*sin(opening)+(h-.88)*cos(opening),v);
+  rod(lid(0,.88,-.46),lid(0,.93,-.46),.33,.33,shell,0,20);
+  rod(lid(-.18,.97,-.46),lid(.18,.97,-.46),.036,.036,yellow,0,8);
+  for(const side of [-1,1]){
+   const x=side*.395;
+   rod(at(x,.87,-.68),at(x,1.04,-.68),.023,.023,metal,0,8);
+   rod(at(x,.87,-.24),at(x,1.04,-.24),.023,.023,metal,0,8);
+   rod(at(x,1.04,-.68),at(x,1.04,-.24),.032,.032,yellow,0,8);
+  }
   rod(at(0,.7,-1.15),at(0,1.22,-1.15),.023,.013,metal,0,6);
   oval(at(0,1.23,-1.15),[.047,.045,.047],aqua,4,8);
   for(let u=-.4;u<.39;u+=.2)for(let v=-1.23;v<-.79;v+=.22)
@@ -7302,6 +7405,7 @@ function drawSub(b,cabin){
   rod(a(side*.235,-.35,.84),a(...handle),.034,.034,metal,37,8);
   rod(a(...add(handle,[-.085,0,0])),a(...add(handle,[.085,0,0])),.037,.037,rubber,37,8);
   // Shoulder, elbow and wrist solve in the seated frame; actual fingers curl around each grip.
+  if(subMotion.transfer)continue;
   const shoulder=[side*.235,-.055,.015],wrist=add(handle,[0,-.005,-.125]);
   const pose=solveArm(side,shoulder,wrist);
   const S=a(...shoulder),E=a(...pose.elbow),W=a(...pose.wrist),first=cursor;

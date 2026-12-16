@@ -8,12 +8,31 @@ const launch=subLaunch();assert.ok(launch);
 inventory();buttons.findLast(b=>b.textContent==='Estaleiro submersível').onclick();
 const build=buttons.findLast(b=>b.textContent==='Construir e lançar');assert.ok(!build.disabled);build.onclick();
 const craft=state.sub;
+const settle=()=>update(subTransferDuration+.025);
 assert.ok(craft&&subClear(craft));assert.equal(state.fiber,5);assert.equal(state.alloy,8);
 assert.equal(subRating(craft),16);assert.equal(craft.charge,100);
 assert.ok(!buildSub());
 assert.ok(nearSub()===craft);
 hud();assert.ok($('act').textContent.includes('cabine'));
 $('act').onclick();assert.ok(activeSub()===craft&&!swimming&&!state.sailing);
+assert.ok(subMotion.transfer&&$('act').hidden&&$('camera').hidden);
+const origin=camera().eye;assert.ok(hypot(...sub(origin,[craft.x,craft.y+.25,craft.z]))>1);
+const parked=[craft.x,craft.y,craft.z];keys.add('KeyW');
+let lastEye=origin,open=0;
+for(let i=0;i<80;i++){
+ update(.02);const cam=camera();
+ assert.ok(hypot(...sub(cam.eye,lastEye))<.65);
+ lastEye=cam.eye;open=max(open,subTransferOpen());
+ if(i%9===0){
+  assert.ok(Object.values(cam).flat().every(Number.isFinite));
+  actors(cam,viewingVolume(cam));assert.ok(moving.count>1000);
+  cursor=0;drawSub(craft,subTransferProgress()>.65);subTransferHands(cam);
+  assert.ok(cursor>10000&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
+ }
+}
+assert.ok(open>.95&&subMotion.transfer);assert.deepEqual([craft.x,craft.y,craft.z],parked);
+assert.equal(enterExitSub(),false);assert.equal(callSub(false),false);
+settle();assert.ok(!subMotion.transfer);
 assert.equal(state.y,craft.y+.25);assert.ok(!nearRaft());
 assert.ok(!serviceSub('reinforce'));
 assert.ok(!$('camera').hidden&&!$('dive').hidden);
@@ -41,12 +60,17 @@ for(const [w,h] of [[390,844],[960,540]]){
  actors(cam,planes);assert.ok(moving.count>1000);
  cursor=0;drawSub(state.sub,true);assert.ok(cursor>0&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
 }
-assert.ok(enterExitSub());assert.ok(!activeSub()&&swimming);
+assert.ok(enterExitSub());assert.ok(subMotion.transfer&&!activeSub()&&swimming);
+const exitStart=camera().eye;
+assert.ok(hypot(...sub(exitStart,[state.sub.x,state.sub.y+.25,state.sub.z]))<.5);
+update(.7);assert.ok(subTransferOpen()>.85);
+save();const saveExit=read('renascer.coral1');assert.ok(!saveExit.subPilot&&hypot(saveExit.x-state.sub.x,saveExit.z-state.sub.z)>2);
+settle();assert.ok(!activeSub()&&swimming);
 assert.ok(hypot(state.x-state.sub.x,state.z-state.sub.z)>2);
 assert.ok(nearSub()===state.sub);
-assert.ok(enterExitSub());
+assert.ok(enterExitSub());settle();
 $('jump').onpointerdown({pointerId:3});update(3);$('jump').onpointerup();update(1.5);
-assert.equal(state.sub.y,subSurface);assert.ok(enterExitSub());
+assert.equal(state.sub.y,subSurface);assert.ok(enterExitSub());settle();
 assert.ok(serviceSub('reinforce'));assert.equal(subRating(state.sub),29);
 assert.equal(state.fiber,3);assert.equal(state.alloy,4);
 state.sub.hull=50;assert.ok(serviceSub('repair'));assert.equal(state.sub.hull,90);assert.equal(state.alloy,3);
@@ -60,12 +84,12 @@ assert.deepEqual(state.pin,{x:state.sub.x,z:state.sub.z});
 // A complete real descent in the deep basin, then emergency ballast ascent.
 state.sub.x=trench.x;state.sub.z=trench.z;state.sub.y=subSurface;state.sub.heading=0;state.sub.charge=100;state.sub.hull=100;
 state.x=trench.x+2.35;state.z=trench.z;state.y=.44;state.calendar=270;swimming=true;
-assert.ok(nearSub());assert.ok(enterExitSub());
+assert.ok(nearSub());assert.ok(enterExitSub());settle();
 keys.add('KeyC');update(8.4);release();assert.ok(state.sub.y< -19&&state.sub.hull===100,[state.sub.y,state.sub.hull]);
 assert.ok(marineRecord(5)?.seenAt!=null);
 state.sub.reinforced=false;update(1);assert.ok(state.sub.hull<100);
 state.sub.charge=0;const depth=state.sub.y;update(3);assert.ok(state.sub.y>depth+2);
-update(18);assert.equal(state.sub.y,subSurface);assert.ok(enterExitSub());
+update(18);assert.equal(state.sub.y,subSurface);assert.ok(enterExitSub());settle();
 save();state=read('renascer.coral1');assert.ok(state.sub&&!state.subPilot&&state.sub.hull<100);
 // Remote vehicle power continues independently of the camera.
 const day=240;state.calendar=day;state.sub.powerAt=day;state.sub.charge=5;state.zone=1;state.calendar+=10;tickSubPower(10);assert.ok(state.sub.charge>5);assert.ok(!activeSub());
@@ -87,7 +111,7 @@ state.x=200;state.z=0;assert.ok(!callSub(true));
 // The hull cannot enter seabed and suffers a real collision at descent speed.
 state.sub.x=5;state.sub.z=135;state.sub.y=-3;state.sub.heading=0;state.sub.hull=100;state.sub.charge=100;
 state.x=state.sub.x+2.35;state.z=state.sub.z;state.y=-2.5;swimming=true;
-assert.ok(nearSub());assert.ok(enterExitSub());
+assert.ok(nearSub());assert.ok(enterExitSub());settle();
 keys.add('KeyC');update(5);release();assert.ok(subClear(state.sub)&&state.sub.hull<100,[state.sub.y,state.sub.hull]);
 assert.ok(state.sub.y> -16);
 `);
