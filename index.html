@@ -2622,7 +2622,7 @@ function drawPulse(){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -2633,6 +2633,7 @@ function steer(strafe,ahead,intensity,running,dt){
  const ground=supportAt(s.x,s.z)+1.68;
  const unsupported=s.y>ground+.08&&!swimming;
 
+ let grade=0,descent=0;
  const walkSpeed=running?5.65:2.18-1.07*m.crouch;
  let speed=(swimming?3.45:walkSpeed)/max(1,intensity);
  if(!swimming&&intensity>.05){
@@ -2640,8 +2641,19 @@ function steer(strafe,ahead,intensity,running,dt){
   const z=s.z+.45*(sin(s.yaw)*strafe-cos(s.yaw)*ahead)/intensity;
   const rise=supportAt(x,z)+1.68-ground;
   speed/=1+clamp(rise*1.36,0,1.7);
+  // On steep ground shorten the step before the lead foot lands.
+  // Use the travel direction, so walking across a hill stays responsive.
+  if(!unsupported&&s.zone===0&&abs(rise)>.12&&
+     deckAt(x,z)===-Infinity&&deckAt(s.x,s.z)===-Infinity){
+   grade=smoothPart((abs(rise)-.12)/.33);
+   if(rise<0)descent=grade;
+   const limit=running?2.02:1.24-.53*m.crouch;
+   speed+=min(0,limit-speed)*grade;
+  }
   if(m.stairs>.01)speed=min(speed,walkSpeed*(1-m.stairs)+m.stairs*(running?2.08:1.28-.43*m.crouch));
  }
+ m.grade=approach(m.grade,grade,grade>m.grade?16:8,dt);
+ m.descent=approach(m.descent,descent,9,dt);
  const dx=(sin(s.yaw)*ahead+cos(s.yaw)*strafe)*speed;
  const dz=(sin(s.yaw)*strafe-cos(s.yaw)*ahead)*speed;
  const rate=swimming?5:unsupported?2.6:intensity>.05?10:16;
@@ -2655,7 +2667,9 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
  const cy=cos(s.yaw),sy=sin(s.yaw);
  const distance=hypot(dx,dz);
  const flat=(1.48+1.16*m.run)*(1-.32*m.crouch);
- const stride=flat+(.65+.14*m.run-flat)*m.stairs;
+ const grade=m.grade||0;
+ const careful=max(m.stairs,grade);
+ const stride=flat+(.65+.14*m.run-flat)*careful;
  const advance=grounded?distance/stride:0;
  if(grounded)m.phase=(m.phase+TAU*advance)%TAU;
  for(let i=0;i<2;i++){
@@ -2667,7 +2681,7 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
    continue;
   }
   const phase=(m.phase/TAU+.25+.5*i)%1;
-  const support=.445-.23*m.run*(1-m.stairs);
+  const support=.445-.23*m.run*(1-careful);
   if(phase<advance&&speed>.16)footSound(foot.boot?.x??foot.x,foot.boot?.z??foot.z,.54+.42*m.run+.16*m.stairs,side,m);
   const error=hypot(foot.x-restX,foot.z-restZ);
   if(speed<.075){
@@ -2682,11 +2696,11 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   }else{
    const progress=clamp((phase-support)/(1-support),0,1);
    const lead=stride*support*.5;
-   const forward=lead*(2*progress-1)+speed*(.078-.033*m.run);
+   const forward=lead*(2*progress-1)+speed*(.078-.033*m.run-.024*grade);
    const blend=1-exp(-dt*(20+18*m.run));
    foot.x+=(restX+dx/distance*forward-foot.x)*blend;
    foot.z+=(restZ+dz/distance*forward-foot.z)*blend;
-   foot.lift=sin(PI*progress)*((.135+.17*m.run)*m.pace+.155*m.stairs);
+   foot.lift=sin(PI*progress)*((.135+.17*m.run)*m.pace+max(.155*m.stairs,.057*grade));
    foot.locked=false;
   }
   const wx=foot.x-s.x,wz=foot.z-s.z;
@@ -4050,8 +4064,11 @@ function legPose(){
   const contact=(1-m.air)*clamp(1-lift*8,0,1);
   const toeAngle=bootTurn(f,side);
   const {slope,roll,offset}=solePose(x,z,s.yaw+toeAngle,contact,side,lift,f.boot?.level);
+  // Allow the downhill leg to extend while the other knee bends.
+  // Keep the shorter reach at unsupported edges and on platforms.
+  const reachDown=s.zone===0 ? .42-.175*m.air : .245;
   const surface=f.boot?max(-.245,f.boot.y-root):
-   max(-.245,supportAt(x,z)-root)*(1-m.air)+lift+m.air*(side>0?.29:.12);
+   max(-reachDown,supportAt(x,z)-root)*(1-m.air)+lift+m.air*(side>0?.29:.12);
   const h=surface+offset;
   const hip=side*.098+shift;
   const reach=sqrt(max(0,.873**2-(hip-u)**2-(v+lean)**2));
@@ -4136,7 +4153,12 @@ function firstPersonHands(){
  for(const side of [-1,1]){
   const stroke=m.stroke+(side>0?PI:0);
   const reach=side>0?sin(PI*m.reach/.42):0;
-  const sway=m.pace*sin(m.phase)*side*(1-m.air)*(1-.55*m.stairs);
+  const sway=m.pace*sin(m.phase)*side*(1-m.air)*(1-.55*max(m.stairs,m.grade));
+  // Spread only free hands for balance. Keep the PAC visible on narrow
+  // screens and leave object, rail and workstation targets unchanged.
+  const busy=m.hold?.side===side||m.task?.side===side||
+   (side>0&&(state.collector||m.meal||m.reach));
+  const balance=busy?0:m.descent*m.pace*(1-m.air)*(1-m.dive);
   const sleeve=[side*(.29-.094*narrow),-.32-.075*narrow,.16];
   const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
     [side*(.257+(.037+.089*m.effort)*sin(stroke)),
@@ -4146,6 +4168,9 @@ function firstPersonHands(){
   wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
   wrist[1]+=(m.lagY-.48*m.land-.012*clamp(velocity,-3,3)+.038*m.air)*free;
   wrist[2]+=(m.drag-.044*m.run+.036*m.air)*free;
+  wrist[0]+=side*.036*balance*(1-narrow);
+  wrist[1]+=.044*balance;
+  wrist[2]+=.053*balance;
   if(narrow){
    const weight=narrow*free;
    wrist[0]*=1-.55*weight;
@@ -4156,7 +4181,7 @@ function firstPersonHands(){
   const eating=side>0&&m.meal&&!swimming;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0&&!working)gatherPose(wrist,cam,reach);
-  const rest=(.42+.32*m.run)*(1-m.dive)+.09;
+  const rest=(.42+.32*m.run)*(1-m.dive)+.09-.23*balance;
   const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
   const sweep=m.dive*(.12+.33*m.effort);
@@ -4539,7 +4564,7 @@ function camera(dt=0){
    const pitch=(tr.pitch??s.pitch)*(1-weight)+s.pitch*weight;
    forward=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
   }
-  const walk=m.pace*(1-m.air)*(1-m.dive)*(1-.62*m.stairs);
+  const walk=m.pace*(1-m.air)*(1-m.dive)*(1-.62*max(m.stairs,m.grade));
   // Keep both handles in the portrait view without moving the controls
   // relative to the gloves. Ease the seat offset through boarding.
   if(s.sailing||m.transfer){

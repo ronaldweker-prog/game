@@ -140,6 +140,47 @@ function checkPAC(helm){
  cursor=0;
  assert.ok(all>0&&seen/all>.91,[aspect,helm,seen,all]);
 }
+// Traverse the same downhill and uphill sections using the two inputs.
+// Check support throughout a stride, release and return to neutral.
+for(const [x,z,downhill] of [[55,18,true],[-30,-28,false]]){
+ let reference;
+ for(const fps of [30,60,120]){
+  state=fresh();state.stage=4;respawn();play();
+  Object.assign(state,{x,z,yaw:0,pitch:-1.34,y:supportAt(x,z)+1.68});
+  if(fps===30){
+   canvas.onpointerdown({pointerId:4,pointerType:'touch',clientX:120,clientY:350});
+   canvas.onpointermove({pointerId:4,pointerType:'touch',clientX:120,clientY:200});
+   assert.equal(axisY,1);
+  }else{keys.add('KeyW');keys.add('ShiftLeft')}
+  let support=0;
+  for(let frame=0;frame<fps*.8;frame++){
+   update(1/fps);
+   const pose=legPose();
+   for(const [j,foot] of motion.feet.entries()){
+    if(!foot.locked)continue;
+    support++;
+    if(frame%Math.round(fps/30)===0){
+     const gap=bootGap(pose,j);
+     assert.ok(gap>=-.003&&gap<.012,[x,z,fps,frame,j,gap]);
+    }
+   }
+  }
+  assert.ok(support>fps*.58);
+  assert.ok(motion.grade>.85);
+  assert.equal(motion.descent>.85,downhill);
+  const distance=hypot(state.x-x,state.z-z);
+  reference??=distance;
+  assert.ok(distance>1&&distance<1.9&&abs(reference-distance)<.05);
+  if(downhill){
+   checkPAC(false);
+   innerWidth=390;innerHeight=844;checkPAC(false);
+   innerWidth=960;innerHeight=540;
+  }
+  release();update(.85);
+  assert.ok(motion.grade<.01&&motion.descent<.01);
+  assert.ok(motion.feet.every(f=>f.locked));
+ }
+}
 for(const [w,h] of [[360,800],[390,844],[412,915],[768,1024],[960,540]]){
  innerWidth=w;innerHeight=h;
  state=fresh();state.stage=4;respawn();play();update(.2);
