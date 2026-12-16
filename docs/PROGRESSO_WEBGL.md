@@ -216,6 +216,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Descarte por planos da câmera no cenário, mar, vegetação, abrigos e recursos, com agrupamento de setores consecutivos. A câmera também filtra a geração de malhas de embarcações, fauna, Lia, bolhas e pulsos. A lógica de movimento, colisão e resgate segue independente. Peixes com nadadeiras, olhos e cauda animada de perto, modelo simplificado à distância e rota pelo relógio salvo com folga sobre o fundo.
 - `node tests/visibilidade.cjs` cobre limites da câmera em dois formatos, giros, cardume, recarga, chamada de embarcação, Lia e pulsos fora de vista. Passaram também as demais suítes locais e a campanha. Quatro cenas 800 × 450 em OpenGL ES por software tiveram pixels idênticos com e sem descarte. Na ilha inicial, quatro direções em 960 × 540 e 390 × 844 simulados somaram 1.508.784 vértices em 204 chamadas contra 2.185.659 em 653 antes. Falta medir FPS em hardware real, testar oclusão por obstáculos e ampliar a simulação de populações.
 
+### Oclusão pelo relevo
+
+- O WebGL usa as alturas mínimas da malha das ilhas em seis escalas para descartar setores e objetos totalmente atrás do terreno. Mantém a simulação ativa e suspende o descarte junto ao chão quando a câmera pode atravessar a superfície.
+- `node tests/visibilidade.cjs` verificou alturas, câmera, limites, embarcação visível e cardume oculto pela ilha. Seis cenas em OpenGL ES por software a 800 × 450 ficaram idênticas pixel a pixel com e sem oclusão. Na vista da baía, 346.764 vértices enviados contra 464.973. Faltam medir CPU e FPS reais no PC e POCO e estudar oclusão por edifícios.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

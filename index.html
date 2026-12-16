@@ -577,10 +577,74 @@ function spatialUpload(batch=scenery){
 // Camera-space clip planes expressed in world space. The right/up axes
 // also cover orbit, cutscenes, portrait aspect and the helm's wider lens.
 // Build once per frame. Gameplay never queries these rendering planes.
+// Conservative terrain occlusion for the island zone. Each level stores
+// the lowest vertex in a square of terrain cells. Any triangle over that
+// square is at least that high. No depth readback or ray marching.
+const relief=[];
+function buildRelief(row,size){
+ const base=relief[0]??=new Float32Array(145*145);
+ for(let i=0;i<145;i++)base[size*145+i]=row[i][0][1];
+ if(size!==144)return;
+ // Overlapping squares let an arbitrary rectangle use four lookups.
+ for(let k=1;k<=5;k++){
+  const prev=relief[k-1],half=1<<(k-1);
+  const next=relief[k]??=new Float32Array(base.length);
+  for(let j=0;j<=144-2*half;j++)for(let i=0;i<=144-2*half;i++){
+   const a=j*145+i,b=a+half*145;
+   next[a]=min(prev[a],prev[a+half],prev[b],prev[b+half]);
+   // The first two-cell square spans three rows and three columns.
+   if(k===1){
+    const bottom=b+145;
+    next[a]=min(next[a],prev[a+2],prev[b+2],prev[bottom],prev[bottom+1],prev[bottom+2]);
+   }
+  }
+ }
+}
+function behindRidge(planes,x,y,z,rx,ry,rz){
+ const eye=planes.origin;
+ if(!eye)return false;
+ const dx=x-eye[0],dz=z-eye[2],dy=y+ry-eye[1];
+ if(dx*dx+dz*dz<100||min(eye[1],y+ry)>27)return false;
+ // At the same fraction along every sight line, cover the whole
+ // projected box. One clear sample anywhere prevents that rejection.
+ for(let f=.2;f<.9;f+=.2){
+  const top=eye[1]+f*dy+.08;
+  const a=floor(72+(eye[0]+(dx-rx)*f)/1.5);
+  const b=Math.ceil(72+(eye[0]+(dx+rx)*f)/1.5);
+  const c=floor(72+(eye[2]+(dz-rz)*f)/1.5);
+  const d=Math.ceil(72+(eye[2]+(dz+rz)*f)/1.5);
+  if(a<0||c<0||b>144||d>144)continue;
+  const k=31-Math.clz32(min(b-a,d-c));
+  if(k<0||k>5)continue;
+  if(k===0){
+   // Level zero contains individual vertices, including both edges.
+   if(b-a>2||d-c>2)continue;
+   let blocked=true;
+   for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)if(relief[0][j*145+i]<=top)blocked=false;
+   if(blocked)return true;
+   continue;
+  }
+  const span=1<<k;
+  if(b-a>span*2||d-c>span*2)continue;
+  const grid=relief[k],near=c*145,far=(d-span)*145;
+  if(grid[near+a]>top&&grid[near+b-span]>top&&
+     grid[far+a]>top&&grid[far+b-span]>top)return true;
+ }
+ return false;
+}
 function viewingVolume(cam){
  const {eye,forward,right,up}=cam;
  const v=1/viewZoom(),h=v*canvas.width/canvas.height;
  const planes=[];
+ // Require the whole near plane to clear the ground. For extreme
+ // aspect ratios or cameras clipping the floor, keep the normal draw.
+ if(state.zone===0&&relief.length===6&&h<3&&abs(eye[0])<107&&abs(eye[2])<107){
+  const a=floor(72+(eye[0]-.25)/1.5),b=Math.ceil(72+(eye[0]+.25)/1.5);
+  const c=floor(72+(eye[2]-.25)/1.5),d=Math.ceil(72+(eye[2]+.25)/1.5);
+  let peak=-Infinity;
+  for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)peak=max(peak,relief[0][145*j+i]);
+  if(eye[1]>peak+.26)planes.origin=eye;
+ }
  function plane(axis,scale,sign){
   const x=forward[0]*scale+axis[0]*sign;
   const y=forward[1]*scale+axis[1]*sign;
@@ -600,7 +664,7 @@ function inView(planes,x,y,z,radius,rx=0,ry=0,rz=0){
   const p=planes[i];
   if(x*p.x+y*p.y+z*p.z+p.w+rx*p.ax+ry*p.ay+rz*p.az+radius*p.length<-.001)return false;
  }
- return true;
+ return !behindRidge(planes,x,y,z,rx+radius,ry+radius,rz+radius);
 }
 function draw(batch,planes){
  if(!batch.count)return;
@@ -845,6 +909,7 @@ function grid(size,step,sea=false){
    }
    row.push([[x,sea?0:h,z],n,sea?[h,0,0]:c]);
   }
+  if(!sea&&size===108&&step===1.5&&state.zone===0)buildRelief(row,(z+size)/step);
   if(prev.length)for(let i=1;i<row.length;i++){
    for(const v of [prev[i-1],row[i-1],row[i],row[i],prev[i],prev[i-1]])point(...v,sea?2:1);
   }
