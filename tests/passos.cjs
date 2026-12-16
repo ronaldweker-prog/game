@@ -24,6 +24,18 @@ const boot=()=>{
 function geometry(visible){
  cursor=0;firstPersonLegs();
  assert.equal(cursor>0,visible);
+ assert.equal(shoeShadows[0].center[1]>-400,visible);
+ // The lower pole of each outsole is an actual mesh vertex. Reconstruct
+ // its match without using legPose, including in flight and on slopes.
+ if(visible)for(const {center,axis} of shoeShadows){
+  assert.ok(abs(hypot(...axis)-1)<.00001);
+  let nearest=Infinity;
+  for(let i=0;i<cursor;i+=10){
+   const distance=hypot(vertices[i]-center[0],vertices[i+1]-center[1],vertices[i+2]-center[2]);
+   nearest=min(nearest,distance);
+  }
+  assert.ok(nearest<.0003);
+ }
  assert.ok(cursor<83000);
  assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));
  for(let i=9;i<cursor;i+=10)assert.ok(vertices[i]<16);
@@ -45,7 +57,7 @@ for(let i=0;i<75;i++){
   assert.deepEqual([foot.x,foot.z],before[j]);
  }
 }
-assert.ok(pivots>20);
+assert.ok(pivots>20);geometry(true);
 for(const fps of [24,30,60]){
  for(const key of ['KeyW','KeyD','KeyS','KeyA']){
   respawn();state.pitch=-1.35;update(.1);keys.add(key);

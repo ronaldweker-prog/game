@@ -138,12 +138,23 @@ precision highp int;
 in vec3 P,N,C;
 flat in int M;
 uniform vec3 eye,sun,forward,foot,liaFoot;
+uniform vec3 soleL,axisL,soleR,axisR;
 uniform float time,light,storm,lamp,wave;
 uniform int zone;
 uniform sampler2D noiseMap;
 out vec4 color;
 float noise(vec2 q){return texture(noiseMap,q/256.).r;}
 float fb(vec2 q){return noise(q)*.5+noise(q*2.17)*.27+noise(q*4.74)*.15+noise(q*10.1)*.08;}
+// Local occlusion around a short segment through the sole. The signed
+// height rejects higher treads and softens the shadow of a lifting foot.
+float bootShade(vec3 midpoint,vec3 axis){
+ vec3 q=P-midpoint;
+ q-=axis*clamp(dot(q,axis),-.081,.081);
+ float lift=-q.y;
+ float weight=smoothstep(-.058,-.009,lift)*(1.-smoothstep(.012,.23,lift));
+ float radius=.158+.43*max(lift,0.);
+ return weight*(1.-smoothstep(.0012,radius*radius,dot(q.xz,q.xz)));
+}
 vec3 horizon(){
  float sunset=1.-smoothstep(.0,.42,abs(sun.y));
  return mix(mix(vec3(.045,.112,.2),vec3(.84,.95,.98),light),vec3(.99,.46,.27),.82*sunset);
@@ -233,8 +244,13 @@ void main(){
    vec2 shadow=-sun.xz*(.9+1.7*(1.-max(0.,sun.y)));
    float u=clamp(dot(shift,shadow)/max(.001,dot(shadow,shadow)),0.,1.);
    float body=1.-smoothstep(.07,.36,length(shift-shadow*u));
-   float contact=1.-smoothstep(.03,.55,length(shift));
-   c*=1.-max(contact*.49,body*.42*light*(1.-storm));
+   float contact=(1.-smoothstep(.03,.55,length(shift)))*(1.-smoothstep(.07,.66,abs(P.y-foot.y)));
+   float occlusion=max(contact*.43,body*.42*light*(1.-storm));
+   if(soleL.y> -400.&&dot(shift,shift)<1.21){
+    float feet=max(bootShade(soleL,axisL),bootShade(soleR,axisR));
+    occlusion+=feet*.57*(1.-occlusion);
+   }
+   c*=1.-occlusion;
   }
   if(zone>0 && (M==1 || M==14 || (zone==2 && M==0)) && abs(P.y-liaFoot.y)<.13){
    vec2 shift=P.xz-liaFoot.xz;
@@ -323,7 +339,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wave'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -3937,7 +3953,23 @@ function legPose(){
  }
  return {root,hipY,shift,lean,legs};
 }
+// Reuse the exact pose submitted to the GPU, including when animation
+// frames are cached. These arrays are transient and never enter a save.
+const shoeShadows=[
+ {center:[0,-500,0],axis:[0,0,0]},
+ {center:[0,-500,0],axis:[0,0,0]}
+];
+function shoeShadow(shadow,leg,root,cy,sy){
+ const {ankle:[u,h,v],slope,toeAngle}=leg,{center,axis}=shadow;
+ const yaw=state.yaw+toeAngle,c=cos(slope),s=sin(slope);
+ const fore=.04*c+.102*s;
+ center[0]=state.x+u*cy+v*sy+fore*sin(yaw);
+ center[1]=root+h-.102*c+.04*s;
+ center[2]=state.z+u*sy-v*cy-fore*cos(yaw);
+ axis[0]=sin(yaw)*c;axis[1]=s;axis[2]=-cos(yaw)*c;
+}
 function firstPersonLegs(){
+ shoeShadows[0].center[1]=-500;
  if(state.sailing||motion.transfer||swimming||motion.dive>.08)return;
  // Avoid building hidden geometry when looking ahead on mobile.
  const zoom=innerWidth<innerHeight?1.03:1.34;
@@ -3945,7 +3977,11 @@ function firstPersonLegs(){
  const {root,hipY,shift,lean,legs}=legPose();
  const start=cursor,trim=suitColors[(state.look||basicLook).trim];
  const cy=cos(state.yaw),sy=sin(state.yaw);
- for(const {hip,ankle,slope,toeAngle} of legs)drawLeg([hip,hipY,-lean],ankle,slope,trim,0,true,toeAngle);
+ for(let i=0;i<2;i++){
+  const {hip,ankle,slope,toeAngle}=legs[i];
+  shoeShadow(shoeShadows[i],legs[i],root,cy,sy);
+  drawLeg([hip,hipY,-lean],ankle,slope,trim,0,true,toeAngle);
+ }
  const waist=cursor;
  profile([
   [-.104,.135,.087,0,rubber],[-.045,.173,.112,0,neoprene],
@@ -4481,13 +4517,22 @@ function frame(now){
  gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
+ const pose=mode+(state.third?(motion.closeView?'close':'body'):'hands');
+ if(now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
+  actors();
+  const [left,right]=shoeShadows;
+  const visible=mode==='game'&&!state.third&&left.center[1]>-400;
+  gl.uniform3fv(loc.soleL,visible?left.center:[0,-500,0]);
+  if(visible){
+   gl.uniform3fv(loc.axisL,left.axis);
+   gl.uniform3fv(loc.soleR,right.center);
+   gl.uniform3fv(loc.axisR,right.axis);
+  }
+  nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
+ }
  draw(scenery,cam);
  if(grass.count)draw(grass,cam);
  if(shelters.count)draw(shelters,cam);
- const pose=mode+(state.third?(motion.closeView?'close':'body'):'hands');
- if(now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
-  actors();nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
- }
  if(lia?.distant)draw(liaBatch);
  draw(moving);
  if(ocean.count){gl.enable(gl.BLEND);draw(ocean);gl.disable(gl.BLEND)}

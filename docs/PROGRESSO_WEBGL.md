@@ -151,6 +151,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - O corpo mantém distância de paredes altas e contorna quinas arredondadas. A colisão remove a velocidade contra o obstáculo e conserva o deslocamento lateral. Ao cair junto à borda, o afastamento é gradual. O desnível é conferido também no ponto de entrada para evitar passos falsos em declive.
 - `node tests/abrigo.cjs` cobre bloqueio em encosta, movimento oblíquo, salto bem-sucedido, salto curto e saída da plataforma a 30, 60 e 120 Hz simulados, além de duas quinas. A colheita começa em período seco fixo para ficar independente da duração dos cenários de movimento. Passaram passos, Lia, campanha, frota, braços e editor. Ainda falta avaliar quinas em conjunto com mobiliário e medir no aparelho.
 
+### Sombras de contato do traje
+
+- A sombra de cada bota acompanha a rotação e a inclinação da sola em primeira pessoa. Suaviza na elevação e desaparece acima do piso. As posições acompanham a malha em cache, sem passes extras de renderização. A sombra ampla de contato também perde força no salto.
+- `node tests/passos.cjs` compara os centros com vértices da sola e verifica a desativação quando as pernas estão ocultas. Passaram abrigo, Lia e simulações de campanha, frota, braços e editor. OpenGL ES por software renderizou cinco quadros de piso, escadas, caminhada e salto. O custo no POCO não foi medido. Encontrada interseção de bota em saltos nos degraus.
+
 ## Próximas lacunas
 
-Priorizar contato visual com o terreno, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar salto nos degraus, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
