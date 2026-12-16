@@ -240,7 +240,7 @@ update(.1);interact();update(.6);assert.equal(state.flasks,1);
 state=read('renascer.coral1');makeWorld();
 assert.equal(state.flasks,1);assert.equal(state.builds[0].purifier.clean,1);
 assert.equal(state.rations,1);assert.equal(state.builds[0].bed.growth,0);
-assert.ok(!stations.some(i=>i.part!=='purifier'));
+assert.ok(!stations.some(i=>!['purifier','power'].includes(i.part)));
 assert.ok(!('task' in state));aimAt('purifier',.25,-.48);
 `);
 console.log('Abrigo, escadas, bancadas, câmera, controles, áudio e persistência OK');

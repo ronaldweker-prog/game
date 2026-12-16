@@ -153,7 +153,7 @@ flat in int M;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 cabinOrigin,cabinAxis;
-uniform float cabinFade;
+uniform float cabinFade,cabinLamp;
 uniform float time,light,storm,lamp,wave;
 uniform int zone;
 uniform sampler2D noiseMap,shadeMap;
@@ -345,7 +345,7 @@ vec3 cabinLight(vec3 base,vec3 pigment,vec3 view){
   (1.-smoothstep(-.02,.04,beamY))*(1.-smoothstep(1.85,1.93,beamZ))*smoothstep(.0,.15,depth);
  float spill=roof*(1.-cover)*(1.-smoothstep(6.,13.,d2));
  float watts=(.48+.68*(1.-light)+.19*sealed)*(.16+.84*direct)/(.56+.48*d2);
- shaded+=vec3(1.,.61,.29)*(.1+pigment)*watts*spill;
+ shaded+=vec3(1.,.61,.29)*(.1+pigment)*watts*spill*cabinLamp;
  return mix(base,shaded,blend);
 }
 void main(){
@@ -556,7 +556,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -704,6 +704,7 @@ function lightShelter(eye){
  const edge=b.foundation?min(eave,shutterEdge(b,top,eave)):eave;
  gl.uniform3fv(loc.cabinOrigin,[b.x,eave,b.z]);
  gl.uniform3fv(loc.cabinAxis,[c,s,edge-eave]);
+ gl.uniform1f(loc.cabinLamp,actualLamp(b));
  gl.uniform1f(loc.cabinFade,smoothPart((225-closest)/144)*smoothPart((second-closest)/9));
 }
 // The two ends stay open for stairs. Project the entire bounding box
@@ -1992,7 +1993,9 @@ const stations=[];
 function station(home,part,point,label){
  stations.push({home,part,point,label});
 }
+function controlStation(part){return part==='shutters'||part==='power'}
 function stationReady({home,part}){
+ if(part==='power')return !!home.power&&!!home.foundation;
  if(part==='shutters')return !!home.shutters&&home.shutters.phase==null;
  if(part==='bed')return home.bed?.growth>=90;
  if(part==='purifier')return home.purifier?.clean>0;
@@ -2018,7 +2021,7 @@ function stationTarget(){
   if(!underRoof(home)||!stationReady(item))continue;
   const [x,y,z]=viewPoint(cam,point);
   if(z<.16||z>.97||hypot(x,y)>.42*z)continue;
-  if(part==='shutters'&&(z<.32||!facesSwitch(home,point,cam.eye)))continue;
+  if(controlStation(part)&&(z<.32||!facesSwitch(home,point,cam.eye)))continue;
   const side=state.collector?-1:x<-.05?-1:1;
   const reach=stationReach(point,side);
   if(reach>.755)continue;
@@ -2026,7 +2029,7 @@ function stationTarget(){
   if(cost>=score)continue;
   // The broad collision volume of the selected bench extends above its tray.
   if(cameraLimit(cam.eye,sub(point,cam.eye),home[part])<.99)continue;
-  best={...item,side};score=cost;
+  best={...item,side,label:part==='power'?(home.power.mode==='on'||(home.power.mode==='auto'&&actualLamp(home)>.05)?'Apagar luz':'Acender luz'):item.label};score=cost;
  }
  return best;
 }
@@ -2060,12 +2063,21 @@ function advanceTask(dt,grounded){
  if(!job.done){
   const cam=camera(),[x,y,z]=viewPoint(cam,point);
   if(!grounded||!waterAccess(home)||home[part]!==job.source||!stationReady(job)||
-     (part==='shutters'&&(z<.25||!facesSwitch(home,point,cam.eye)))||
+     (controlStation(part)&&(z<.25||!facesSwitch(home,point,cam.eye)))||
      stationReach(point,side)>.795||z<.1||hypot(x,y)>z*.79||draft||
      cameraLimit(cam.eye,sub(point,cam.eye),job.source)<.99){
    motion.task=null;nextAnimation=0;toast('Ação interrompida');return;
   }
   if(job.time>=job.contact){
+   if(part==='power'){
+    advanceShelterPower(home);
+    const p=shelterPower(home);
+    p.mode=p.mode==='on'||(p.mode==='auto'&&actualLamp(home)>.05)?'off':'on';
+    save();nextAnimation=0;job.done=true;
+    chime(p.mode==='off'?352:583,.17,.035);
+    toast(p.mode==='off'?'Luminária desligada':p.cut?'Bateria em recuperação':'Luminária ligada');
+    return;
+   }
    if(part==='shutters'){
     if(!switchShutters(home)){motion.task=null;return}
     job.done=true;return;
@@ -2106,7 +2118,7 @@ function useStationHand(cam,wrist,direction,job){
  const approach=smoothPart(time/.34),away=smoothPart((time-contact)/.39);
  const weight=approach*(1-away);
  const anchor=viewPoint(cam,point);
- if(part==='shutters'){
+ if(controlStation(part)){
   // Place the index fingertip at the switch, then relax the wrist as
   // the hand returns. The knuckle offset changes sign for the left hand.
   const tap=[anchor[0]+side*.041,anchor[1]-.005,anchor[2]-.178];
@@ -2229,9 +2241,73 @@ function drawPurifier(home,eave){
  station(home,'purifier',outlet,'Encher');
 }
 
+// Circuitos locais. Os segundos de jogo representam horas do calendário;
+// a carga é guardada em Wh, independentemente da zona e da câmera.
+const shelterCapacity=72,roofWatts=24,lampWatts=7;
+function shelterPower(home){
+ if(!home.power||typeof home.power!=='object'||!Number.isFinite(home.power.charge)){
+  home.power={charge:54,mode:'auto',tick:floor(state.calendar),cut:false};
+ }
+ return home.power;
+}
+function solarReading(at){
+ const a=TAU*(at/secondsPerDay-.25),s=sin(a);
+ const elevation=.82*s/hypot(cos(a),.82*s,.62*s);
+ const cloud=forecast(at,0);
+ return {generation:roofWatts*max(0,elevation)*(1-.82*cloud),
+  daylight:clamp((elevation+.19)*2.75,0,1)*(1-.76*cloud)};
+}
+function requestedLamp(p,reading){
+ if(p.mode==='off')return 0;
+ if(p.mode==='on')return 1;
+ // In automatic mode the light gradually fades in at dusk and in storms.
+ return smoothPart((.72-reading.daylight)/.5);
+}
+function actualLamp(home,at=state.calendar){
+ const p=shelterPower(home);
+ if(p.cut||p.charge<=0)return 0;
+ return requestedLamp(p,solarReading(floor(at)+.5))*smoothPart(p.charge/1.5);
+}
+function advanceShelterPower(home){
+ const p=shelterPower(home),now=floor(state.calendar);
+ if(!Number.isFinite(p.tick)||p.tick>now)p.tick=now;
+ // Integrate across sleep and scripted time jumps as well as regular play.
+ // Each integer second is billed once, including when the roof is off-screen.
+ for(let j=p.tick;j<now;j++){
+  const reading=solarReading(j+.5);
+  const demand=p.cut?0:lampWatts*requestedLamp(p,reading)*smoothPart(p.charge/1.5);
+  p.charge=clamp(p.charge+(reading.generation-demand)*24/secondsPerDay,0,shelterCapacity);
+  if(p.charge<.08&&demand>0){p.charge=0;p.cut=true}
+  else if(p.cut&&p.charge>=3)p.cut=false;
+ }
+ p.tick=now;
+}
+function shelterPowerMenu(home){
+ const p=shelterPower(home);advanceShelterPower(home);
+ const reading=solarReading(state.calendar);
+ const pct=Math.round(100*p.charge/shelterCapacity),modeLabel={auto:'Automática',on:'Ligada',off:'Desligada'};
+ const output=actualLamp(home);
+ panel('Energia do abrigo','<p>'+pct+'% · '+p.charge.toFixed(1)+' / '+shelterCapacity+' Wh</p>'+
+  '<progress aria-label="Carga da bateria" max="100" value="'+pct+'" style="width:100%;height:12px;accent-color:#53ead5"></progress>'+
+  '<p>Painéis solares · '+reading.generation.toFixed(1)+' W</p>'+
+  '<p>Luminária · '+(lampWatts*output).toFixed(1)+' W · '+modeLabel[p.mode]+'</p>'+
+  '<small>'+(p.cut?'Proteção ativa. A luminária retorna somente após recuperar 3 Wh.':
+    'A reserva carrega durante o dia. Tempestades reduzem a geração. A posição e a carga são salvas.'+(home.foundation?' Use também o controle no corrimão.':''))+'</small>');
+ for(const [key,label] of [['auto','Automática'],['on','Ligar luminária'],['off','Desligar luminária']]){
+  const control=button(label,()=>{
+   if(!waterAccess(home))return;
+   advanceShelterPower(home);p.mode=key;save();
+   nextAnimation=0;shelterPowerMenu(home);
+  });
+  control.disabled=p.mode===key;
+ }
+ button('Voltar',inventory);
+}
+
 function tendAll(previous=floor(state.calendar)-1){
  let changed=false;
  for(const b of state.builds){
+  if(b.kind==='Abrigo')advanceShelterPower(b);
   if(b.bed&&tend(b.bed))changed=true;
   if(b.purifier&&waterTick(b.purifier))changed=true;
   const end=b.kitchen?.readyAt;
@@ -2819,10 +2895,71 @@ function rebuildShelters(){
  }
  spatialUpload(shelters);updateDeposits(true);
 }
+// Two photovoltaic glass laminates follow the pitch of the roof. Cell
+// gaps and copper traces use shared coordinates, so detail is geometric.
+function rooftopSolar(layout,at){
+ const {c,s,eave}=layout;
+ for(const sign of [-1,1]){
+  const normal=unit([sign*c*.55/1.86,1,sign*s*.55/1.86]);
+  function pt(u,v,extra=0){return at(sign*u,eave+.55*(1-u/1.86)+.039+extra,v)}
+  const rect=(u,v,U,V,col,mat=0,extra=0)=>quad(pt(u,v,extra),pt(u,V,extra),pt(U,V,extra),pt(U,v,extra),col,mat,normal);
+  rect(.24,-1.16,1.51,1.16,rubber,8);
+  for(let j=0;j<6;j++)for(let i=0;i<4;i++){
+   const u=.29+i*.294,v=-1.105+j*.366;
+   const tone=.91+.065*sin(i*17+j*41+sign);
+   rect(u,v,u+.272,v+.342,mul([.055,.115,.20],tone),0,.006);
+   for(const n of [1,2,3])
+    rect(u+.007,v+n*.085,u+.265,v+n*.085+.003,[.21,.27,.32],0,.009);
+   rect(u+.13,v+.004,u+.135,v+.338,[.31,.4,.47],0,.009);
+  }
+  for(const [u,U] of [[.215,.255],[1.495,1.535]])rect(u,-1.185,U,1.185,ceramic,8,.013);
+  for(const [v,V] of [[-1.185,-1.145],[1.145,1.185]])rect(.215,v,1.535,V,ceramic,8,.013);
+  for(const u of [.233,1.514])for(const v of [-1.163,1.163]){
+   const p=pt(u,v,.016);
+   rod(p,add(p,mul(normal,.005)),.013,.012,metal,0,6);
+  }
+  rod(pt(.27,1.17),at(0,eave+.44,1.23),.016,.016,rubber,8,6);
+ }
+}
+function powerPadPoint(layout,u=0,y=0,v=0){
+ const [x,z]=sitePoint(layout.b,-.793+u,.895+v);
+ return [x,layout.top+1.31+y,z];
+}
+function drawPowerPad(layout){
+ const {b}=layout,point=(u,y,v)=>powerPadPoint(layout,u,y,v);
+ const support=layout.rails.find(r=>r.edge===-1&&r.sign===1);
+ rod(support.start,point(0,0,.22),.03,.035,metal);
+ rod(point(0,0,.22),point(0,0,.055),.048,.094,metal,0,12);
+ rod(point(0,0,.055),point(0,0,.031),.096,.096,ceramic,8,12);
+ rod(point(0,0,.031),point(0,0,.012),.078,.078,rubber,8,12);
+ rod(point(0,0,.012),point(0,0,0),.053,.05,[.28,.37,.39],0,12);
+ station(b,'power',point(0,0,0),'Luminária');
+}
+function drawPowerPadLights(layout){
+ const p=shelterPower(layout.b),point=(u,y,v)=>powerPadPoint(layout,u,y,v);
+ const color=actualLamp(layout.b)>.05?aqua:amber;
+ // The small rim reports lamp output; three bars signal battery reserve.
+ rod(point(0,0,-.002),point(0,0,-.006),.03,.03,p.cut?rubber:color,p.cut?8:4,12);
+ for(let j=0;j<3;j++){
+  const x=(j-1)*.027,y=.064;
+  const lit=p.charge/shelterCapacity>.05+j*.29;
+  rod(point(x-.009,y,.009),point(x+.009,y,.009),.007,.007,lit?aqua:rubber,lit?4:8,6);
+ }
+}
+
+function drawShelterLamp(layout){
+ const {b,eave}=layout,y=eave+.15,level=actualLamp(b);
+ const top=[b.x,y+.12,b.z],bottom=[b.x,y,b.z];
+ const tint=level>.001?mul([1,.76,.39],.12+.88*level):[.18,.22,.23];
+ rod(bottom,top,.089,.068,tint,level>.001?4:8,10);
+}
+
 function fieldShelter(b,layout){
  const at=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]};
  const eave=layout.eave,ridge=eave+.55;
- if(b.foundation)drawFoundation(layout,at);
+ shelterPower(b);
+ rooftopSolar(layout,at);
+ if(b.foundation){drawFoundation(layout,at);drawPowerPad(layout)}
  if(b.foundation&&b.shutters)drawShutters(layout,at);
  if(b.bed)drawGarden(b,eave);
  if(b.kitchen)drawKitchen(b);
@@ -2848,7 +2985,11 @@ function fieldShelter(b,layout){
  }
  pipe(at(0,ridge,-2.14),at(0,ridge,2.14),.056,metal);
  pipe(at(0,ridge-.27,0),at(0,ridge,0),.021,metal);
- pipe(at(0,ridge-.4,0),at(0,ridge-.27,0),.089,[1,.76,.39],4);
+ pipe(at(0,ridge-.27,0),at(0,ridge-.21,0),.093,ceramic,8);
+ // A sealed battery and regulator package behind the crossmember.
+ rod(at(0,ridge-.14,1.38),at(0,ridge-.14,1.77),.126,.126,metal,0,8);
+ for(const v of [1.41,1.74])rod(at(0,ridge-.14,v-.018),at(0,ridge-.14,v+.018),.136,.136,ceramic,8,8);
+ pipe(at(0,ridge-.14,1.38),at(0,ridge-.13,0),.014,rubber,8);
 }
 
 function inventory(){
@@ -2884,7 +3025,10 @@ function inventory(){
     save();play();toast('Forro instalado • menor perda de calor');
    }).disabled=state.fiber<2||state.alloy<1;
   }
-  if(home&&!state.sailing){foundationMenu(home);shutterMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)}
+  if(home&&!state.sailing){
+   const p=shelterPower(home);
+   button('Energia do abrigo · '+Math.round(100*p.charge/shelterCapacity)+'%',()=>shelterPowerMenu(home));
+   foundationMenu(home);shutterMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)}
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -4049,7 +4193,7 @@ function portrait(rebuild=true,blinkOnly=false){
  const values={eye,right,forward,up:cross(right,forward),sun:unit([-.45,.6,.82]),foot:[0,-500,0]};
  for(const [name,v] of Object.entries(values))gl.uniform3fv(loc[name],v);
  gl.uniform1i(loc.zone,0);
- for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0}))gl.uniform1f(loc[name],v);
+ for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0,cabinLamp:0}))gl.uniform1f(loc[name],v);
  // Eyelids occupy the last fixed-size vertex range. Rotation needs only
  // new camera uniforms. A blink updates that range, never the whole suit.
  const look=state.look;
@@ -5572,6 +5716,11 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
    const tier=b.tier||0;
    const radius=hypot(beam[tier],lengthZ[tier]);
    if(inView(planes,b.x,1.12,b.z,.3,radius,2.6,radius))drawRaft(b);
+  }
+  for(const layout of cabins){
+   const {b,eave}=layout;
+   if(inView(planes,b.x,eave+.22,b.z,.18))drawShelterLamp(layout);
+   if(b.foundation&&inView(planes,...powerPadPoint(layout),.16))drawPowerPadLights(layout);
   }
   for(const layout of movingShutters){
    const {b,eave}=layout;
