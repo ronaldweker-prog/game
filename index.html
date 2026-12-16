@@ -136,7 +136,7 @@ precision highp float;
 precision highp int;
 in vec3 P,N,C;
 flat in int M;
-uniform vec3 eye,sun,forward,foot;
+uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform float time,light,storm,lamp;
 uniform int zone;
 uniform sampler2D noiseMap;
@@ -235,6 +235,10 @@ void main(){
    float contact=1.-smoothstep(.03,.55,length(shift));
    c*=1.-max(contact*.49,body*.42*light*(1.-storm));
   }
+  if(zone>0 && (M==1 || (zone==2 && M==0)) && abs(P.y-liaFoot.y)<.13){
+   vec2 shift=P.xz-liaFoot.xz;
+   c*=.45+.55*smoothstep(.08,.48,length(shift));
+  }
   if(M==9){
    float wrap=clamp((dot(n,sun)+.34)/1.34,0.,1.);
    c=C*(vec3(.52,.49,.51)+vec3(.72,.64,.57)*wrap);
@@ -271,6 +275,11 @@ void main(){
    float pool=pow(.5+.5*cos(P.z*1.17),4.)*smoothstep(.1,5.,abs(P.x));
    c*=vec3(.38,.62,.78)+vec3(.03,.55,.63)*pow(max(.0,1.-dist/14.),2.);
    c+=pool*vec3(.02,.33,.47);
+   // Warm capsule light on the face, fading into the blue cave ambience.
+   if(M==9 || M==12 || M==8){
+    float key=.23+.77*max(0.,dot(n,vec3(.71,.48,.51)));
+    c+=C*vec3(1.07,.72,.54)*key*(1.-smoothstep(.6,3.1,dist));
+   }
   }
   if(P.y<0. && zone==0){
    float ripple=abs(fb(uv*1.5+time*.29)-fb(uv*1.7-time*.21));
@@ -306,7 +315,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -333,7 +342,7 @@ function quad(a,b,c,d,col,m=0,n){
  tri(a,b,c,col,m,n);tri(a,c,d,col,m,n);
 }
 function buffer(){return {id:gl.createBuffer(),count:0}}
-const breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
+const liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
 function precipitation(){
  const oldSeed=seed;
  seed=4762;
@@ -692,6 +701,7 @@ function makeWorld(){
   }
   relay(0,-14,4.3);
  }
+ placeLia();
  spatialUpload();
  if(zone===0){
   for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
@@ -1162,6 +1172,7 @@ function nextStage(){
  if(state.stage===5||state.stage===7||state.stage===8){
   state.zone++;respawn();makeWorld();
  }
+ if(state.stage===6)placeLia();
  if(state.stage===7)state.hp=100;
  if(state.stage===8){state.clock=0;cooldown=0;delete state.hit;}
  if(state.zone!==0)state.sailing=false;
@@ -1265,6 +1276,7 @@ function interact(){
  let goal=target();
  if(motion.transfer||motion.task)return;
  if(!goal.ready){
+  if(facingLia())return talkToLia();
   const direct=stationTarget();
   if(direct)return beginTask(direct);
   const tap=facingPurifier();
@@ -1392,7 +1404,7 @@ function stationReady({home,part}){
  if(part==='purifier')return home.purifier?.clean>0;
  return !!home.kitchen&&cookingStatus(home.kitchen)==='Pronta';
 }
-function stationView(cam,point){
+function viewPoint(cam,point){
  const d=sub(point,cam.eye);
  return [cam.right,cam.up,cam.forward].map(v=>v[0]*d[0]+v[1]*d[1]+v[2]*d[2]);
 }
@@ -1404,7 +1416,7 @@ function stationTarget(){
  for(const item of stations){
   const {home,part,point}=item;
   if(!underRoof(home)||!stationReady(item))continue;
-  const [x,y,z]=stationView(cam,point);
+  const [x,y,z]=viewPoint(cam,point);
   if(z<.16||z>.97||hypot(x,y)>.42*z)continue;
   const side=state.collector?-1:x<-.05?-1:1;
   const reach=stationReach(point,side);
@@ -1445,7 +1457,7 @@ function advanceTask(dt,grounded){
  job.time+=dt;
  const {point,side,home,part}=job;
  if(!job.done){
-  const cam=camera(),[x,y,z]=stationView(cam,point);
+  const cam=camera(),[x,y,z]=viewPoint(cam,point);
   if(!grounded||!waterAccess(home)||home[part]!==job.source||!stationReady(job)||
      stationReach(point,side)>.795||z<.1||hypot(x,y)>z*.79||draft||
      cameraLimit(cam.eye,sub(point,cam.eye),job.source)<.99){
@@ -1487,7 +1499,7 @@ function useStationHand(cam,wrist,direction,job){
  const water=part==='purifier';
  const approach=smoothPart(time/.34),away=smoothPart((time-contact)/.39);
  const weight=approach*(1-away);
- const anchor=stationView(cam,point);
+ const anchor=viewPoint(cam,point);
  const carry=[side*.152,-.152,.37];
  const center=mix(carry,anchor,weight);
  center[1]+=.052*sin(PI*weight)-.41*smoothPart((time-contact-.34)/.25);
@@ -2703,6 +2715,7 @@ function update(dt){
  }
  motion.jumpHeld=!!key('Space');
  animateMotion(oldX,oldZ,ground,raft,dt);
+ liaGaze(dt);
  exhale(dt);
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
@@ -2735,7 +2748,7 @@ function hud(){
  const boat=nearRaft();
  const aboard=state.sailing;
  $('jump').hidden=aboard;
- const direct=!g.ready&&stationTarget();
+ const direct=!g.ready&&(facingLia()?{label:'Falar com Lia'}:stationTarget());
  const tap=!g.ready&&facingPurifier();
  const garden=!g.ready&&!tap&&facingGarden();
  const kitchen=!g.ready&&!tap&&!garden&&facingGarden('kitchen');
@@ -2808,8 +2821,8 @@ function kneeJoint(hip,ankle){
  return sub(mix(hip,ankle,.5),mul(bend,sqrt(max(.0004,.437**2-half**2))));
 }
 // Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
-function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false){
- const start=cursor,trim=suitColors[(state.look||basicLook).trim];
+function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim]){
+ const start=cursor;
  const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
  const fabric=neoprene;
  oval([0,0,.05],[.05,.032,.069],fabric,8,10);
@@ -3058,14 +3071,15 @@ function lips(skin){
  }
 }
 function face(look,close){
+ const detailed=close||look===liaLook;
  const skin=skinTones[look.skin],hair=hairColors[look.hair];
 
  rod([0,1.5,0],[0,1.64,.005],.06,.053,mul(skin,.81),9,close?24:12);
- for(const [p,normal,tone] of headSurface(close?72:24))point(p,normal,tone?mul(skin,tone):skin,9);
- if(close)lips(skin);
+ for(const [p,normal,tone] of headSurface(close?72:detailed?36:24))point(p,normal,tone?mul(skin,tone):skin,9);
+ if(detailed)lips(skin);
  for(const sign of [-1,1]){
   oval([sign*.086,1.64,.006],[.012,.027,.016],skin,9,10);
-  if(close){
+  if(detailed){
    oval([sign*.09,1.643,.016],[.006,.016,.005],mul(skin,.62),9,8);
    oval([sign*.087,1.632,.019],[.005,.007,.004],skin,9,8);
 
@@ -3147,8 +3161,7 @@ function suitHarness(trim,close){
  rod([0,1.522,.016],[0,1.547,.016],.093,.074,rubber,8,close?24:12);
  rod([0,1.54,.016],[0,1.556,.012],.077,.068,neoprene,8,close?24:12);
 }
-function suit(sealed,close=false){
- const look=state.look||basicLook;
+function suit(sealed,close=false,look=state.look||basicLook){
  const copper=suitColors[look.trim];
  profile([
   [.87,.12,.085,0,rubber],[.94,.176,.12,0,neoprene],[1.03,.163,.11,0,neoprene],
@@ -3289,7 +3302,7 @@ function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
   const hand=mix(unit(sub(wrist,elbow)),[-sin(inward),.14,cos(inward)],grip);
-  glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close);
+  glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close,copper);
 }
 function diver(){
  const s=state,m=motion;
@@ -3553,8 +3566,123 @@ function firstPersonHands(){
  }
  for(let i=start+9;i<cursor;i+=10)vertices[i]+=16;
 }
+// Lia exists only after the rescue. Rebuild her from campaign progress so
+// older saves don't need to serialize poses, buffers or obstacle handles.
+const liaLook={skin:2,hair:1,style:2,trim:2,eyes:3};
+let lia=null;
+function placeLia(){
+ lia=null;
+ if(!state.zone||state.stage<6)return;
+ const cave=state.zone===1,x=cave?-2.3:3,z=cave?4:2,y=floorAt(x,z);
+ lia={x,y,z,yaw:cave?PI-.52:PI+.44,turn:0,pitch:0,greet:0};
+ block(x,z,.32,y-.16,y+1.8);
+}
+function facingLia(){
+ if(!lia||state.sailing||motion.transfer||swimming)return false;
+ const [x,y,z]=viewPoint(camera(),[lia.x,lia.y+1.47,lia.z]);
+ return z>.2&&z<2.7&&abs(x)<.32+z*.27&&abs(y)<.38+z*.27;
+}
+function talkToLia(){
+ const lines=[
+  'Ainda sinto o chão da cápsula vibrar. Use a chave no anel do outro lado da câmara.',
+  'Gravei a sequência na pulseira. Céu, mar, gelo, céu. Repita na antena polar.',
+  'Veja como o anel muda entre os pulsos. Vamos até lá juntos.',
+  'Não sei qual memória eu escolheria. Só sei que agora temos tempo para decidir.'
+ ];
+ lia.greet=1;
+ toast('Lia • '+lines[state.stage-6]);toastTimer=t+6;
+}
+function liaGaze(dt){
+ if(!lia)return;
+ const {x,y,z,yaw}=lia;
+ const dx=state.x-x,dz=state.z-z,r=hypot(dx,dz);
+ const front=dx*sin(yaw)-dz*cos(yaw),across=dx*cos(yaw)+dz*sin(yaw);
+ const attention=smoothPart((7-r)/3)*smoothPart((front+.12)/.6);
+ const angle=clamp(atan2(across,front),-.83,.83);
+ const pitch=atan2(state.y-.395*motion.crouch-y-1.66,max(.3,r));
+ lia.turn=approach(lia.turn,attention*angle,6,dt);
+ lia.pitch=approach(lia.pitch,attention*clamp(pitch,-.46,.32),7,dt);
+ lia.greet=max(0,lia.greet-dt*.34);
+}
+function readWatch(){
+ return smoothPart((filmTime-.75)/1.1)*(1-smoothPart((filmTime-3.1)/1.2));
+}
+// Local +Z is the front of the suit, as for the player. Keep the boots
+// fixed on the terrain while the upper body breathes and the head turns.
+function drawLia(cam=camera()){
+ const {x,y,z,yaw}=lia,cy=cos(yaw),sy=sin(yaw);
+ const rescue=mode==='film'&&state.stage===6;
+ const ray=sub([x,y+1,z],cam.eye),start=cursor;
+ const sealed=state.zone===3,trim=suitColors[liaLook.trim];
+ const breath=.006*sin(2.46*t),nod=sin(PI*lia.greet);
+ const check=rescue?readWatch():nod**2;
+ const offer=rescue?smoothPart((filmTime-4.1)/1.45)*(1-smoothPart((filmTime-7.6)/1.4)):0;
+ const pitch=rescue?-.4*(1-smoothPart(filmTime/1.1))-.51*check-.12*offer:lia.pitch-.19*check;
+ const turn=rescue?atan2(-ray[2]*sy-ray[0]*cy,ray[2]*cy-ray[0]*sy)*(1-check)-.16*check:lia.turn;
+ for(const side of [-1,1]){
+  const u=side*.131,v=side*.067;
+  const fx=x+cy*u+sy*v,fz=z+sy*u-cy*v;
+  const slope=solePitch(fx,fz,yaw,1);
+  drawLeg([side*.098,.967,0],[u,floorAt(fx,fz)-y+.103/cos(slope),v],slope,trim,0);
+ }
+ const upper=cursor;
+ if(!lia.torso||upper+lia.torso.length>vertices.length){
+  lia.head=suit(sealed,false,liaLook)-upper;
+  lia.torso=vertices.slice(upper,cursor);
+ }else{vertices.set(lia.torso,cursor);cursor+=lia.torso.length}
+ if(!sealed){
+  const blink=clamp(abs((t%4.17)-2.8)*13,.06,1)*(rescue?smoothPart((filmTime-.12)/.57):1);
+  for(const side of [-1,1])eyelids(side,skinTones[liaLook.skin],liaLook,max(.015,blink));
+ }
+ const head=upper+lia.head;
+ tiltMesh(head,[0,1.56,0],sealed?clamp(pitch,-.17,.17):pitch);
+ const a=turn*(sealed?.48:1),c=cos(a),s=sin(a);
+ for(let i=head;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
+  const u=vertices[k],v=vertices[k+2];
+  vertices[k]=c*u+s*v;vertices[k+2]=c*v-s*u;
+ }
+ for(const side of [-1,1]){
+  const shoulder=[side*.224,1.41,0];
+  const rest=[side*.274,.875,.104+.02*sin(t*1.63+side)];
+  const goal=side<0?mix(rest,[-.03,1.31,.364],check):mix(rest,[.153,1.305,.54],offer);
+  const {elbow,wrist}=solveArm(side,shoulder,goal);
+  drawArm(side,shoulder,elbow,wrist,trim,side<0?check:offer,.42+.57*offer,false,side<0?-1.12*check:.32*offer);
+  if(side<0){
+   const p=add(mix(elbow,wrist,.81),[-.045*(1-check),.052*check,.02]);
+   const axis=unit([check-1,check,.25]);
+   rod(sub(p,mul(axis,.02)),p,.045,.041,metal,8,10);
+   rod(p,add(p,mul(axis,.004)),.037,.035,aqua,4,10);
+  }else if(offer>.2){
+   const grip=add(wrist,[-.034,-.021,.105]);
+   const length=.124*smoothPart((offer-.2)/.68);
+   const tip=add(grip,[0,length,0]);
+   rod(grip,tip,.016,.016,amber,4,8);
+   rod(add(tip,[-.037,0,0]),add(tip,[.037,0,0]),.014,.014,ceramic,8,8);
+   oval(tip,[.017,.016,.019],aqua,4,8);
+  }
+ }
+ for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
+  const u=vertices[k],v=vertices[k+2];
+  vertices[k]=cy*u+sy*v+(k===i?x:0);
+  vertices[k+2]=sy*u-cy*v+(k===i?z:0);
+  if(k===i)vertices[k+1]+=y+(i>=upper?breath:0);
+ }
+}
+// Run before other actors so a distant pose can be uploaded once per zone.
+// Use a small margin at the frustum edges for the hands and feet.
+function updateLiaMesh(){
+ const cam=camera(),[u,v,d]=viewPoint(cam,[lia.x,lia.y+1,lia.z]);
+ const h=1/(innerWidth<innerHeight?1.03:1.34),w=h*canvas.width/canvas.height;
+ lia.distant=false;
+ if(d< -1||abs(u)>w*d+1.5||abs(v)>h*d+1.5)return;
+ lia.distant=hypot(u,v,d)>9;
+ if(lia.distant&&lia.uploaded)return;
+ drawLia(cam);
+ if(lia.distant){upload(liaBatch);lia.uploaded=true}
+}
 function actors(){
  const s=state;
+ if(lia)updateLiaMesh();
  if(s.zone===0){
   for(let i=0;i<resources.length;i++){
    if(s.loot.includes(i))continue;
@@ -3578,22 +3706,6 @@ function actors(){
   manta(0,8+sin(t*.67),-19,3.9);
   hoop(0,1.82,-14,pulse(),.11,amber,4,false);
  }else if(s.zone===2)manta(15*sin(t*.42),7,-16,2);
- if(s.zone>0&&s.stage>=6){
-  const x=s.zone===1?-2.3:3,z=s.zone===1?4:2,y=height(x,z);
-  const joint=[x,y+.88,z];
-  oval([x,y+1.58,z],[.19,.235,.21],[.64,.39,.26]);
-  oval([x,y+1.69,z-.045],[.206,.18,.21],[.09,.05,.045]);
-  rod(joint,[x,y+1.39,z],.185,.256,[.1,.46,.52]);
-  for(const side of [-1,1]){
-   const shoulder=[x+.24*side,y+1.35,z];
-   const elbow=[x+.32*side,y+1.02,z];
-   rod(shoulder,elbow,.09,.072,porcelain);
-   rod(elbow,[x+.29*side,y+.82,z+.22],.079,.063,metal);
-   rod([x+.11*side,y+.93,z],[x+.15*side,y,z],.12,.073,metal);
-   oval([x+.06*side,y+1.6,z+.2],[.022,.018,.014],metal,0,6);
-  }
-  rod([x-.18,y+1.24,z+.19],[x+.18,y+1.24,z+.19],.025,.025,aqua,4);
- }
  if(s.zone===0&&s.ending===1){
   for(let i=0;i<160;i++){
    let x=-26+sin(i*67)*15,z=16+cos(i*41)*14;
@@ -3648,7 +3760,10 @@ function camera(dt=0){
  if(mode==='home'||mode==='film'){
   let target,angle=filmTime*.21;
   if(mode==='film'&&s.stage===6){
-   eye=[1.2+sin(angle),2,8];target=[-2.3,1.45,4];
+   const dolly=smoothPart((filmTime-1.6)/5.6);
+   const watch=readWatch(),radius=.51+.52*dolly+.28*watch,arc=.35+.42*dolly;
+   eye=[-2.3+radius*sin(arc),floorAt(-2.3,4)+1.648-.14*dolly,4+radius*cos(arc)];
+   target=[-2.3,floorAt(-2.3,4)+1.59-.18*dolly-.18*watch,4];
   }else if(mode==='home'||s.ending>=0){
    eye=[-22+sin(t*.11)*3,8+sin(t*.17),28];
    target=[-8,3,0];
@@ -3742,6 +3857,7 @@ function frame(now){
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera(dt);
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
+ gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
  gl.uniform3fv(loc.foot,mode==='game'&&!swimming?[state.x,state.y-1.68,state.z]:[0,-500,0]);
  const phase=TAU*(state.calendar/secondsPerDay-.25);
  const sun=unit([cos(phase),.82*sin(phase),-.62*sin(phase)]);
@@ -3759,6 +3875,7 @@ function frame(now){
  if(now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
   actors();nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
  }
+ if(lia?.distant)draw(liaBatch);
  draw(moving);
  if(ocean.count){gl.enable(gl.BLEND);draw(ocean);gl.disable(gl.BLEND)}
  drawBreath();

@@ -110,6 +110,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Em primeira pessoa, mirar de perto e usar E ou o botão de ação permite colher frutos, retirar a ração da bandeja e encher o cantil na torneira interna. A mão esquerda trabalha quando o coletor ocupa a direita. Os menus do PAC continuam disponíveis. O inventário só muda no contato ou ao concluir o enchimento.
 - `node tests/abrigo.cjs` verifica as três ações, interrupção por giro, obstáculo e menu, duplo comando, reconstrução da horta durante o gesto e recarga do save. Passaram também as simulações locais de campanha, frota, provisões, braços e personalização. Conferidas cenas em OpenGL ES por software. Ainda falta avaliar a precisão dos dedos e o desempenho em aparelhos reais.
 
+### Lia e a cena do resgate
+
+- Lia usa traje articulado próprio e capacete no Ártico. Os pés acompanham o terreno. Ela respira, pisca, olha para quem se aproxima e dá pistas por texto com E ou toque. No resgate, abre os olhos, confere a pulseira e oferece a chave. A câmera acompanha os gestos. A pose distante fica em um buffer estático por zona.
+- `node tests/lia.cjs` cobre resgate, enquadramento, recarga, interação, colisão, postura e descarte fora da câmera. `node tests/abrigo.cjs` e as simulações locais de campanha, frota e personagem passaram. Cenas conferidas em OpenGL ES por software. Lia ainda permanece em um ponto por ambiente. Faltam deslocamento autônomo, voz, sincronização labial e validação em hardware real.
+
 ## Próximas lacunas
 
-Priorizar personagens de outros biomas, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar movimentação dos NPCs, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

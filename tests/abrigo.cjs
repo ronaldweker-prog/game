@@ -1,45 +1,5 @@
-// Run from the repository with node tests/abrigo.cjs. Exercise the actual
-// inline game script with in-memory storage, DOM and audio/WebGL substitutes.
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-const script = html.split('<script>')[1].split('</script>')[0];
-const noop = () => {};
-const gl = new Proxy({
- createBuffer: () => ({}), getShaderParameter: () => true, getProgramParameter: () => true,
- bufferData: (_,data) => assert.ok(data.every(Number.isFinite))
-}, {get: (o,k) => o[k] ?? noop});
-const elements = {}, buttons = [], storage = {};
-function element(){
- return {
-  style: {setProperty: noop}, classList: {toggle: noop},
-  appendChild: b => buttons.push(b), insertAdjacentHTML: noop,
-  getContext: () => gl, setPointerCapture: noop
- };
-}
-const hits = [];
-const sound = {
- sampleRate: 44100, state: 'running',
- createBuffer: (_,size) => {
-  const samples = new Float32Array(size);
-  return {getChannelData: () => samples};
- },
- createGain: () => ({gain: {},connect: noop}),
- createStereoPanner: () => ({pan: {},connect: noop}),
- createBufferSource: () => ({
-  playbackRate: {}, connect: noop, start(){ hits.push(this.buffer) }
- })
-};
-const ctx = vm.createContext({
- assert, hits, sound, buttons, innerWidth: 960, innerHeight: 540,
- matchMedia: () => ({matches:true}),requestAnimationFrame: noop,
- document: {createElement: element,getElementById: id => elements[id] ??= element()},
- localStorage: {getItem: k => storage[k], setItem: (k,v) => storage[k]=v}
-});
-ctx.window=ctx;
-vm.runInContext(script,ctx);
-vm.runInContext(`
+// node tests/abrigo.cjs
+require('./jogo.cjs')(`
 const buttonFor=label=>buttons.findLast(b=>b.textContent.startsWith(label));
 state=fresh();state.stage=4;state.fiber=5;state.alloy=4;respawn();play();
 inventory();buttonFor('Abrigo •').onclick();
@@ -181,5 +141,5 @@ assert.equal(state.flasks,1);assert.equal(state.builds[0].purifier.clean,1);
 assert.equal(state.rations,1);assert.equal(state.builds[0].bed.growth,0);
 assert.ok(!stations.some(i=>i.part!=='purifier'));
 assert.ok(!('task' in state));aimAt('purifier',.25,-.48);
-`,ctx);
+`);
 console.log('Abrigo, escadas, bancadas, câmera, controles, áudio e persistência OK');
