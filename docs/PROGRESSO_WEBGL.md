@@ -80,6 +80,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - A entrada na água conserva o arco do salto e amortece a queda. Ritmo e amplitude das braçadas respondem à velocidade horizontal e vertical. A expiração libera até 12 bolhas por ciclo, que sobem no mundo sem acompanhar o giro da câmera.
 - Simulação local com DOM substituído verificou entrada na água a 60 Hz, transição repouso/nado vertical, giro entre atualizações da malha, persistência do balanço zero e regressões de campanha, pés, frota e abrigo. Shaders compilados e cenas de corrida, repouso, mergulho e leme renderizadas em OpenGL ES. Pendem navegador real, multitoque e custo no POCO, especialmente durante o mergulho.
 
+### Tripulante e personalização
+
+- Rosto com anatomia revisada, pálpebras, íris em quatro cores e três penteados. Giro de 360° por arraste, setas ou botões. Enquadramentos de rosto, traje e corpo inteiro usam o mesmo modelo articulado da partida com mais detalhes.
+- Em terceira pessoa, a cabeça acompanha a inclinação do olhar, o agachamento e o mergulho, com amplitude menor de capacete. Ajustados joelhos em repouso, ombreiras, alças, botas e posição das mãos. Reuso da malha do torso entre poses. O piscar no editor atualiza somente a faixa das pálpebras.
+- Verificação local com DOM simulado cobriu save sem cor dos olhos, persistência, dois ponteiros, teclado, troca de enquadramento, integridade do cache e regressões de campanha, locomoção, frota e sobrevivência. Renderizações em OpenGL ES de dez vistas do editor e quatro cenas em primeira pessoa. Visual ainda estilizado. Faltam navegador real, medição no POCO e revisão das articulações em movimento.
+
 ## Próximas lacunas
 
 Priorizar apoio em escadas, mãos durante interações, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
