@@ -51,6 +51,9 @@ state.x=home.x;state.z=home.z;state.y=floorAt(home.x,home.z)+1.68;
 assert.equal(deckAt(home.x,home.z),-Infinity);
 inventory();const build=buttonFor('Piso com');
 assert.ok(!build.disabled);
+[state.x,state.z]=sitePoint(home,.79,1.5);
+build.onclick();assert.equal(state.fiber,3);assert.ok(!home.foundation);
+state.x=home.x;state.z=home.z;inventory();
 build.onclick();build.onclick();
 assert.equal(state.fiber,2);assert.equal(state.alloy,2);
 const stored=read('renascer.coral1');
@@ -103,6 +106,23 @@ assert.equal(silent,hits.length);
 assert.ok(cameraLimit([state.x,state.y,state.z],[0,3,0])<.4);
 stand(1.9,0,-PI/2);keys.add('KeyW');update(.4);
 assert.ok(hypot(state.x-home.x,state.z-home.z)>=1.66);
+for(const end of [-1,1])for(const face of [-1,1])for(const side of [-1,1]){
+ stand(.414*side*face,1.595*end,face>0?0:PI);
+ state.pitch=-.98;update(.35);
+ assert.equal(motion.hold?.side,side);
+ assert.equal(motion.grasp,1);
+ const rail=motion.hold.rail,hit=motion.hold.point;
+ assert.ok(hypot(...cross(sub(hit,rail.start),rail.axis))<.00001);
+ cursor=0;firstPersonHands();assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
+ state.yaw+=PI/2;update(.24);assert.equal(motion.hold,null);
+}
+stand(.41,1.49);state.collector=true;update(.32);assert.equal(motion.hold,null);
+state.collector=false;update(.35);assert.equal(motion.grasp,1);
+rebuildShelters();update(.02);assert.equal(motion.grasp,1);
+keys.add('KeyD');update(.6);
+const local=(state.x-home.x)*cos(home.heading)+(state.z-home.z)*sin(home.heading);
+assert.ok(local>.46&&local<.55);
+keys.clear();keys.add('Space');update(.22);assert.equal(motion.hold,null);
 stand(0,0);audio=null;
 for(const part of ['horta','cozinha']){
  inventory();buttonFor('Encaixar '+part).onclick();assert.equal(locateSite().reason,'');finishSite(true);

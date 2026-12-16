@@ -1751,7 +1751,12 @@ function foundationMenu(home){
  const {valid}=planCabin(home);
  const build=button(valid?'Piso com escadas • 1 fibra + 1 liga':'Piso indisponível • desnível excessivo',()=>{
   if(!waterAccess(home)||home.foundation||state.fiber<1||state.alloy<1||!planCabin(home).valid)return;
-  home.foundation=true;state.fiber--;state.alloy--;
+  const dx=state.x-home.x,dz=state.z-home.z;
+  const {c,s}=planCabin(home);
+  if(abs(dx*s-dz*c)>.82&&abs(abs(dx*c+dz*s)-.793)<.29){
+   play();toast('Afaste-se do corrimão e instale o piso no centro do abrigo');return;
+  }
+  home.foundation=true;state.fiber--;state.alloy--;registerRails(home);
   rebuildShelters();
   state.y=max(state.y,supportAt(state.x,state.z)+1.68);
   resetMotion();velocity=0;nextAnimation=0;save();play();
@@ -1759,7 +1764,94 @@ function foundationMenu(home){
  });
  build.disabled=!valid||state.fiber<1||state.alloy<1||!!motion.transfer;
 }
+// Rail endpoints drive both the visible tube and hand placement. Use a
+// single straight grip even when the lowest tread meets sloping terrain.
+function stairRails({b,top,steps,c,s}){
+ const rails=[];
+ for(const sign of [-1,1])for(const edge of [-1,1]){
+  const rise=steps[sign<0?0:1];
+  const mount=(d,h)=>{
+   const [x,z]=sitePoint(b,edge*.793,sign*d);
+   const base=max(h,floorAt(x,z));
+   return [x,base,z];
+  };
+  const a=mount(1.115,top-rise),z=mount(2.052,top-4*rise);
+  const start=add(a,[0,1.053,0]),end=add(z,[0,.961,0]);
+  rails.push({home:b,a,z,start,end,edge,sign,out:[edge*c,0,edge*s],axis:unit(sub(end,start))});
+ }
+ return rails;
+}
+function drawRail({a,z,start,end}){
+ for(const [base,tip] of [[a,start],[z,end]]){
+  rod(add(base,[0,-.07,0]),tip,.035,.026,metal,0,8);
+  rod(base,add(base,[0,.088,0]),.053,.05,ceramic,8,8);
+  rod(add(tip,[0,-.09,0]),tip,.036,.033,amber,8,8);
+  rod(add(tip,[0,-.122,0]),add(tip,[0,-.092,0]),.032,.032,aqua,4,8);
+ }
+ rod(start,end,.03,.03,rubber,8,10);
+ for(const t of [0,.91])rod(mix(start,end,t),mix(start,end,t+.09),.033,.033,ceramic,8,10);
+ rod(mix(a,start,.33),mix(z,end,.33),.018,.018,metal,0,6);
+}
+function registerRails(home){
+ for(const rail of stairRails(planCabin(home))){
+  for(let j=0;j<=6;j++){
+   const [x,y,z]=mix(rail.a,rail.z,j/6);
+   const cap=mix(rail.start,rail.end,j/6);
+   block(x,z,.041,y-.14,cap[1]+.035);
+  }
+ }
+}
+function railContact(dt,grounded){
+ const m=motion;
+ let next=null;
+ if(grounded&&state.zone===0&&m.crouch<.48&&!m.transfer&&!draft){
+  for(const {b,c,s,rails} of cabins){
+   if(!rails)continue;
+   const dx=state.x-b.x,dz=state.z-b.z;
+   const u=c*dx+s*dz,v=c*dz-s*dx;
+   if(abs(u)<.224||abs(u)>.58||abs(v)<.84||abs(v)>2.22)continue;
+   const facing=cos(state.yaw-(b.heading||0));
+   if(abs(facing)<.81)continue;
+   const side=u*facing>0?1:-1;
+   if(side>0&&(state.collector||m.meal||m.reach))continue;
+   const rail=rails.find(r=>r.sign*v>0&&r.edge*u>0);
+   const lead=v*facing>0 ? .21 : .14;
+   const along=clamp((abs(v-lead*facing)-1.115)/.937,.11,.89);
+   const point=mix(rail.start,rail.end,along);
+   const shoulder=[state.x+.224*side*cos(state.yaw),state.y+m.stepOffset-.27,state.z+.224*side*sin(state.yaw)];
+   const wrist=add(sub(point,mul(rail.out,.091)),[0,.055,0]);
+   if(hypot(...sub(wrist,shoulder))>.575)continue;
+   next={rail,side,point,tangent:mul(rail.axis,side*rail.sign*Math.sign(facing))};
+   break;
+  }
+ }
+ // Crop and water updates can replace the geometry during a step.
+ const previous=m.hold?.rail;
+ if(next&&(!previous||(previous.home===next.rail.home&&previous.sign===next.rail.sign&&
+                     previous.edge===next.rail.edge&&m.hold.side===next.side))){
+  m.hold=next;m.grasp=min(1,m.grasp+dt*6);
+ }else{
+  m.grasp=max(0,m.grasp-dt*9);
+  if(!m.grasp)m.hold=null;
+ }
+}
+function restOnRail(cam,wrist,direction,curl){
+ const {point,rail,tangent}=motion.hold;
+ const project=vector=>[cam.right,cam.up,cam.forward].map(axis=>
+  axis[0]*vector[0]+axis[1]*vector[1]+axis[2]*vector[2]);
+ const center=project(sub(point,cam.eye));
+ const k=motion.grasp*clamp((center[2]-.055)*7,0,1);
+ const weight=k*k*(3-2*k);
+ const across=project(tangent),out=project(rail.out);
+ const normal=unit(cross(out,across));
+ const target=add(sub(center,mul(out,.091)),mul(normal,.055));
+ const palm=mix(wrist,target,weight);
+ palm[1]+=.065*sin(PI*weight);
+ wrist.splice(0,3,...palm);
+ return [mix(direction,out,weight),mix([1,0,0],across,weight),curl+(1.21-curl)*weight];
+}
 function drawFoundation(layout,at){
+ for(const rail of layout.rails)drawRail(rail);
  const {top,steps,b,c,s}=layout;
  const up=[0,1,0],side=[c,0,s],forward=[-s,0,c];
  const plank=(u,v,w,d,y,h,col)=>{
@@ -1820,6 +1912,7 @@ function drawFoundation(layout,at){
  }
 }
 function registerPosts(b){
+ if(b.foundation)registerRails(b);
  if(b.bed)moduleSupports(b,b.bed);
  if(b.kitchen)moduleSupports(b,b.kitchen);
  for(const u of [-1.65,1.65])for(const v of [-1.9,1.9]){
@@ -1832,6 +1925,7 @@ function rebuildShelters(){
  cabins.length=0;
  if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo'){
   const layout=planCabin(b);
+  if(b.foundation)layout.rails=stairRails(layout);
   cabins.push(layout);fieldShelter(b,layout);
  }
  spatialUpload(shelters);
@@ -2213,7 +2307,7 @@ const pulse=()=>((state.clock%6)/6)*32;
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{stepOffset:0,stairs:0,quiet:0,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{stepOffset:0,stairs:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -2358,6 +2452,7 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
  const effort=swimming?clamp(hypot(speed,m.vertical)/3.45,0,1):0;
  m.effort=approach(m.effort,effort,5,dt);
  stepContacts(dx,dz,speed,dt,stepping);
+ railContact(dt,stepping);
  if(swimming)m.stroke=(m.stroke+dt*(1.25+4.55*m.effort))%TAU;
  if(distance>.0001){
   m.front=approach(m.front,(sin(s.yaw)*dx-cos(s.yaw)*dz)/distance,14,dt);
@@ -3285,6 +3380,15 @@ function firstPersonHands(){
   const eating=side>0&&m.meal&&!swimming;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0)gatherPose(wrist,cam,reach);
+  const rest=(.42+.32*m.run)*(1-m.dive)+.09;
+  const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
+  const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
+  const sweep=m.dive*(.12+.33*m.effort);
+  let direction=[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1];
+  let across=[1,0,0],bend=eating?1.08:gripping?1.3:curl;
+  if(m.hold?.side===side&&!(side>0&&(gripping||m.meal||m.reach))){
+   [direction,across,bend]=restOnRail(cam,wrist,direction,curl);
+  }
   const axis=unit(sub(wrist,sleeve));
   const arm=sub(wrist,mul(axis,.268));
   limb(arm,wrist,.064,.041);
@@ -3292,11 +3396,7 @@ function firstPersonHands(){
    oval(arm,[.059,.063,.061],rubber,8,8);
    limb([side*.325,-.39,.01],arm,.078,.057);
   }
-  const rest=(.42+.32*m.run)*(1-m.dive)+.09;
-  const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
-  const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
-  const sweep=m.dive*(.12+.33*m.effort);
-  glove(wrist,[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1],side,eating?1.08:gripping?1.3:curl,[1,0,0],true);
+  glove(wrist,direction,side,bend,across,true);
   if(side<0)wristPAC(arm,wrist);
  }
  for(let i=start+9;i<cursor;i+=10)vertices[i]+=16;
