@@ -2277,7 +2277,7 @@ function railContact(dt,grounded){
   if(!m.grasp)m.hold=null;
  }
 }
-function restOnRail(cam,wrist,direction,curl){
+function restOnRail(cam,wrist,direction,curl,initial=[1,0,0]){
  const {point,rail,tangent}=motion.hold;
  const project=vector=>[cam.right,cam.up,cam.forward].map(axis=>
   axis[0]*vector[0]+axis[1]*vector[1]+axis[2]*vector[2]);
@@ -2290,7 +2290,7 @@ function restOnRail(cam,wrist,direction,curl){
  const palm=mix(wrist,target,weight);
  palm[1]+=.065*sin(PI*weight);
  wrist.splice(0,3,...palm);
- return [mix(direction,out,weight),mix([1,0,0],across,weight),curl+(1.21-curl)*weight];
+ return [mix(direction,out,weight),mix(initial,across,weight),curl+(1.21-curl)*weight];
 }
 function drawFoundation(layout,at){
  for(const rail of layout.rails)drawRail(rail);
@@ -3383,39 +3383,116 @@ function kneeJoint(hip,ankle,outward=0){
  const half=hypot(...sub(ankle,hip))*.5;
  return sub(mix(hip,ankle,.5),mul(bend,sqrt(max(.0004,.437**2-half**2))));
 }
+// Sweep elliptical sections through the bend bisectors. Shared normals
+// soften the joints while adjacent panels keep their material boundaries.
+const sleeveRings=[[],[]];
+const sleeveCircle={};
+function suitSweep(path,widths,depths,colors,across,sides=8){
+ const circle=sleeveCircle[sides]??=Array.from({length:sides},(_,j)=>[cos(j*TAU/sides),sin(j*TAU/sides)]);
+ let last;
+ const end=path.length-1;
+ for(let i=0;i<=end;i++){
+  const forward=unit(sub(path[min(end,i+1)],path[max(0,i-1)]));
+  const up=unit(cross(forward,across)),right=cross(up,forward);
+  const slope=(widths[max(0,i-1)]-widths[min(end,i+1)])/
+    max(.001,hypot(...sub(path[min(end,i+1)],path[max(0,i-1)])));
+  // point() copies into the vertex buffer immediately. Reuse two rings
+  // instead of allocating a new mesh for each finger on every frame.
+  const ring=sleeveRings[i%2];
+  for(let j=0;j<sides;j++){
+   const [x,y]=circle[j],h=y*widths[i]/depths[i];
+   const [p,n]=ring[j]??=[[0,0,0],[0,0,0]];
+   const scale=1/sqrt(slope*slope+x*x+h*h);
+   for(let k=0;k<3;k++){
+    p[k]=path[i][k]+right[k]*x*widths[i]+up[k]*y*depths[i];
+    n[k]=(forward[k]*slope+right[k]*x+up[k]*h)*scale;
+   }
+  }
+  if(last)for(let j=0;j<sides;j++){
+   const k=(j+1)%sides,c=colors[i-1];
+   const a=last[j],b=last[k],d=ring[j],e=ring[k];
+   point(a[0],a[1],c,8);point(b[0],b[1],c,8);point(d[0],d[1],c,8);
+   point(d[0],d[1],c,8);point(b[0],b[1],c,8);point(e[0],e[1],c,8);
+   if(i===end)tri(path[i],d[0],e[0],c,8,forward);
+  }
+  last=ring;
+ }
+}
+const slate=[.146,.232,.284],graphite=[.078,.121,.155];
+function fieldSleeve(a,b,side){
+ const axis=unit(sub(b,a)),right=unit(cross(abs(axis[1])>.95?[0,0,1]:[0,1,0],axis));
+ const top=cross(axis,right),trim=suitColors[(state.look||basicLook).trim];
+ const path=[0,.19,.35,.39,.43,.58,.69,.74,.86,1].map(t=>mix(a,b,t));
+ suitSweep(path,[.055,.064,.063,.062,.061,.056,.054,.052,.048,.039],
+  [.052,.059,.057,.056,.055,.051,.048,.046,.043,.034],
+  [neoprene,graphite,ceramic,trim,neoprene,graphite,rubber,slate,rubber],right,12);
+ // Twin raised seams flank the flexible wrist panel.
+ for(const sign of [-1,1]){
+  const edge=(f,w,h)=>add(mix(a,b,f),add(mul(right,sign*w),mul(top,h)));
+  rod(edge(.445,.029,.048),edge(.69,.021,.045),.0024,.0018,slate,8,5,false);
+  if(side>0)rod(edge(.73,.036,.033),edge(.84,.029,.035),.003,.002,trim,8,5,false);
+ }
+}
+function paddedDigit(a,b,c,d,r,axis){
+ const tip=unit(sub(d,c));
+ const path=[a,mix(a,b,.76),b,c,d,add(d,mul(tip,r*.67))];
+ const radii=[1,.94,1.02,.89,.77,.36].map(v=>v*r);
+ suitSweep(path,radii,radii,[neoprene,graphite,rubber,neoprene,rubber],axis,6);
+}
 // Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
 function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim]){
  const start=cursor;
  const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
  const fabric=neoprene;
- oval([0,0,.05],[.05,.032,.069],fabric,8,10);
- rod([0,0,-.021],[0,0,.018],.042,.039,rubber,8,8);
- rod([0,0,-.014],[0,0,-.008],.043,.043,trim,8,8);
  if(detail){
-  oval([0,.024,.054],[.038,.009,.031],metal,8,8);
-  for(let sign of [-1,1])rod([sign*.027,.029,.036],[sign*.012,.034,.058],.002,.002,trim,8,5);
+  suitSweep([[0,0,-.01],[0,0,.023],[-side*.003,0,.056],[0,.002,.082],[0,.002,.096]],
+   [.036,.042,.048,.046,.039],[.029,.031,.028,.021,.015],
+   [rubber,fabric,fabric,graphite],[1,0,0],12);
+  oval([-side*.026,-.014,.042],[.024,.021,.039],fabric,8,8);
+ }else oval([0,0,.05],[.05,.032,.069],fabric,8,10);
+ rod([0,0,-.021],[0,0,.018],.042,.039,rubber,8,8,false);
+ rod([0,0,-.014],[0,0,-.008],.043,.043,trim,8,8,false);
+ if(detail){
+  oval([0,.024,.054],[.038,.009,.031],slate,8,8);
+  for(let sign of [-1,1])rod([sign*.027,.029,.036],[sign*.012,.034,.058],.002,.002,trim,8,5,false);
  }
  for(let i=0;i<4;i++){
   const x=side*(i-1.5)*.021;
   const size=[.084,.093,.086,.07][i],bend=curl*(.93+.055*i);
   let a=[x,.002,.091-.004*abs(i-1)];
-  if(detail)oval([x,.017,a[2]],[.011,.009,.014],metal,8,6);
+  const joints=detail?[a]:null;
+  if(detail){
+   a[1]+=.003-.0016*(i-1)**2;
+   a[2]-=i===3?.005:0;
+   oval([x,.016,a[2]-.006],[.009,.007,.015],graphite,8,6);
+  }
   for(let j=0;j<3;j++){
    const angle=bend*[.34,1.38,2.15][j]-.08;
    const l=size*[.46,.32,.22][j];
    const b=add(a,[x*.115*(1-curl),-l*sin(angle),l*cos(angle)]);
    const radius=.012-j*.0012-(i===3?.001:0);
-   rod(a,b,radius,radius-.0008,j===1?fabric:rubber,8,detail?7:5);
-   if(detail&&j===2)oval(b,[.008,.009,.009],rubber,8,6);
+   if(detail)joints.push(b);
+   else rod(a,b,radius,radius-.0008,j===1?fabric:rubber,8,5);
    a=b;
   }
+  if(detail)paddedDigit(...joints,[.0114,.0118,.011,.0097][i],[1,0,0]);
  }
  const thumb=[-side*.034,-.009,.035];
  const joint=[-side*(.072-.018*curl),-.014-.026*curl,.071];
  const pad=[-side*(.081-.06*curl),-.021-.04*curl,.109];
- rod(thumb,joint,.022,.016,fabric,8,7);
- rod(joint,pad,.016,.012,rubber,8,7);
- oval(pad,[.012,.012,.014],rubber,8,6);
+ if(detail){
+  // Let the thumb settle toward the index in a relaxed pose.
+  // Full grips and the open reach retain their contact points.
+  const relax=sin(PI*clamp((curl-.1)/.7,0,1));
+  joint[0]+=side*.005*relax;
+  pad[0]+=side*.009*relax;
+  const knuckle=add(mix(thumb,joint,.58),[-side*.006,-.003,.002]);
+  paddedDigit(thumb,knuckle,joint,pad,.017,[0,1,0]);
+ }else{
+  rod(thumb,joint,.022,.016,fabric,8,7);
+  rod(joint,pad,.016,.012,rubber,8,7);
+  oval(pad,[.012,.012,.014],rubber,8,6);
+ }
  for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
   for(let j=0;j<3;j++)vertices[k+j]=r[j]*x+u[j]*y+f[j]*z+(k===i?wrist[j]:0);
@@ -3426,8 +3503,14 @@ function wristPAC(arm,wrist){
  const p=add(mix(arm,wrist,.8),[0,.048,0]);
  const at=(x,y,z)=>add(p,[x,.94*y+.342*z,.94*z-.342*y]);
  rod(mix(arm,wrist,.61),mix(arm,wrist,.89),.055,.049,rubber,8,12);
- rod(at(0,-.015,0),at(0,.012,0),.048,.046,metal,0,16);
- rod(at(0,.012,0),at(0,.014,0),.042,.041,rubber,8,16);
+ rod(at(0,-.015,0),at(0,.007,0),.048,.048,metal,0,24);
+ rod(at(0,.007,0),at(0,.012,0),.048,.046,slate,0,24,false);
+ rod(at(0,.012,0),at(0,.013,0),.046,.042,ceramic,8,24,false);
+ for(const side of [-1,1]){
+  rod(at(side*.046,0,0),at(side*.052,0,0),.008,.007,graphite,8,8);
+  rod(at(side*.052,0,0),at(side*.054,0,0),.006,.006,amber,8,8);
+ }
+ rod(at(0,.013,0),at(0,.014,0),.042,.041,rubber,8,24);
  const level=clamp(state.oxygen/100,0,1);
  const warning=swimming&&state.y<-.12?needsAscent(-state.y):level<.25;
  const ring=warning?amber:mix(aqua,[.26,.49,1],coldStress());
@@ -3435,6 +3518,11 @@ function wristPAC(arm,wrist){
   const a=(j-5.5)*.44;
   rod(at(.029*sin(a),.015,.029*cos(a)),at(.036*sin(a),.015,.036*cos(a)),.0023,.0023,j<Math.ceil(level*12)?ring:metal,4,5);
  }
+ for(let j=0;j<4;j++){
+  const x=sin(j*PI/2),z=cos(j*PI/2);
+  rod(at(x*.023,.015,z*.023),at(x*.027,.015,z*.027),.0012,.0012,ceramic,8,5,false);
+ }
+ rod(at(0,.015,0),at(0,.018,0),.005,.004,ceramic,8,8);
  const nav=(state.zone===0&&state.pin)||target();
  const theta=atan2(nav.x-state.x,state.z-nav.z)-state.yaw;
  rod(at(0,.016,0),at(.022*sin(theta),.016,.022*cos(theta)),.005,.001,amber,4,6);
@@ -4143,7 +4231,7 @@ function helmHands(){
   limb(shoulder,elbow,.08,.06);
   oval(elbow,[.061,.063,.061],rubber,8,8);
   oval(shoulder,[.089,.094,.09],ceramic,8,10);
-  limb(elbow,wrist,.064,.041);
+  fieldSleeve(elbow,wrist,side);
   const start=cursor;
   const direction=mix(unit(sub(pose.wrist,pose.elbow)),[0,.14,1],grip);
   glove([0,0,0],direction,side,curl,mix([.55,0,-.83*side],[1,0,0],grip),true);
@@ -4470,17 +4558,26 @@ function firstPersonHands(){
   const sway=m.pace*sin(m.phase)*side*(1-m.air)*(1-.55*max(m.stairs,m.grade));
   // Spread only free hands for balance. Keep the PAC visible on narrow
   // screens and leave object, rail and workstation targets unchanged.
-  const busy=m.hold?.side===side||m.task?.side===side||
-   (side>0&&((state.zone===0&&state.collector)||m.meal||m.reach));
-  const balance=busy?0:m.descent*m.pace*(1-m.air)*(1-m.dive);
+  const working=m.task?.side===side;
+  const eating=side>0&&m.meal&&!swimming;
+  const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
+  const mealWeight=eating?smoothPart(min(m.meal.elapsed,.95-m.meal.elapsed)/.14):0;
+  const jobWeight=working?smoothPart(m.task.time/.14)*(1-smoothPart((m.task.time-m.task.contact-.46)/.13)):0;
+  const occupied=max(gripping?1:0,mealWeight,jobWeight,m.hold?.side===side?m.grasp:0,smoothPart(reach*1.5));
+  const balance=(1-occupied)*m.descent*m.pace*(1-m.air)*(1-m.dive);
   const sleeve=[side*(.29-.094*narrow),-.32-.075*narrow,.16];
   const restWrist=[side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach];
   const wrist=stroke?mix(restWrist,stroke.wrist,m.dive):restWrist;
-  const brace=state.zone===3&&!busy?coldStress()*(1-.6*m.pace):0;
+  const brace=state.zone===3?(1-occupied)*coldStress()*(1-.6*m.pace):0;
   if(brace){
    wrist[0]-=side*.063*brace;
    wrist[1]+=.067*brace+.005*polarHands(side);
    wrist[2]+=.029*brace;
+  }
+  if(occupied<1){
+   const rest=(1-occupied)*(1-m.dive)*(1-.7*m.run)*(1-.6*m.air);
+   wrist[1]+=.038*rest;
+   wrist[2]+=.027*rest;
   }
   const free=1-reach;
   wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
@@ -4495,33 +4592,35 @@ function firstPersonHands(){
    wrist[1]-=(side<0?.029:.049)*weight;
    wrist[2]+=.103*weight;
   }
-  const working=m.task?.side===side;
-  const eating=side>0&&m.meal&&!swimming;
   let origin=null;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0&&!working)origin=gatherPose(wrist,cam,reach);
-  const rest=(.42+.32*m.run)*(1-m.dive)+.09-.23*balance+.32*brace;
+  const rest=(.29+.32*m.run)*(1-m.dive)+.09-.23*balance+.32*brace;
   const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
-  const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
   let direction=[side*-.18,.08+.27*reach,1];
-  let across=[1,0,0],bend=eating?1.08:gripping?1.3:curl;
-  if(stroke&&!busy){
-   const bank=m.dive*stroke.bank;
+  const roll=-side*(1-occupied)*(.16+.18*m.run)*(1-m.dive);
+  let across=[cos(roll),sin(roll),0],bend=gripping?1.3:curl+(1.08-curl)*mealWeight;
+  if(stroke){
+   const weight=m.dive*(1-occupied);
+   const bank=roll+weight*stroke.bank;
    across=[cos(bank),sin(bank),0];
-   direction=mix(direction,[stroke.spread,stroke.pitch,1],m.dive);
-   bend+=(stroke.curl-bend)*m.dive;
+   direction=mix(direction,[stroke.spread,stroke.pitch,1],weight);
+   bend+=(stroke.curl-bend)*weight;
   }
   if(origin&&!gripping){
-   const turn=.82*sin(PI*smoothPart((.42-m.reach-.085)/.335));
+   const turn=.82*sin(PI*smoothPart((.42-m.reach-.085)/.335))-roll;
    across=[cos(turn),-sin(turn),0];
   }
-  if(working)[direction,across,bend]=useStationHand(cam,wrist,direction,m.task);
+  if(working){
+   const pose=useStationHand(cam,wrist,direction,m.task);
+   direction=pose[0];bend+=(pose[2]-bend)*jobWeight;
+  }
   else if(m.hold?.side===side&&!(side>0&&(gripping||m.meal||m.reach))){
-   [direction,across,bend]=restOnRail(cam,wrist,direction,curl);
+   [direction,across,bend]=restOnRail(cam,wrist,direction,curl,across);
   }
   const axis=unit(sub(wrist,sleeve));
   const arm=sub(wrist,mul(axis,.268));
-  limb(arm,wrist,.064,.041);
+  fieldSleeve(arm,wrist,side);
   if(arm[2]>.18){
    oval(arm,[.059,.063,.061],rubber,8,8);
    limb([side*.325,-.39,.01],arm,.078,.057);

@@ -201,6 +201,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Aurora animada com intensidade ligada à noite e à nevasca. Geleiras estratificadas, fissuras próximas, flocos suaves e iluminação do traje pelo céu e pelos aquecedores. A geometria das geleiras entra no lote estático.
 - `node tests/artico.cjs` verifica também o limite de vértices, normais, distância do percurso e preservação da sequência aleatória. Passaram mergulho, passos, abrigo, coleta, Lia e campanha local. Cena renderizada de dia, ao entardecer e à noite por software em OpenGL ES, incluindo captura 1920 × 1080 sem interface. Faltam medições de desempenho em dispositivos físicos.
 
+### Mãos e antebraços
+
+- Luvas de perto com superfícies contínuas nas falanges, palma assimétrica e flexão do polegar. Mangas com costuras e cores do traje na exploração e na pilotagem. PAC com aro e marcações. Transições graduais entre repouso, nado e uso de objetos. Sem mudanças nos saves.
+- `node tests/luvas.cjs` verifica malhas, curvatura, retorno do alcance e limites de vértices em retrato e paisagem. As mãos e braços em repouso passaram de 7.944 para 8.520 vértices em paisagem. Passaram Ártico, mergulho, passos, abrigo, coleta, Lia e campanha local. Comparadas três poses em OpenGL ES por software. Falta medir custo real no POCO e PC e revisar contato dos dedos com objetos em movimento.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
