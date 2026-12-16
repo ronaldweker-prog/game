@@ -184,7 +184,12 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 ### Mergulho e reserva de ar
 
 - Braçadas com rotação do pulso e flexão dos dedos, pernadas conforme o esforço e bolhas que acompanham a correnteza. Corrigido o ganho de velocidade ao nadar e descer juntos. O PAC indica corrente, profundidade, autonomia e quando iniciar a subida. O consumo varia com esforço e profundidade. Formato dos saves preservado.
-- `node tests/mergulho.cjs` passou com teclado e toque simulados a 30, 60 e 120 Hz, recarga, resgate e enquadramento do PAC em 16 fases nos dois formatos de tela. Passaram passos, abrigo, coleta, Lia e campanha local. Renderização em OpenGL ES por software. Faltam pressão, temperatura e validação em PC e POCO físicos.
+- `node tests/mergulho.cjs` passou com teclado e toque simulados a 30, 60 e 120 Hz, recarga, resgate e enquadramento do PAC em 16 fases nos dois formatos de tela. Passaram passos, abrigo, coleta, Lia e campanha local. Renderização em OpenGL ES por software.
+
+### Pressão e frio no recife
+
+- Pressão calculada pela profundidade e temperatura pela profundidade e pelo clima. O frio acumulado afeta dedos, consumo de O₂ e reserva de subida. O PAC indica a condição da água e o anel do pulso fica âmbar no alerta. Forro térmico opcional custa 2 fibras e 1 liga. A superfície aquece o mergulhador e o abrigo acelera a recuperação.
+- `node tests/mergulho.cjs` verificou exposição com e sem forro a 30/60/120 Hz, fabricação única, saves sem campos térmicos, recarga e recuperação. Passaram também passos, abrigo, coleta, Lia, campanha local e renderização por software. Faltam validar o HUD e o desempenho em PC e POCO físicos, estender o frio ao Ártico e tratar pressão estrutural das bases submersas.
 
 ## Próximas lacunas
 

@@ -75,6 +75,46 @@ for(const [w,h] of [[390,844],[960,540]]){
   diver();assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
  }
 }
+assert.equal(waterPressure(.4),1.01);
+assert.equal(waterPressure(-5),1.51);
+assert.ok(reefTemperature(-7,0)<reefTemperature(-2,0));
+assert.ok(reefTemperature(-7,1)<reefTemperature(-7,0));
+let baseline;
+for(const fps of [30,60,120]){
+ dive(-6.5);
+ delete state.cold;delete state.liner; // older save
+ const warm=swimmingArm(1,motion).curl;
+ for(let i=0;i<fps*10;i++)update(1/fps);
+ baseline??=state.cold;
+ assert.ok(state.cold>30&&abs(state.cold-baseline)<.05);
+ const exposed=state.cold,air=state.oxygen;
+ assert.ok(air>0&&coldStress()>0);
+ hud();assert.match($('goal').innerHTML,/°C .*bar .*Frio/);
+ const cost=oxygenRate(0,-6.5);
+ save();state=read('renascer.coral1');
+ assert.equal(state.cold,exposed);
+ state.cold=0;assert.ok(oxygenRate(0,-6.5)<cost);
+ state.cold=100;
+ assert.ok(swimmingArm(1,{stroke:0,vertical:0,effort:0}).curl>warm);
+ keys.add('Space');update(2.6);release();
+ assert.ok(state.y>0&&state.cold<100&&state.oxygen>0);
+ const surface=state.cold;
+ thermalStep(1,0,false);assert.equal(state.cold,surface-2);
+ swimming=false;thermalStep(1,0,true);assert.equal(state.cold,surface-14);
+ respawn();assert.equal(state.cold,0);
+ buttons.length=0;inventory();
+ const missing=buttons.find(b=>b.textContent.startsWith('Costurar'));
+ assert.ok(missing.disabled);missing.onclick();assert.ok(!state.liner);
+ state.fiber=2;state.alloy=1;buttons.length=0;inventory();
+ const craft=buttons.find(b=>b.textContent.startsWith('Costurar'));
+ assert.ok(!craft.disabled);craft.onclick();craft.onclick();
+ state=read('renascer.coral1');
+ assert.ok(state.liner&&state.fiber===0&&state.alloy===0);
+ dive(-6.5);state.liner=true;
+ for(let i=0;i<fps*10;i++)update(1/fps);
+ assert.ok(state.cold>0&&state.cold<exposed*.26&&state.oxygen>air);
+ respawn();assert.ok(state.liner);
+}
 dive();state.stage=2;keys.add('KeyC');update(.4);assert.equal(state.y,-3);
 dive(-6);keys.add('KeyC');update(2);
 assert.ok(state.y>=supportAt(state.x,state.z)+1.68);
