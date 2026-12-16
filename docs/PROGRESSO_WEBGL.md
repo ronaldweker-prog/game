@@ -112,9 +112,15 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 
 ### Lia e a cena do resgate
 
-- Lia usa traje articulado próprio e capacete no Ártico. Os pés acompanham o terreno. Ela respira, pisca, olha para quem se aproxima e dá pistas por texto com E ou toque. No resgate, abre os olhos, confere a pulseira e oferece a chave. A câmera acompanha os gestos e se ajusta à largura da tela. As legendas acompanham a cena em quatro trechos. A pose distante fica em um buffer estático por zona.
-- `node tests/lia.cjs` cobre resgate, enquadramento da chave em quatro proporções de tela, legendas, recarga, interação, colisão, postura e descarte fora da câmera. `node tests/abrigo.cjs` e as simulações locais de campanha, frota e personagem passaram. Cenas conferidas em OpenGL ES por software. Lia ainda permanece em um ponto por ambiente. Faltam deslocamento autônomo, voz, sincronização labial e validação em hardware real.
+- Lia usa traje articulado próprio e capacete no Ártico. Os pés acompanham o terreno. Ela respira, pisca, olha para quem se aproxima e dá pistas por texto com E ou toque. No resgate, abre os olhos, confere a pulseira e oferece a chave. A câmera acompanha os gestos e se ajusta à largura da tela. As legendas acompanham a cena em quatro trechos. A pose distante fica em um buffer próprio.
+- `node tests/lia.cjs` cobre resgate, enquadramento da chave em quatro proporções de tela, legendas, recarga, interação, colisão, postura e descarte fora da câmera. `node tests/abrigo.cjs` e as simulações locais de campanha, frota e personagem passaram. Cenas conferidas em OpenGL ES por software. Faltam voz, sincronização labial e validação em hardware real.
+
+### Lia como guia na campanha
+
+- Lia avança com o jogador por rotas próprias na câmara, na plataforma e no Ártico. Contorna a cápsula, para diante do jogador e salta os pulsos. O PAC permite pedir que espere ou retome o percurso. O save guarda apenas zona, posição na rota, direção e ordem de espera.
+- Passos com apoio alternado, ajuste da bacia ao alcance das pernas, giro, balanço dos braços, pouso e áudio direcional. A malha distante é reutilizada em repouso e atualizada com frequência reduzida em movimento.
+- `node tests/lia.cjs` percorreu as três rotas com teclado, verificando obstáculos, pés plantados, extensão das pernas, salto, bloqueio, retomada e saves antigos. Passaram abrigo, campanha, frota e animações. Quadros em OpenGL ES por software conferidos. Lia ainda usa rotas fixas, sem navegação livre ou rotina de colônia. Falta medir custo e ouvir os passos no celular e no PC.
 
 ## Próximas lacunas
 
-Priorizar movimentação dos NPCs, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar resposta visual dos pulsos no Ártico, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

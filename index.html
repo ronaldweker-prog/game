@@ -753,6 +753,10 @@ const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 $('hud').classList.toggle('pc',!touch);
 $('play').textContent=saved?'Continuar':'Iniciar história';
 function save(){
+ if(lia&&lia.zone===state.zone&&state.stage>=6){
+  const {zone,z,yaw,waiting}=lia;
+  state.escort={zone,z,yaw,waiting};
+ }else delete state.escort;
  try{localStorage.setItem('renascer.coral1',JSON.stringify(state));saved=true}
  catch{if(!warning){toast('Salvamento indisponível neste navegador');warning=true}}
 }
@@ -811,21 +815,28 @@ function impactBuffer(surface){
  }
  impacts.set(surface,clip);return clip;
 }
-function footSound(x,z,weight,side){
- if(!settings.sound||!audio||audio.state==='suspended'||mode!=='game'||motion.quiet>0)return;
+function footSound(x,z,weight,side,walker=motion){
+ if(!settings.sound||!audio||audio.state==='suspended'||mode!=='game'||walker.quiet>0)return;
+ let stereo=.14*side;
+ if(walker!==motion){
+  const dx=x-state.x,dz=z-state.z,d=hypot(dx,dz);
+  if(d>10)return;
+  stereo=.86*(dx*cos(state.yaw)+dz*sin(state.yaw))/max(1,d);
+  weight*=.81/(1+.14*d*d);
+ }
  const terrain=floorAt(x,z);
  const surface=deckAt(x,z)>=terrain?'timber':state.zone===1?'stone':state.zone===2?'metal':
   state.zone===3?'ice':terrain<.04?'shallows':terrain<1.4?'sand':'soil';
  const hit=audio.createBufferSource(),level=audio.createGain();
  hit.buffer=impactBuffer(surface);
  hit.playbackRate.value=1+.026*side+.039*sin(state.clock*13.7);
- level.gain.value=.135*weight*(1-.65*motion.crouch);
+ level.gain.value=.135*weight*(1-.65*walker.crouch);
  hit.connect(level);
  if(audio.createStereoPanner){
   const pan=audio.createStereoPanner();
-  pan.pan.value=.14*side;level.connect(pan);pan.connect(audio.destination);
+  pan.pan.value=stereo;level.connect(pan);pan.connect(audio.destination);
  }else level.connect(audio.destination);
- hit.start();motion.quiet=.115;
+ hit.start();walker.quiet=.115;
 }
 const keys=new Set();
 let stick=null,look=null,axisX=0,axisY=0;
@@ -2143,6 +2154,7 @@ function fieldShelter(b,layout){
 
 function inventory(){
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
+ guideMenu();
  waterInventory();
  if(state.rations>0)button('Comer ração ('+state.rations+') • vigor por 90 s',()=>{
   if(!state.rations||state.vigorUntil>state.calendar)return;
@@ -2516,8 +2528,7 @@ function steer(strafe,ahead,intensity,running,dt){
 }
 // Hold the stance foot in world coordinates. Lift the other one for the return
 // stroke. The support interval shrinks at a run so the legs can leave the floor.
-function stepContacts(dx,dz,speed,dt,grounded){
- const m=motion,s=state;
+function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
  const cy=cos(s.yaw),sy=sin(s.yaw);
  const distance=hypot(dx,dz);
  const flat=(1.48+1.16*m.run)*(1-.32*m.crouch);
@@ -2534,7 +2545,7 @@ function stepContacts(dx,dz,speed,dt,grounded){
   }
   const phase=(m.phase/TAU+.25+.5*i)%1;
   const support=.445-.23*m.run*(1-m.stairs);
-  if(phase<advance&&speed>.16)footSound(foot.x,foot.z,.54+.42*m.run+.16*m.stairs,side);
+  if(phase<advance&&speed>.16)footSound(foot.x,foot.z,.54+.42*m.run+.16*m.stairs,side,m);
   const error=hypot(foot.x-restX,foot.z-restZ);
   if(speed<.075){
    const settle=1-exp(-13*dt);
@@ -2731,6 +2742,7 @@ function update(dt){
  }
  motion.jumpHeld=!!key('Space');
  animateMotion(oldX,oldZ,ground,raft,dt);
+ guideStep(dt);
  liaGaze(dt);
  exhale(dt);
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
@@ -3582,20 +3594,123 @@ function firstPersonHands(){
  }
  for(let i=start+9;i<cursor;i+=10)vertices[i]+=16;
 }
-// Lia exists only after the rescue. Rebuild her from campaign progress so
-// older saves don't need to serialize poses, buffers or obstacle handles.
+// Save route progress only. Poses, collision handles and buffers are rebuilt.
 const liaLook={skin:2,hair:1,style:2,trim:2,eyes:3};
 let lia=null;
+function routeX(zone,z){
+ // Leave the capsule on its open side before turning towards the lift.
+ if(zone===1)return 1.22-3.52*clamp((z-.6)/3.4,0,1)**2;
+ return 3-1.48*smoothPart((2-z)/6);
+}
 function placeLia(){
  lia=null;
- if(!state.zone||state.stage<6)return;
- const cave=state.zone===1,x=cave?-2.3:3,z=cave?4:2,y=floorAt(x,z);
- lia={x,y,z,yaw:cave?PI-.52:PI+.44,turn:0,pitch:0,greet:0};
+ const zone=state.zone;
+ if(!zone||state.stage<6)return;
+ const start=zone===1?4:2,finish=[0,-11.8,-6,-7.7][zone];
+ const record=state.escort?.zone===zone?state.escort:null;
+ const z=Number.isFinite(record?.z)?clamp(record.z,finish,start):start;
+ const yaw=Number.isFinite(record?.yaw)?clamp(record.yaw,-PI,PI):zone===1?PI-.52:-PI+.44;
+ const x=routeX(zone,z),y=floorAt(x,z);
  block(x,z,.32,y-.16,y+1.8);
+ lia={zone,x,y,z,yaw,finish,body:obstacles.at(-1),waiting:record?.waiting===true,
+  turn:0,pitch:0,greet:0,speed:0,quiet:0,phase:0,pace:0,run:0,crouch:0,stairs:0,
+  feet:[{},{}],jump:0,cycle:-1,land:0,air:0};
+ stepContacts(0,0,0,0,true,lia,lia);
+}
+function guideMenu(){
+ const guide=lia;
+ if(!guide||guide.z<=guide.finish)return;
+ const wait=!guide.waiting;
+ button(wait?'Lia • Esperar aqui':'Lia • Retomar caminho',()=>{
+  if(guide!==lia||mode!=='panel')return;
+  guide.waiting=wait;save();play();
+  toast(wait?'Lia • Vou esperar aqui.':'Lia • Sigo com você.');
+ });
+}
+// Move one boot at a time during a pivot or the last half-step of a stop.
+// The other sole stays on its last contact point even as the torso turns.
+function settleFeet(g,dt){
+ const cy=cos(g.yaw),sy=sin(g.yaw);
+ if(!g.step){
+  let worst=.04;
+  for(let i=0;i<2;i++){
+   const f=g.feet[i],u=(i*2-1)*.118;
+   const error=hypot(g.x+cy*u-f.x,g.z+sy*u-f.z)+f.lift;
+   if(error>worst){
+    worst=error;
+    g.step={i,time:0,x:f.x,z:f.z,h:f.lift};
+   }
+   f.locked=true;f.lift=0;
+  }
+ }
+ const p=g.step;
+ if(!p)return;
+ const f=g.feet[p.i],u=(p.i*2-1)*.118;
+ const t=min(1,(p.time+=dt)/.172),w=smoothPart(t);
+ f.x=p.x+(g.x+cy*u-p.x)*w;
+ f.z=p.z+(g.z+sy*u-p.z)*w;
+ f.lift=p.h*(1-w)+.056*sin(PI*t);
+ f.locked=false;
+ if(t>=1){
+  f.lift=0;g.step=null;
+  footSound(f.x,f.z,.24,p.i*2-1,g);
+ }
+}
+// The path is monotone in Z. Limit travel by arc length so the turn around
+// the capsule costs the same effort as the straight section of the route.
+function guideStep(dt){
+ const g=lia;
+ if(!g)return;
+ const {zone,x,z,yaw}=g;
+ const dx=state.x-x,dz=state.z-z,r=hypot(dx,dz);
+ const gap=z-max(g.finish,state.z-2.35);
+ const walking=!g.waiting&&g.greet<=0&&gap>0&&(dz<0||(dz<1.2&&r<5));
+ const tangent=(routeX(zone,z-.05)-x)/.05;
+ const heading=atan2(tangent,1);
+ const looking=g.greet>0||(!walking&&r<3.8&&g.z<=g.finish);
+ const aim=looking?atan2(dx,-dz):walking?heading:yaw;
+ const turn=atan2(sin(aim-yaw),cos(aim-yaw));
+ const change=clamp(turn,-3.6*dt,3.6*dt);
+ g.yaw=atan2(sin(yaw+change),cos(yaw+change));
+ const alignment=max(0,cos(heading-g.yaw));
+ const intent=walking?min(2.12+.85*smoothPart((gap-3)/3),sqrt(7*gap))*alignment**4:0;
+ g.speed=approach(g.speed,intent,intent>g.speed?5:12,dt);
+ const distance=g.speed*dt/hypot(1,tangent);
+ const nz=max(g.finish,z-min(distance,max(0,gap))),nx=routeX(zone,nz);
+ const clearance=hypot(state.x-nx,state.z-nz);
+ // Never push the player out of the way, even if they stop on the route.
+ if(clearance<.78&&clearance<r)g.speed=0;
+ else if(distance>.00001||walking&&gap<.001){
+  g.x=nx;g.z=nz;g.y=floorAt(nx,nz);
+ }
+ const mx=g.x-x,mz=g.z-z,speed=hypot(mx,mz)/dt;
+ g.quiet=max(0,g.quiet-dt);
+ g.land=approach(g.land,0,12,dt);
+ if(zone===3&&state.stage===8){
+  const cycle=floor(state.clock/6),ahead=hypot(g.x,g.z+14)-pulse();
+  if(g.cycle!==cycle&&ahead>1.6&&ahead<2.24){
+   g.cycle=cycle;g.jump=.8;
+  }
+ }
+ const airborne=g.jump>0;
+ if(airborne){
+  g.jump=max(0,g.jump-dt);
+  if(!g.jump){g.land=.105;footSound(g.x,g.z,1,0,g)}
+ }
+ g.air=5.4*g.jump*(.8-g.jump);
+ g.pace=approach(g.pace,min(1,speed/1.85),13,dt);
+ g.run=approach(g.run,clamp((speed-2.1)/1.2,0,1),10,dt);
+ if(speed<.075&&!g.jump)settleFeet(g,dt);
+ else{
+  g.step=null;
+  stepContacts(mx,mz,speed,dt,!g.jump,g,g);
+ }
+ g.body.x=g.x;g.body.z=g.z;g.body.low=g.y-.16;g.body.high=g.y+1.8+g.air;
+ if(speed>.001||abs(change)>.001||airborne||g.land>.001||g.step||g.pace>.001)g.uploaded=false;
 }
 function facingLia(){
  if(!lia||state.sailing||motion.transfer||swimming)return false;
- const [x,y,z]=viewPoint(camera(),[lia.x,lia.y+1.47,lia.z]);
+ const [x,y,z]=viewPoint(camera(),[lia.x,lia.y+lia.air+1.47,lia.z]);
  return z>.2&&z<2.7&&abs(x)<.32+z*.27&&abs(y)<.38+z*.27;
 }
 function talkToLia(){
@@ -3620,6 +3735,24 @@ function liaGaze(dt){
  lia.pitch=approach(lia.pitch,attention*clamp(pitch,-.46,.32),7,dt);
  lia.greet=max(0,lia.greet-dt*.34);
 }
+// Lower the pelvis on long strides or sloping ground before solving the
+// knees. Both legs share the same hip offset so the soles stay planted.
+function guidePose(g){
+ const cy=cos(g.yaw),sy=sin(g.yaw),drive=g.pace*(1-g.air);
+ const shift=-.024*drive*cos(g.phase);
+ let bob=.016*drive*cos(2*g.phase)-g.land+g.air;
+ const legs=[];
+ for(const side of [-1,1]){
+  const foot=g.feet[(side+1)/2],dx=foot.x-g.x,dz=foot.z-g.z;
+  const u=cy*dx+sy*dz,v=sy*dx-cy*dz+g.air*side*.09;
+  const slope=solePitch(foot.x,foot.z,g.yaw,clamp(1-foot.lift*8-g.air,0,1));
+  const ankle=floorAt(foot.x,foot.z)-g.y+.103/cos(slope)+foot.lift+g.air*(side>0?1.23:1.1);
+  const hip=side*.098+shift;
+  bob=min(bob,ankle+sqrt(max(0,.873**2-(hip-u)**2-v*v))-.967);
+  legs.push({hip,ankle:[u,ankle,v],slope});
+ }
+ return {legs,bob,shift};
+}
 function readWatch(){
  return smoothPart((filmTime-.75)/1.1)*(1-smoothPart((filmTime-3.1)/1.2));
 }
@@ -3630,17 +3763,14 @@ function drawLia(cam=camera()){
  const rescue=mode==='film'&&state.stage===6;
  const ray=sub([x,y+1,z],cam.eye),start=cursor;
  const sealed=state.zone===3,trim=suitColors[liaLook.trim];
+ const drive=lia.pace*(1-lia.air),swing=sin(lia.phase)*drive;
+ const {legs,bob,shift}=guidePose(lia);
  const breath=.006*sin(2.46*t),nod=sin(PI*lia.greet);
  const check=rescue?readWatch():nod**2;
  const offer=rescue?smoothPart((filmTime-4.1)/1.45)*(1-smoothPart((filmTime-7.6)/1.4)):0;
  const pitch=rescue?-.4*(1-smoothPart(filmTime/1.1))-.51*check-.12*offer:lia.pitch-.19*check;
  const turn=rescue?atan2(-ray[2]*sy-ray[0]*cy,ray[2]*cy-ray[0]*sy)*(1-check)-.16*check:lia.turn;
- for(const side of [-1,1]){
-  const u=side*.131,v=side*.067;
-  const fx=x+cy*u+sy*v,fz=z+sy*u-cy*v;
-  const slope=solePitch(fx,fz,yaw,1);
-  drawLeg([side*.098,.967,0],[u,floorAt(fx,fz)-y+.103/cos(slope),v],slope,trim,0);
- }
+ for(const {hip,ankle,slope} of legs)drawLeg([hip,.967+bob,0],ankle,slope,trim,0);
  const upper=cursor;
  if(!lia.torso||upper+lia.torso.length>vertices.length){
   lia.head=suit(sealed,false,liaLook)-upper;
@@ -3658,8 +3788,9 @@ function drawLia(cam=camera()){
   vertices[k]=c*u+s*v;vertices[k+2]=c*v-s*u;
  }
  for(const side of [-1,1]){
-  const shoulder=[side*.224,1.41,0];
-  const rest=[side*.274,.875,.104+.02*sin(t*1.63+side)];
+  const step=side*swing*(.215+.08*lia.run);
+  const shoulder=[side*.224,1.41,-step*.18];
+  const rest=[side*(.274+.09*lia.air),.875+.35*abs(step)+.33*lia.air,.104-step+.02*sin(t*1.63+side)];
   const goal=side<0?mix(rest,[-.03,1.31,.364],check):mix(rest,[.153,1.305,.54],offer);
   const {elbow,wrist}=solveArm(side,shoulder,goal);
   drawArm(side,shoulder,elbow,wrist,trim,side<0?check:offer,.42+.57*offer,false,side<0?-1.12*check:.32*offer);
@@ -3678,13 +3809,13 @@ function drawLia(cam=camera()){
   }
  }
  for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
-  const u=vertices[k],v=vertices[k+2];
+  const u=vertices[k]+(i>=upper&&k===i?shift:0),v=vertices[k+2];
   vertices[k]=cy*u+sy*v+(k===i?x:0);
   vertices[k+2]=sy*u-cy*v+(k===i?z:0);
-  if(k===i)vertices[k+1]+=y+(i>=upper?breath:0);
+  if(k===i)vertices[k+1]+=y+(i>=upper?breath+bob:0);
  }
 }
-// Run before other actors so a distant pose can be uploaded once per zone.
+// Keep a stationary distant pose on the GPU. Limit distant motion uploads.
 // Use a small margin at the frustum edges for the hands and feet.
 function updateLiaMesh(){
  const cam=camera(),[u,v,d]=viewPoint(cam,[lia.x,lia.y+1,lia.z]);
@@ -3693,8 +3824,9 @@ function updateLiaMesh(){
  if(d< -1||abs(u)>w*d+1.5||abs(v)>h*d+1.5)return;
  lia.distant=hypot(u,v,d)>9;
  if(lia.distant&&lia.uploaded)return;
+ if(lia.distant&&lia.lastUpload!=null&&t-lia.lastUpload<.075)return;
  drawLia(cam);
- if(lia.distant){upload(liaBatch);lia.uploaded=true}
+ if(lia.distant){upload(liaBatch);lia.uploaded=true;lia.lastUpload=t}
 }
 function actors(){
  const s=state;
