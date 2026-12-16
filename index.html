@@ -632,6 +632,30 @@ function behindRidge(planes,x,y,z,rx,ry,rz){
  }
  return false;
 }
+// The two ends stay open for stairs. Project the entire bounding box
+// onto a closed side, keeping a margin inside the opaque sheet.
+function panelView(eye){
+ for(const {b,c,s,top,eave} of cabins){
+  if(!b.foundation||!b.shutters?.closed)continue;
+  const dx=eye[0]-b.x,dz=eye[2]-b.z;
+  if(dx*dx+dz*dz>144)continue;
+  return {b,c,s,top,eave,u:dx*c+dz*s,v:dz*c-dx*s,y:eye[1]};
+ }
+}
+function behindPanel(view,x,y,z,rx,ry,rz){
+ const {b,c,s,u,v,top,eave}=view;
+ const dx=x-b.x,dz=z-b.z,du=dx*c+dz*s-u,dv=dz*c-dx*s-v;
+ const width=abs(c)*rx+abs(s)*rz,depth=abs(s)*rx+abs(c)*rz;
+ if(abs(du)<=width)return false;
+ const plane=du>0?(u< -1.65?-1.65:1.65):(u>1.65?1.65:-1.65);
+ const gap=plane-u;
+ if(gap*du<=0||abs(gap)<.25||abs(gap)>=abs(du)-width)return false;
+ const near=abs(gap)/(abs(du)+width),far=abs(gap)/(abs(du)-width);
+ const dy=y-view.y;
+ return max(abs(v+near*dv),abs(v+far*dv))+far*depth<1.84&&
+  view.y+min(near*dy,far*dy)-far*ry>top+.025&&
+  view.y+max(near*dy,far*dy)+far*ry<eave-.025;
+}
 function viewingVolume(cam){
  const {eye,forward,right,up}=cam;
  const v=1/viewZoom(),h=v*canvas.width/canvas.height;
@@ -644,6 +668,7 @@ function viewingVolume(cam){
   let peak=-Infinity;
   for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)peak=max(peak,relief[0][145*j+i]);
   if(eye[1]>peak+.26)planes.origin=eye;
+  if(cabins.length)planes.panel=panelView(eye);
  }
  function plane(axis,scale,sign){
   const x=forward[0]*scale+axis[0]*sign;
@@ -664,7 +689,8 @@ function inView(planes,x,y,z,radius,rx=0,ry=0,rz=0){
   const p=planes[i];
   if(x*p.x+y*p.y+z*p.z+p.w+rx*p.ax+ry*p.ay+rz*p.az+radius*p.length<-.001)return false;
  }
- return !behindRidge(planes,x,y,z,rx+radius,ry+radius,rz+radius);
+ return !behindRidge(planes,x,y,z,rx+radius,ry+radius,rz+radius)&&
+  !(planes.panel&&behindPanel(planes.panel,x,y,z,rx+radius,ry+radius,rz+radius));
 }
 function draw(batch,planes){
  if(!batch.count)return;
@@ -755,8 +781,19 @@ function resolveDecks(x,z,dt){
  const feet=state.y-1.68;
  for(const {b,c,s,top,steps} of cabins){
   const dx=x-b.x,dz=z-b.z;
-  if(!b.foundation||top<=feet||abs(dx)>3||abs(dz)>3)continue;
+  if(!b.foundation||abs(dx)>3||abs(dz)>3)continue;
   let u=dx*c+dz*s,v=dz*c-dx*s;
+  if(b.shutters?.closed&&abs(v)<1.9){
+   const side=u<0?-1:1;
+   const previous=(state.x-b.x)*c+(state.z-b.z)*s;
+   const normal=previous<side*1.65?-1:1;
+   if((u-side*1.65)*normal<bodyRadius+.035){
+    u=side*1.65+normal*(bodyRadius+.035);
+    x=b.x+c*u-s*v;z=b.z+s*u+c*v;
+    slideAlong(normal*c,normal*s);
+   }
+  }
+  if(top<=feet)continue;
   const rise=steps[v<0?0:1];
   let reachable=feet+.228;
   // On a downhill approach, check the ground at the lip as well.
@@ -2395,6 +2432,45 @@ function ceilingAt(x,z){
  }
  return limit;
 }
+function shutterMenu(home){
+ if(!home.foundation)return;
+ const installed=!!home.shutters,closed=!!home.shutters?.closed;
+ const label=installed?(closed?'Recolher painéis laterais':'Fechar painéis laterais'):
+  'Instalar painéis retráteis • 2 fibras + 1 liga';
+ button(label,()=>{
+  if(!waterAccess(home)||!home.foundation||installed!==!!home.shutters||closed!==!!home.shutters?.closed)return;
+  const dx=state.x-home.x,dz=state.z-home.z,a=home.heading||0;
+  if(!closed&&abs(dx*cos(a)+dz*sin(a))>1.65-bodyRadius-.05){
+   toast('Afaste-se da lateral para fechar os painéis');return;
+  }
+  if(!installed){
+   if(state.fiber<2||state.alloy<1)return;
+   state.fiber-=2;state.alloy--;home.shutters={closed:true};
+  }else home.shutters.closed=!closed;
+  rebuildShelters();nextAnimation=0;save();play();
+  toast(closed?'Laterais abertas':'Laterais fechadas • entradas pelas escadas');
+ }).disabled=!installed&&(state.fiber<2||state.alloy<1);
+}
+function drawShutters({b,c,s,top,eave},at){
+ for(const sign of [-1,1]){
+  const u=sign*1.65;
+  const bar=(y,r,color,mat)=>rod(at(u,y,-1.89),at(u,y,1.89),r,r,color,mat,10);
+  bar(eave-.015,.087,metal,0);
+  if(!b.shutters.closed){bar(eave-.112,.055,ceramic,8);continue}
+  const outside=[sign*c,0,sign*s];
+  for(let i=0;i<10;i++){
+   const lo=top+(eave-top)*i/10,hi=top+(eave-top)*(i+1)/10;
+   const col=i===8?[.94,.38,.085]:i<2?[.09,.18,.22]:[.19,.36,.39];
+   quad(at(u,lo,-1.9),at(u,hi,-1.9),at(u,hi,1.9),at(u,lo,1.9),col,8,outside);
+   bar(lo,.014,metal,0);
+  }
+  for(const edge of [-1,1]){
+   const v=edge*1.77;
+   rod(at(u,top,v),at(u,eave,v),.031,.031,rubber,8,6);
+   rod(at(u,top+1.22,v),at(u,top+1.47,v),.034,.034,aqua,4,6);
+  }
+ }
+}
 function foundationMenu(home){
  if(home.foundation)return;
  const {valid}=planCabin(home);
@@ -2583,6 +2659,7 @@ function fieldShelter(b,layout){
  const at=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]};
  const eave=layout.eave,ridge=eave+.55;
  if(b.foundation)drawFoundation(layout,at);
+ if(b.foundation&&b.shutters)drawShutters(layout,at);
  if(b.bed)drawGarden(b,eave);
  if(b.kitchen)drawKitchen(b);
  if(b.purifier)drawPurifier(b,eave);
@@ -2643,7 +2720,7 @@ function inventory(){
     save();play();toast('Forro instalado • menor perda de calor');
    }).disabled=state.fiber<2||state.alloy<1;
   }
-  if(home&&!state.sailing){foundationMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)}
+  if(home&&!state.sailing){foundationMenu(home);shutterMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)}
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -5287,6 +5364,20 @@ function cameraLimit(origin,delta,bench=null){
  const [x,y,z]=origin,[dx,dy,dz]=delta;
  const horizontal=dx*dx+dz*dz;
  let limit=1;
+ // Use the actual closed sheet for interaction rays and camera booms.
+ // A projected visibility bound would incorrectly block open stairways.
+ if(state.zone===0)for(const {b,c,s,top,eave} of cabins){
+  if(!b.foundation||!b.shutters?.closed)continue;
+  const u=(x-b.x)*c+(z-b.z)*s,v=(z-b.z)*c-(x-b.x)*s;
+  const du=dx*c+dz*s,dv=dz*c-dx*s;
+  if(abs(du)<.00001)continue;
+  for(const edge of [-1.65,1.65]){
+   const hit=(edge-u)/du;
+   if(hit<=0||hit>limit||abs(v+dv*hit)>1.9)continue;
+   const h=y+dy*hit;
+   if(h>=top&&h<=eave)limit=max(0,hit-.09/abs(du));
+  }
+ }
  for(const o of obstacles){
   if(bench&&o.bench===bench)continue;
   const ax=x-o.x,az=z-o.z,r=o.radius+.14;

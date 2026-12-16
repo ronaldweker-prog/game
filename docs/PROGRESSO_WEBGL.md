@@ -221,6 +221,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - O WebGL usa as alturas mínimas da malha das ilhas em seis escalas para descartar setores e objetos totalmente atrás do terreno. Mantém a simulação ativa e suspende o descarte junto ao chão quando a câmera pode atravessar a superfície.
 - `node tests/visibilidade.cjs` verificou alturas, câmera, limites, embarcação visível e cardume oculto pela ilha. Seis cenas em OpenGL ES por software a 800 × 450 ficaram idênticas pixel a pixel com e sem oclusão. Na vista da baía, 346.764 vértices enviados contra 464.973. Faltam medir CPU e FPS reais no PC e POCO e estudar oclusão por edifícios.
 
+### Painéis laterais do abrigo
+
+- Após instalar o piso, o PAC permite aplicar 2 fibras e 1 liga em painéis retráteis. As laterais fechadas bloqueiam passagem, câmera e alcance de coleta. As duas escadas ficam livres. Estado salvo com o abrigo. Abrigos antigos permanecem abertos.
+- Descarte conservador por uma cabine próxima, apenas para volumes totalmente atrás da lateral fechada. Três vistas renderizadas por software ficaram idênticas com e sem esse descarte. Passaram `node tests/paineis.cjs`, coleta, abrigo e visibilidade. Faltam animação de recolhimento, ajuste das mãos perto dos painéis e medições no POCO e PC.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
