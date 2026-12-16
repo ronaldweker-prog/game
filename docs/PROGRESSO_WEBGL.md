@@ -121,6 +121,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Passos com apoio alternado, ajuste da bacia ao alcance das pernas, giro, balanço dos braços, pouso e áudio direcional. A malha distante é reutilizada em repouso e atualizada com frequência reduzida em movimento.
 - `node tests/lia.cjs` percorreu as três rotas com teclado, verificando obstáculos, pés plantados, extensão das pernas, salto, bloqueio, retomada e saves antigos. Passaram abrigo, campanha, frota e animações. Quadros em OpenGL ES por software conferidos. Lia ainda usa rotas fixas, sem navegação livre ou rotina de colônia. Falta medir custo e ouvir os passos no celular e no PC.
 
+### Pulso do Observador e plataformas
+
+- A frente luminosa acompanha o relevo e a faixa laranja marca a largura do pulso. O PAC estima a aproximação e destaca a hora de saltar no toque e teclado. O intervalo de reutilização da Clarividência persiste ao recarregar. As bases dos três terminais têm rampas, apoio conforme a malha, sombra de contato e passos metálicos.
+- `node tests/lia.cjs` verifica subida, salto parado, andando e correndo com intervalos de atualização equivalentes a 24, 30 e 60 quadros por segundo, dano único e recarga durante a onda. Abrigo e simulações locais de campanha, frota, braços e editor passaram. Renderização do gelo e da plataforma conferida via OpenGL ES por software. Esses intervalos simulados não medem a taxa de quadros do aparelho.
+
 ## Próximas lacunas
 
-Priorizar resposta visual dos pulsos no Ártico, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar animações do Observador, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

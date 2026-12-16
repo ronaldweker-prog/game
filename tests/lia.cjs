@@ -135,6 +135,67 @@ state.x=0;update(3);assert.ok(lia.z<blocker[1]);
 delete state.escort;makeWorld();assert.equal(lia.z,2);
 state.escort={zone:2,z:-999,yaw:null};makeWorld();
 assert.equal(lia.z,lia.finish);assert.ok(Number.isFinite(lia.yaw));
+// Verify the metal decks directly against their generated polygon edges.
+for(const zone of [1,2,3]){
+ startRoute(zone);
+ const p=platform;
+ for(let i=0;i<p.sides;i++){
+  const a=TAU*i/p.sides;
+  for(const t of [0,.25,.5,.75]){
+   const r=p.inner+(p.outer-p.inner)*t;
+   const x=p.x+r*cos(a),z=p.z+r*sin(a);
+   assert.ok(abs(terminalAt(x,z)-(p.top+(p.low-p.top)*t))<1e-6);
+  }
+ }
+ state.z=p.z+p.outer+.4;state.y=supportAt(0,state.z)+1.68;
+ state.foresightUntil=99;
+ keys.add('KeyW');
+ for(let i=0;i<100;i++){
+  const h=state.y;update(1/60);
+  assert.ok(abs(state.y-h)<.026);
+ }
+ assert.ok(abs(state.y-p.top-1.68)<.001);keys.clear();
+}
+function onIce(){
+ state=fresh();state.zone=3;state.stage=8;
+ respawn();makeWorld();play();
+ state.z=6;state.y=supportAt(0,state.z)+1.68;
+ state.clock=2;state.foresightUntil=12;
+}
+for(const [fps,walk,run] of [[30,false,false],[60,true,false],[24,true,true]]){
+ onIce();
+ if(walk)keys.add('KeyW');
+ if(run)keys.add('ShiftLeft');
+ let warned=false,jumped=false;
+ for(let i=0;i<fps*2.3;i++){
+  if(waveCue().startsWith('Prepare'))warned=true;
+  if(!jumped&&waveCue().startsWith('Pule')){
+   hud();assert.ok($('goal').innerHTML.includes('Pule agora'));
+   if(walk)$('jump').onpointerdown({pointerId:7});
+   else window.onkeydown({code:'Space',preventDefault(){}});
+   jumped=true;
+  }
+  update(1/fps);
+  if(jumped)$('jump').onpointerup();
+ }
+ assert.ok(warned&&jumped);
+ assert.equal(state.hp,100);assert.equal(state.hit,undefined);
+}
+onIce();update(1.68);assert.equal(state.hp,66);
+assert.equal(state.hit,0);save();state=read('renascer.coral1');makeWorld();
+assert.equal(state.foresightUntil,12);
+update(.5);assert.equal(state.hp,66);assert.equal(waveCue(),'');
+for(const radius of [1,5,9,16,26,31]){
+ state.clock=radius/waveSpeed;cursor=0;drawPulse();
+ assert.ok(cursor>0&&vertices.subarray(0,cursor).every(Number.isFinite));
+ for(let j=0;j<cursor;j+=10){
+  const x=vertices[j],z=vertices[j+2];
+  assert.ok(abs(hypot(x,z+14)-radius)<.11);
+  const clearance=vertices[j+1]-supportAt(x,z);
+  assert.ok(clearance>.29&&clearance<waveHeight+.01);
+ }
+ cursor=0;
+}
 state.zone=0;makeWorld();assert.equal(lia,null);save();assert.ok(!state.escort);
 `);
-console.log('Lia, resgate, enquadramento, terreno, interação e recarga OK');
+console.log('Lia, resgate, enquadramento, terreno, pulsos, interação e recarga OK');

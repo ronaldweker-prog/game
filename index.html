@@ -34,6 +34,7 @@ meter{width:76px;height:12px;margin-left:6px;vertical-align:middle;accent-color:
 #nub{position:absolute;inset:30px;border-radius:100%;background:#ddffff80;border:2px solid #fff9}
 #act,#jump,#dive{border-radius:50%;padding:0;width:var(--size);height:var(--size);right:max(22px,env(safe-area-inset-right));font-size:23px;background:#082c3b99;border:2px solid #fff8}
 #act{bottom:26px;right:calc(32px + var(--size));width:calc(var(--size)*1.48);height:calc(var(--size)*1.48);font-size:13px;color:#a4ffed;border-color:#87ffeb;background:#033343c9}
+#jump.cue{background:#ffb34e;color:#111e29;box-shadow:0 0 18px #ffa135}
 #jump{bottom:calc(24px + var(--size))}#dive{bottom:14px}
 #hud.lefty #act{right:auto;left:calc(32px + var(--size))}
 #hud.lefty #jump,#hud.lefty #dive{right:auto;left:max(22px,env(safe-area-inset-left))}
@@ -137,7 +138,7 @@ precision highp int;
 in vec3 P,N,C;
 flat in int M;
 uniform vec3 eye,sun,forward,foot,liaFoot;
-uniform float time,light,storm,lamp;
+uniform float time,light,storm,lamp,wave;
 uniform int zone;
 uniform sampler2D noiseMap;
 out vec4 color;
@@ -227,7 +228,7 @@ void main(){
    if(M==1 && zone==0 && P.y<.42)albedo*=.74+.26*smoothstep(.05,.42,P.y);
   }
   c=albedo*(vec3(.29,.41,.53)+.12*n.y+vec3(1.,.89,.68)*diffuse*.78);
-  if((M==1||M==13)&&abs(P.y-foot.y)<1.6){
+  if((M==1||M==13||M==14)&&abs(P.y-foot.y)<1.6){
    vec2 shift=P.xz-foot.xz;
    vec2 shadow=-sun.xz*(.9+1.7*(1.-max(0.,sun.y)));
    float u=clamp(dot(shift,shadow)/max(.001,dot(shadow,shadow)),0.,1.);
@@ -235,7 +236,7 @@ void main(){
    float contact=1.-smoothstep(.03,.55,length(shift));
    c*=1.-max(contact*.49,body*.42*light*(1.-storm));
   }
-  if(zone>0 && (M==1 || (zone==2 && M==0)) && abs(P.y-liaFoot.y)<.13){
+  if(zone>0 && (M==1 || M==14 || (zone==2 && M==0)) && abs(P.y-liaFoot.y)<.13){
    vec2 shift=P.xz-liaFoot.xz;
    c*=.45+.55*smoothstep(.08,.48,length(shift));
   }
@@ -295,6 +296,13 @@ void main(){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
   if(!wet)c=mix(c,mix(horizon(),vec3(.28,.37,.46)*(.55+.62*light),storm),1.-exp(-(.004+.024*storm)*dist));
  }
+ if(zone==3 && wave>=0. && (M==1||M==14)){
+  float offset=abs(length(P.xz-vec2(0.,-14.))-wave);
+  float band=1.-smoothstep(.76,.91,offset);
+  float core=1.-smoothstep(.0,.37,offset);
+  c=mix(c,vec3(1.,.39,.065),band*.69);
+  c+=core*vec3(.94,.55,.2);
+ }
  if(M==4)c+=C*(.16+.72*(1.-light));
  if(M!=5 && lamp>.5){
   float spot=smoothstep(.8,.982,dot(v,forward));
@@ -315,7 +323,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wave'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -503,9 +511,12 @@ function palm(x,z,h){
 }
 const islands=[[0,0,21,4.2],[37,-28,14,5],[-45,-33,23,16],[58,32,18,11],[-55,32,26,18],[6,-86,28,24],[82,-77,32,19]];
 function height(x,z){
- if(state.zone===1)return .35*sin(x*.5)*cos(z*.36);
+ if(state.zone===1)return .35*sin(x*.5)*cos(z*.36)*smoothPart((hypot(x,z+17)-5)/2.5);
  if(state.zone===2)return .08;
- if(state.zone===3)return 1+.63*sin(x*.21)*cos(z*.19)+.28*sin(x*.51+z*.2);
+ if(state.zone===3){
+  const hills=.63*sin(x*.21)*cos(z*.19)+.28*sin(x*.51+z*.2);
+  return 1+hills*smoothPart((hypot(x,z+14)-6.2)/3.2);
+ }
  let y=-10+sin(x*.35)*cos(z*.24);
  for(const [a,b,r,h] of islands){
   let d=hypot(x-a,z-b)/r;
@@ -554,9 +565,28 @@ function grid(size,step,sea=false){
   prev=row;
  }
 }
+// Match the polygon and taper of the raised terminal, including the rim.
+// The rest of the scene still uses the triangulated floor underneath.
+let platform=null;
+function terminalAt(x,z){
+ const p=platform;
+ if(!p||state.zone!==p.zone)return -Infinity;
+ const dx=x-p.x,dz=z-p.z;
+ if(abs(dx)>p.outer||abs(dz)>p.outer)return -Infinity;
+ const angle=atan2(dz,dx),step=TAU/p.sides;
+ const a=step*(floor(angle/step)+.5);
+ const d=(dx*cos(a)+dz*sin(a))/cos(step*.5);
+ if(d>p.outer)return -Infinity;
+ return p.top-(p.top-p.low)*max(0,d-p.inner)/(p.outer-p.inner);
+}
 function relay(x,z,r){
  const y=height(x,z);
- rod([x,y-.65,z],[x,y+.28,z],r*1.34,r*1.09,metal,0,24);
+ if(state.zone===0)rod([x,y-.65,z],[x,y+.28,z],r*1.34,r*1.09,metal,0,24);
+ else{
+  const inner=r*1.09,outer=inner+1.16,top=y+.28,low=floorAt(x,z)-.035,sides=48;
+  platform={x,z,inner,outer,low,top,sides,zone:state.zone};
+  rod([x,low,z],[x,top,z],outer,inner,metal,14,sides);
+ }
  hoop(x,y+.28,z,r*.95,.055,aqua,4,false);
  hoop(x,y+r+.12,z,r,.24,porcelain);
  hoop(x,y+r+.12,z,r-.24,.055,aqua,4);
@@ -611,7 +641,7 @@ function trimGrass(){
 }
 let palms=[];
 function makeWorld(){
- obstacles.length=0;tufts=null;
+ obstacles.length=0;tufts=null;platform=null;
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -748,7 +778,7 @@ function read(key,fallback){
 const defaultControls={bob:.65,size:56,sensitivity:1,quality:.87,sound:true,distance:2.85,cameraHeight:.68};
 let state=read('renascer.coral1',fresh()),settings={...defaultControls,...read('coral.options',{})};
 let saved=!!read('renascer.coral1',null),mode='home',t=0,filmTime=0,shot,afterFilm,toastTimer=0,warning=false;
-let velocity=0,swimming=false,selected=null,lastSave=0,cooldown=0;
+let velocity=0,swimming=false,selected=null,lastSave=0;
 const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 $('hud').classList.toggle('pc',!touch);
 $('play').textContent=saved?'Continuar':'Iniciar história';
@@ -825,7 +855,7 @@ function footSound(x,z,weight,side,walker=motion){
   weight*=.81/(1+.14*d*d);
  }
  const terrain=floorAt(x,z);
- const surface=deckAt(x,z)>=terrain?'timber':state.zone===1?'stone':state.zone===2?'metal':
+ const surface=terminalAt(x,z)>=terrain?'metal':deckAt(x,z)>=terrain?'timber':state.zone===1?'stone':state.zone===2?'metal':
   state.zone===3?'ice':terrain<.04?'shallows':terrain<1.4?'sand':'soil';
  const hit=audio.createBufferSource(),level=audio.createGain();
  hit.buffer=impactBuffer(surface);
@@ -1201,7 +1231,7 @@ function nextStage(){
  }
  if(state.stage===6)placeLia();
  if(state.stage===7)state.hp=100;
- if(state.stage===8){state.clock=0;cooldown=0;delete state.hit;}
+ if(state.stage===8){state.clock=0;delete state.foresightUntil;delete state.hit;}
  if(state.zone!==0)state.sailing=false;
  save();scene(previous[5],previous[6],state.stage===9?choice:play);
 }
@@ -1923,7 +1953,7 @@ function deckAt(x,z,stairsOnly=false){
  }
  return -Infinity;
 }
-function supportAt(x,z){return max(floorAt(x,z),deckAt(x,z))}
+function supportAt(x,z){return max(floorAt(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
 function ceilingAt(x,z){
  if(state.zone!==0)return Infinity;
  let limit=Infinity;
@@ -2495,7 +2525,37 @@ window.onkeyup=e=>keys.delete(e.code);
 window.onblur=()=>{release();if(mode==='game')options()};
 window.onpagehide=()=>{if(saved)save()};
 const key=code=>Number(keys.has(code));
-const pulse=()=>((state.clock%6)/6)*32;
+// Time the visible front, the PAC hint and the jump against one wave.
+const wavePeriod=6,waveSpeed=32/wavePeriod,waveHalf=.91,waveHeight=.48;
+const pulse=()=>state.clock%wavePeriod*waveSpeed;
+function waveCue(){
+ if(state.stage!==8||state.zone!==3||motion.jumpHeld||abs(velocity)>.01)return '';
+ const {x,z}=state,r=hypot(x,z+14),gap=r-pulse();
+ if(gap<0||r>32+waveHalf||state.hit===floor(state.clock/wavePeriod))return '';
+ const closing=waveSpeed-(motion.vx*x+motion.vz*(z+14))/max(r,.01);
+ const seconds=gap/max(.01,closing);
+ if(seconds>1.25)return '';
+ return seconds>.46?'Prepare o salto':touch?'Pule agora ↑':'Pule agora · Espaço';
+}
+function drawPulse(){
+ const radius=pulse();
+ if(radius<.025)return;
+ // A pair of crossing strips follows the surface. Unlike a horizontal
+ // hoop, the upper edge stays near the actual clearance on slopes.
+ const n=max(32,Math.ceil(radius*6));
+ let prior;
+ for(let i=0;i<=n;i++){
+  const a=TAU*i/n,c=cos(a),s=sin(a),x=radius*c,z=radius*s-14;
+  const y=supportAt(x,z)+waveHeight;
+  const top=[x,y,z],bottom=[x,y-.142,z];
+  const outer=[x+.105*c,y-.072,z+.105*s],inner=[x-.105*c,y-.072,z-.105*s];
+  if(prior){
+   quad(prior.top,top,bottom,prior.bottom,[1,.35,.043],4,[c,0,s]);
+   quad(prior.inner,inner,outer,prior.outer,[1,.86,.34],4,[0,1,0]);
+  }
+  prior={top,bottom,inner,outer};
+ }
+}
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
@@ -2748,11 +2808,11 @@ function update(dt){
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
  if(state.zone===0&&state.builds.some(underRoof))state.hp=min(100,state.hp+dt*15);
- if(state.stage===8){
-  const range=hypot(state.x,state.z+14),cycle=floor(state.clock/6);
-  if(abs(pulse()-range)<.91&&state.hit!==cycle&&state.y<ground+.48){
+ if(state.zone===3&&state.stage===8){
+  const range=hypot(state.x,state.z+14),cycle=floor(state.clock/wavePeriod);
+  if(abs(pulse()-range)<waveHalf&&state.hit!==cycle&&state.y<ground+waveHeight){
    state.hit=cycle;
-   if(state.clock>cooldown&&random()<.55){cooldown=state.clock+10;toast('Clarividência • esquiva')}
+   if(state.clock>(state.foresightUntil||0)&&random()<.55){state.foresightUntil=state.clock+10;toast('Clarividência • esquiva')}
    else{state.hp-=34;toast('Pule quando o pulso chegar');chime(83)}
   }
  }
@@ -2769,7 +2829,9 @@ function hud(){
  $('orbit').hidden=!state.sailing||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
  $('camera').textContent=state.third?'3ª':'1ª';
- $('goal').innerHTML='<small>'+g.area+'</small><br>'+g.task;
+ const cue=waveCue();
+ $('jump').classList.toggle('cue',cue.startsWith('Pule'));
+ $('goal').innerHTML='<small>'+g.area+'</small><br>'+(cue||g.task);
  $('dive').hidden=state.sailing||(swimming&&state.stage<3);
  $('dive').ariaLabel=swimming?'Mergulhar':'Agachar';
  $('dive').textContent=swimming?'↓':'⇣';
@@ -3242,8 +3304,8 @@ function solePitch(x,z,yaw,weight){
  if(weight<=.001)return 0;
  const dx=sin(yaw),dz=-cos(yaw);
  if(deckAt(x,z)>-Infinity)return 0;
- const heel=floorAt(x-.102*dx,z-.102*dz);
- const toe=floorAt(x+.186*dx,z+.186*dz);
+ const heel=supportAt(x-.102*dx,z-.102*dz);
+ const toe=supportAt(x+.186*dx,z+.186*dz);
  return clamp(atan2(toe-heel,.288),-.48,.48)*weight;
 }
 function tiltMesh(start,pivot,pitch){
@@ -3610,7 +3672,7 @@ function placeLia(){
  const record=state.escort?.zone===zone?state.escort:null;
  const z=Number.isFinite(record?.z)?clamp(record.z,finish,start):start;
  const yaw=Number.isFinite(record?.yaw)?clamp(record.yaw,-PI,PI):zone===1?PI-.52:-PI+.44;
- const x=routeX(zone,z),y=floorAt(x,z);
+ const x=routeX(zone,z),y=supportAt(x,z);
  block(x,z,.32,y-.16,y+1.8);
  lia={zone,x,y,z,yaw,finish,body:obstacles.at(-1),waiting:record?.waiting===true,
   turn:0,pitch:0,greet:0,speed:0,quiet:0,phase:0,pace:0,run:0,crouch:0,stairs:0,
@@ -3681,13 +3743,13 @@ function guideStep(dt){
  // Never push the player out of the way, even if they stop on the route.
  if(clearance<.78&&clearance<r)g.speed=0;
  else if(distance>.00001||walking&&gap<.001){
-  g.x=nx;g.z=nz;g.y=floorAt(nx,nz);
+  g.x=nx;g.z=nz;g.y=supportAt(nx,nz);
  }
  const mx=g.x-x,mz=g.z-z,speed=hypot(mx,mz)/dt;
  g.quiet=max(0,g.quiet-dt);
  g.land=approach(g.land,0,12,dt);
  if(zone===3&&state.stage===8){
-  const cycle=floor(state.clock/6),ahead=hypot(g.x,g.z+14)-pulse();
+  const cycle=floor(state.clock/wavePeriod),ahead=hypot(g.x,g.z+14)-pulse();
   if(g.cycle!==cycle&&ahead>1.6&&ahead<2.24){
    g.cycle=cycle;g.jump=.8;
   }
@@ -3746,7 +3808,7 @@ function guidePose(g){
   const foot=g.feet[(side+1)/2],dx=foot.x-g.x,dz=foot.z-g.z;
   const u=cy*dx+sy*dz,v=sy*dx-cy*dz+g.air*side*.09;
   const slope=solePitch(foot.x,foot.z,g.yaw,clamp(1-foot.lift*8-g.air,0,1));
-  const ankle=floorAt(foot.x,foot.z)-g.y+.103/cos(slope)+foot.lift+g.air*(side>0?1.23:1.1);
+  const ankle=supportAt(foot.x,foot.z)-g.y+.103/cos(slope)+foot.lift+g.air*(side>0?1.23:1.1);
   const hip=side*.098+shift;
   bob=min(bob,ankle+sqrt(max(0,.873**2-(hip-u)**2-v*v))-.967);
   legs.push({hip,ankle:[u,ankle,v],slope});
@@ -3852,7 +3914,7 @@ function actors(){
   }
  }else if(s.zone===3){
   manta(0,8+sin(t*.67),-19,3.9);
-  hoop(0,1.82,-14,pulse(),.11,amber,4,false);
+  if(s.stage===8)drawPulse();
  }else if(s.zone===2)manta(15*sin(t*.42),7,-16,2);
  if(s.zone===0&&s.ending===1){
   for(let i=0;i<160;i++){
@@ -4017,6 +4079,7 @@ function frame(now){
  gl.uniform1f(loc.light,clamp((sun[1]+.19)*2.75,0,1));
  gl.uniform1f(loc.storm,storm);
  gl.uniform1f(loc.lamp,Number(state.lamp&&mode==='game'));
+ gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,innerWidth<innerHeight?1.03:1.34);
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
  draw(scenery,cam);
