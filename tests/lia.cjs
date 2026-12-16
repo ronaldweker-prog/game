@@ -196,6 +196,51 @@ for(const radius of [1,5,9,16,26,31]){
  }
  cursor=0;
 }
+// One signal per boundary. Character animation must not consume gameplay RNG.
+onIce();
+const tones=[];
+audio={currentTime:0,createOscillator:()=>({
+ frequency:{set value(f){tones.push(f)}},start(){},stop(){},connect(){}
+}),createGain:()=>({gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}})};
+state.clock=4.34;update(.02);assert.equal(tones.length,2);
+state.clock=5.98;update(.05);assert.equal(state.observerSignals,1);
+assert.equal(tones.length,5);assert.ok(observerBeat().release>.98);
+settings.sound=false;state.clock=11.99;update(.03);
+assert.equal(state.observerSignals,2);assert.equal(tones.length,5);
+settings.sound=true;
+inventory();pac('Registro do Observador').onclick();
+assert.ok($('panel').innerHTML.includes('6 s'));
+pac('Ouvir emissão').onclick();assert.equal(tones.length,8);
+audio=null;play();save();state=read('renascer.coral1');
+assert.equal(state.observerSignals,2);
+function span(){
+ const original=seed;
+ cursor=0;observer();assert.equal(seed,original);
+ assert.ok(cursor>0&&cursor<125000,cursor);
+ assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));
+ let left=Infinity,right=-Infinity;
+ for(let i=0;i<cursor;i+=10){
+  left=min(left,vertices[i]);right=max(right,vertices[i]);
+ }
+ cursor=0;return right-left;
+}
+state.clock=5.99;
+assert.ok(observerBeat().charge>.98);
+const folded=span();
+nextStage();assert.equal(mode,'film');assert.equal(state.stage,9);
+for(const [width,screenHeight] of [[390,844],[960,540]]){
+ innerWidth=width;innerHeight=screenHeight;
+ for(const elapsed of [0,1.5,3,5,7.8]){
+  filmTime=elapsed;
+  const cam=camera(),[u,v,d]=viewPoint(cam,[0,13.1,-13]);
+  assert.ok(d>1&&abs(u)<.4*d&&abs(v)<.58*d);
+  const size=span();
+  if(elapsed>=5)assert.ok(size>folded+5);
+ }
+}
+skip();assert.equal(mode,'panel');
+pac('Transmitir às colônias').onclick();
+assert.equal(state.ending,0);assert.equal(state.observerSignals,2);
 state.zone=0;makeWorld();assert.equal(lia,null);save();assert.ok(!state.escort);
 `);
-console.log('Lia, resgate, enquadramento, terreno, pulsos, interação e recarga OK');
+console.log('Lia, resgate, enquadramento, terreno, pulsos, Observador, interação e recarga OK');

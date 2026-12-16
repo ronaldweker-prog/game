@@ -413,7 +413,7 @@ function draw(batch,cam){
  }
 }
 const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.53,.11],wood=[.42,.24,.11],basalt=[.34,.36,.34];
-function rod(a,b,r,s,color,mat=0,res=8){
+function rod(a,b,r,s,color,mat=0,res=8,caps=true){
  const axis=unit(sub(b,a)),side=unit(cross(axis,abs(axis[1])>.9?[1,0,0]:[0,1,0])),front=cross(axis,side);
  const dir=t=>add(mul(side,cos(t)),mul(front,sin(t)));
  let u=side;
@@ -421,8 +421,8 @@ function rod(a,b,r,s,color,mat=0,res=8){
   let v=dir(i*TAU/res);
   const p=add(a,mul(u,r)),q=add(a,mul(v,r)),k=add(b,mul(v,s)),l=add(b,mul(u,s));
   quad(p,q,k,l,color,mat);
-  if(s&&mat!==3)tri(b,l,k,color,mat,axis);
-  if(r&&mat!==3)tri(a,q,p,color,mat,mul(axis,-1));
+  if(caps&&s&&mat!==3)tri(b,l,k,color,mat,axis);
+  if(caps&&r&&mat!==3)tri(a,q,p,color,mat,mul(axis,-1));
   u=v;
  }
 }
@@ -2230,6 +2230,7 @@ function inventory(){
   if(raft&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
   if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',changeCrew);
  }
+ if(state.stage>=8)button('Registro do Observador',signalLog);
  if(state.stage>0)button('Diário de Lia',()=>{
   panel('Registros recuperados',story.slice(0,state.stage).map(s=>'<small>'+s[5]+'</small><p>'+s[6]+'</p>').join(''));
   button('Voltar',inventory);
@@ -2722,7 +2723,9 @@ function update(dt){
   if(motion.transfer.elapsed>=.78)motion.transfer=null;
   return;
  }
+ const previousClock=state.clock;
  state.clock+=dt;
+ if(state.zone===3&&state.stage===8)observeSignal(previousClock);
  const before=forecast(state.calendar,state.zone);
  const previousSecond=floor(state.calendar);
  state.calendar+=dt;
@@ -2862,6 +2865,124 @@ function hud(){
   $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(draft.home?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
  }
  if(t>toastTimer)$('toast').hidden=true;
+}
+// VISÃO projects the observed signal onto the existing ray silhouette.
+// A wave of light travels from the tips to the head before each discharge.
+function observerBeat(){
+ const reveal=state.stage===9;
+ const phase=state.clock%wavePeriod;
+ const spread=reveal?smoothPart((filmTime-.65)/4.2):0;
+ const fade=reveal?1-smoothPart(filmTime/1.34):1;
+ const charge=fade*smoothPart((phase-4.35)/1.65);
+ const release=fade*(1-smoothPart(phase/.94));
+ return {spread,charge,release};
+}
+function observer(){
+ const start=cursor;
+ const {spread,charge,release}=observerBeat();
+ const beat=charge+release;
+ const y=13.45+.37*sin(t*.92)+.43*charge-.35*release;
+ const p=(u,h,v)=>[u,y+h,v-17.75];
+ const shell=[.055,.16,.225],ridge=[.21,.43,.5],ice=[.48,.82,.84];
+ const signal=mix(aqua,amber,beat);
+ const flare=mix([.046,.41,.55],signal,max(spread,beat));
+ // Smooth chordwise curvature, a delayed stroke at the tips and a
+ // travelling fold at the trailing edge. Adjacent panels share vertices.
+ for(const side of [-1,1]){
+  let prev;
+  for(let i=0;i<=16;i++){
+   const f=i/16,tip=f*f,fold=sin(PI*f);
+   const twist=.59*sin(1.8*t-3*f)+.96*beat-1.85*sin(PI*release);
+   const width=1.08+f*(7.3+2.24*spread-1.27*charge);
+   const depth=7.05*(1-f)**.77+.08;
+   const row=[];
+   for(let j=0;j<=5;j++){
+    const q=j/5,curve=sin(PI*q);
+    const h=fold*(.76+.59*curve)+tip*(2.65*spread+2.18*twist)+.4*f*sin(t*1.93-3*f-q*2.5)-q*.52;
+    const v=3.26-5.64*tip+1.42*fold-depth*q+.28*curve;
+    const pt=p(side*(width+.41*curve*fold),h,v);
+    row.push(pt);
+    if(!i||!j)continue;
+    const tint=mix(shell,ridge,.12+.53*curve+.24*(1-f));
+    const n=unit(cross(sub(pt,row[j-1]),sub(pt,prev[j])));
+    quad(prev[j-1],row[j-1],pt,prev[j],tint,0,mul(n,n[1]<0?-1:1));
+    if(j===1||j===4){
+     const d=abs(f-(1.35-1.53*charge));
+     const shine=max(spread*.8,release,1-smoothPart(d/.25));
+     const r=(j===1?.065:.03)*(1-.49*f);
+     rod(prev[j],pt,r,r,mix([.04,.38,.49],signal,shine),4,4,false);
+    }
+   }
+   if(i){
+    rod(prev[0],row[0],.124-.085*f,.12-.085*f,ice,8,5,false);
+    if(i%2===0){
+     const tail=add(row[5],[side*(.21+f*.5),-.32-.38*sin(t*1.86-f*4),-.83-fold*1.3]);
+     tri(prev[4],row[4],tail,ridge,0,[0,1,0]);
+     rod(row[4],tail,.044,.012,flare,4,4,false);
+     rod(row[1],row[2],.048,.021,ice,8,4,false);
+    }
+   }
+   prev=row;
+  }
+  // Paired sensory filaments bend progressively behind the head.
+  let last=p(side*1.15,-.26,2.95);
+  for(let i=1;i<=9;i++){
+   const f=i/9;
+   const end=p(side*(1.15+1.05*sin(PI*f)+.27*sin(3*f+t)*f),
+    -.26-f*(2.1+.49*sin(t+f*4)),2.95+1.88*sin(f*2.45));
+   rod(last,end,.108-.008*i,.10-.008*i,i%3===0?signal:shell,i%3===0?4:8,5,false);
+   last=end;
+  }
+  oval(last,[.085,.165,.083],signal,4,6);
+ }
+ oval(p(0,0,0),[1.88,1.16,4.43],shell,0,16);
+ for(let i=0;i<6;i++){
+  const v=2.31-i*1.01,w=1.77-.089*i;
+  oval(p(0,.61-.09*i,v),[w,.72,1.33],i%2?ridge:metal,8,8);
+  oval(p(0,1.31-.092*i,v),[.16,.065,.42],flare,4,6);
+ }
+ // Concentric bands visualize the signal detected by the PAC.
+ const lid=1-.55*charge+.21*spread;
+ oval(p(0,-.14,3.35),[1.53,.94,1.18],metal,0,14);
+ oval(p(0,-.17,4.15),[1.15,.71*lid,.57],rubber,8,12);
+ oval(p(0,-.19,4.45),[.8,.51*lid,.36],signal,4,12);
+ oval(p(0,-.2,4.62),[.56,.41*lid,.29],metal,0,12);
+ oval(p(.09*sin(t*.65),-.22,4.82),[.129,.33*lid,.145],mix(amber,porcelain,beat),4,8);
+ for(let side of [-1,1]){
+  for(let j=0;j<4;j++){
+   const h=.19-.23*j;
+   rod(p(side*1.08,h,4.02),p(side*(1.54-.07*j),h-.12,3.21),.059,.023,flare,4,5,false);
+  }
+ }
+ let last=p(0,-.22,-3.15);
+ for(let i=1;i<=12;i++){
+  const f=i/12;
+  const end=p(1.19*f*sin(t*1.51-4*f),-.21+f*sin(t-3*f),-3.15-9.71*f);
+  rod(last,end,.51*(1-f)+.069,.51*(1-f)+.027,i%4?metal:flare,i%4?0:4,6,false);
+  last=end;
+ }
+ const aim=.19+.15*smoothPart((17-state.z)/24);
+ tiltMesh(start,p(0,0,0),-aim*(state.stage===9?1-smoothPart(filmTime/1.34):1));
+}
+function observerCall(){
+ chime(123.47,.91,.052);chime(185,.66,.023);chime(249,.38,.009);
+}
+function observeSignal(previous){
+ const now=state.clock,cycle=floor(now/wavePeriod);
+ if(previous<wavePeriod*cycle){
+  observerCall();
+  state.observerSignals=(state.observerSignals||0)+1;
+ }else if(previous<cycle*wavePeriod+4.35&&now>=cycle*wavePeriod+4.35){
+  chime(370,.45,.016);chime(494,.32,.008);
+ }
+}
+function signalLog(){
+ const count=state.observerSignals||0;
+ panel('VISÃO • Observador','<small>Ártico · Registro do PAC</small><p>Emissões registradas · '+count+
+  '</p><p>'+ (count>=2?'Intervalo entre emissões · '+wavePeriod+' s. A luz percorre as asas antes de cada pulso. O sinal grave marca a partida da onda.':state.stage>=9?'O PAC não registrou emissões suficientes para calcular o intervalo.':'A luz muda nas pontas das asas. O PAC precisa registrar duas emissões para medir o intervalo.')+
+  '</p><p>'+(state.stage>=9?'VISÃO V • Convergência. Reconheci vozes de pessoas desaparecidas no sinal.':'Lia • Espere a faixa laranja se aproximar antes de pular.')+'</p>');
+ if(count)button('Ouvir emissão',observerCall).disabled=!settings.sound||!audio;
+ button('Voltar',inventory);
 }
 function manta(x,y,z,size){
  const p=(a,b,c)=>[x+a*size,y+b*size,z+c*size];
@@ -3913,7 +4034,7 @@ function actors(){
    }
   }
  }else if(s.zone===3){
-  manta(0,8+sin(t*.67),-19,3.9);
+  observer();
   if(s.stage===8)drawPulse();
  }else if(s.zone===2)manta(15*sin(t*.42),7,-16,2);
  if(s.zone===0&&s.ending===1){
@@ -3976,6 +4097,12 @@ function camera(dt=0){
    const arc=.35+(.33-.31*narrow)*dolly;
    eye=[-2.3+radius*sin(arc),floorAt(-2.3,4)+1.648-.21*dolly,4+radius*cos(arc)];
    target=[-2.3,floorAt(-2.3,4)+1.59-.21*dolly-.18*readWatch(),4];
+  }else if(s.zone===3&&s.stage===9&&mode==='film'){
+   const progress=smoothPart(filmTime/7.2);
+   const narrow=clamp(1-innerWidth/innerHeight,0,.66);
+   const distance=3.45+(10.5+18*narrow)*progress;
+   eye=[(1.52-4.72*progress),12.3+7.44*progress,-12.93+distance];
+   target=[0,13.15+progress*.27-1.16*(1-smoothPart(filmTime/1.34)),-13.12-3.43*progress];
   }else if(mode==='home'||s.ending>=0){
    eye=[-22+sin(t*.11)*3,8+sin(t*.17),28];
    target=[-8,3,0];
