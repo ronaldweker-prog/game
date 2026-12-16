@@ -176,6 +176,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - A textura do solo e das rochas usa projeção triplanar para evitar riscos alongados nas encostas. Inclui relevo superficial na iluminação, estratos de pedra, areia ondulada com faixa úmida e neve com marcas de vento. O detalhe diminui com a distância e o ângulo de visão, sem mudar a colisão.
 - `node tests/passos.cjs` compara a altura física com 5.184 pontos da malha em trocas de zona e verifica o piso do céu. Passaram também abrigo, Lia, campanha, frota, braços e editor. Shaders compilados e seis vistas conferidas em OpenGL ES por software. Medir custo do shader e estabilidade em movimento no POCO e em navegador de PC.
 
+### Recursos da ilha e preensão
+
+- A fibra ganhou folhas dobradas com pontas turquesa e vento no shader. A liga é um cartucho com carcaça danificada e núcleo removível. A mão gira, segura a peça entre os dedos e acompanha a orientação do pulso. A ferramenta mantém a amostra na pinça. O cenário usa um lote separado de 8.940 vértices quando completo, atualizado apenas quando muda a disponibilidade ou altura dos recursos. Mantidos IDs, créditos e formato de save.
+- `node tests/coleta.cjs` verifica ação por toque e tecla E, amostras em retrato e paisagem, malhas finitas, recarga, regeneração e ausência de novos envios do lote em 120 atualizações sem mudanças. Passaram também passos, abrigo, Lia, campanha, frota, braços e editor. Imagens de coleta verificadas em OpenGL ES por software. Faltam multitoque e desempenho no aparelho.
+
 ## Próximas lacunas
 
-Priorizar materiais coletáveis, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

@@ -111,6 +111,11 @@ void main(){
   return;
  }
  if(M==10)P+=(right*norm.x+up*norm.y)*norm.z;
+ if(M==15){
+  float bend=clamp(length(N)-1.,0.,1.);
+  float wind=(.052+storm*.14)*bend*bend;
+  P.xz+=wind*vec2(sin(time*1.8+P.x*.8+P.z),.48*cos(time*1.1+P.x));
+ }
  if(M==3) P.x+=(.075+storm*.17)*sin(time*1.6+P.x*.8+P.z)*max(0.,norm.y);
  if(M==2){
   float swell=sin(P.x*.37+P.z*.24+time*1.8);
@@ -328,6 +333,10 @@ void main(){
    float weave=noise(vec2(P.x+P.z,P.y)*170.);
    c*=.94+.12*weave;
    c+=vec3(.085,.139,.16)*pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
+  }
+  if(M==15){
+   float tip=smoothstep(.78,.89,C.g);
+   c=C*(.31+.57*abs(dot(n,sun))*light)+C*tip*.56;
   }
   if(M==3)c+=albedo*(.09+.25*grain);
   if(M==0 && C.r<.12){
@@ -2259,7 +2268,7 @@ function rebuildShelters(){
   if(b.foundation)layout.rails=stairRails(layout);
   cabins.push(layout);fieldShelter(b,layout);
  }
- spatialUpload(shelters);
+ spatialUpload(shelters);updateDeposits(true);
 }
 function fieldShelter(b,layout){
  const at=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]};
@@ -3198,6 +3207,7 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
   for(let j=0;j<3;j++)vertices[k+j]=r[j]*x+u[j]*y+f[j]*z+(k===i?wrist[j]:0);
  }
+ if(side>0&&motion.pickup)return {f,u,r};
 }
 function wristPAC(arm,wrist){
  const p=add(mix(arm,wrist,.8),[0,.048,0]);
@@ -3778,7 +3788,7 @@ function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
   const hand=mix(unit(sub(wrist,elbow)),[-sin(inward),.14,cos(inward)],grip);
-  glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close,copper);
+  return glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close,copper);
 }
 function diver(){
  const s=state,m=motion;
@@ -3858,9 +3868,9 @@ function diver(){
    }else if(reach)goal=mix(goal,[.175,1.32,.55],reach);
   }
   const {elbow,wrist}=solveArm(side,shoulder,goal,swim);
-  drawArm(side,shoulder,elbow,wrist,copper,grip,curl,false,inward);
+  const grasp=drawArm(side,shoulder,elbow,wrist,copper,grip,curl,false,inward);
   if(meal)mealProp(wrist,meal,inward);
-  else if(tool||origin)gatherProp(wrist,reach,tool,origin);
+  else if(tool||origin)gatherProp(wrist,reach,tool,origin,grasp);
  }
  // Tilt about the chest when swimming, around the hips while walking.
  const cy=cos(yaw),sy=sin(yaw);
@@ -3936,14 +3946,14 @@ function gatherPose(wrist,cam,reach){
   wrist[0]+=(dx*.48+(equipped?.023:-.045))*reach;
   wrist[1]+=(dy*.38+(equipped?-.034:.02))*reach;
  }
- gatherProp(wrist,reach,equipped,job?[dx*.85,dy*.85,.85]:null);
+ return job?[dx*.85,dy*.85,.85]:null;
 }
 function pickupCurl(rest,reach){
  const progress=1-motion.reach/.42;
  const close=clamp((progress-.38)/.21,0,1)*clamp((1-progress)/.18,0,1);
  return rest*(1-reach)+.08*reach+.88*close;
 }
-function gatherProp(wrist,reach,equipped,origin){
+function gatherProp(wrist,reach,equipped,origin,grasp){
  const m=motion,job=m.pickup;
  if(equipped){
   const p=(x,y,z)=>add(wrist,[x,y,z]);
@@ -3962,17 +3972,25 @@ function gatherProp(wrist,reach,equipped,origin){
  if(!job||!origin)return;
  const progress=1-m.reach/.42;
  const scale=clamp(min(progress*5,(1-progress)*6),0,1);
- const anchor=add(wrist,equipped?[-.024,.026,.228]:[-.02,-.035,.119]);
+ const anchor=equipped?add(wrist,[-.024,.026,.228]):
+  add(wrist,add(mul(grasp.f,.108),mul(grasp.u,-.037)));
  const flight=clamp(progress/.53,0,1);
  const point=mix(origin,anchor,flight*flight*(3-2*flight));
  point[1]+=.042*sin(PI*flight);
- const len=.054*scale;
  if(scale<.015)return;
- const a=add(point,[0,-len,0]),b=add(point,[0,len,0]);
- if(job.type){
-  rod(a,b,.025*scale,.025*scale,metal,0,10);
-  rod(mix(a,b,.66),mix(a,b,.8),.026*scale,.026*scale,amber,4,10);
- }else for(const k of [-1,0,1])rod(a,add(b,[k*len*.44,-abs(k)*len*.35,0]),.011*scale,.002*scale,aqua,4,5);
+ // Carry the piece across the palm, between the curled fingers and
+ // thumb. The collector holds it upright between the tips of its jaws.
+ const start=cursor;
+ const base=[0,(job.type?-.065:-.047)*scale,0];
+ if(job.type)salvageCell(base,.19*scale,flight*1.3,true);
+ else fiberWhorl(base,.158*scale,flight*1.65,true);
+ for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
+  const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
+  for(let j=0;j<3;j++){
+   const d=equipped?vertices[k+j]:grasp.u[j]*x-grasp.r[j]*y+grasp.f[j]*z;
+   vertices[k+j]=d+(k===i?point[j]:0);
+  }
+ }
 }
 
 function eatGesture(packed){
@@ -4227,14 +4245,19 @@ function firstPersonHands(){
   }
   const working=m.task?.side===side;
   const eating=side>0&&m.meal&&!swimming;
+  let origin=null;
   if(eating)mealPose(wrist,m.meal);
-  else if(side>0&&!working)gatherPose(wrist,cam,reach);
+  else if(side>0&&!working)origin=gatherPose(wrist,cam,reach);
   const rest=(.42+.32*m.run)*(1-m.dive)+.09-.23*balance;
   const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
   const sweep=m.dive*(.12+.33*m.effort);
   let direction=[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1];
   let across=[1,0,0],bend=eating?1.08:gripping?1.3:curl;
+  if(origin&&!gripping){
+   const turn=.82*sin(PI*smoothPart((.42-m.reach-.085)/.335));
+   across=[cos(turn),-sin(turn),0];
+  }
   if(working)[direction,across,bend]=useStationHand(cam,wrist,direction,m.task);
   else if(m.hold?.side===side&&!(side>0&&(gripping||m.meal||m.reach))){
    [direction,across,bend]=restOnRail(cam,wrist,direction,curl);
@@ -4246,7 +4269,8 @@ function firstPersonHands(){
    oval(arm,[.059,.063,.061],rubber,8,8);
    limb([side*.325,-.39,.01],arm,.078,.057);
   }
-  glove(wrist,direction,side,bend,across,true);
+  const grasp=glove(wrist,direction,side,bend,across,true);
+  if(origin||(gripping&&!eating&&!working))gatherProp(wrist,reach,gripping,origin,grasp);
   if(side<0)wristPAC(arm,wrist);
  }
  for(let i=start+9;i<cursor;i+=10)vertices[i]+=16;
@@ -4487,18 +4511,106 @@ function updateLiaMesh(){
  drawLia(cam);
  if(lia.distant){upload(liaBatch);lia.uploaded=true;lia.lastUpload=t}
 }
+// A whorl of folded blades, with a lighter underside and translucent
+// tips. The same profile folds into the small bundle held in the palm.
+function fiberWhorl(base,size,spin,held=false){
+ const count=held?5:13,steps=held?3:5;
+ const start=cursor;
+ for(let j=0;j<count;j++){
+  const a=spin+j*2.4,q=j/(count-1);
+  const reach=size*(held?.28:.57-.46*q);
+  const rise=size*(.63+.41*q+.08*sin(a*7.));
+  const width=size*(.079-.025*q);
+  let prior;
+  for(let i=0;i<=steps;i++){
+   const p=i/steps,angle=a+.53*p;
+   const c=cos(angle),s=sin(angle);
+   const d=reach*(.11+.96*p*p);
+   const h=rise*(p-.42*(1-q)*p*p*p)-.045*size;
+   const w=width*(.22+.94*sin(PI*p))*(i===steps?.13:1);
+   const x=base[0]+d*c,y=base[1]+h,z=base[2]+d*s;
+   const ring=[[x-w*s,y,z+w*c],[x-w*.34*c,y+w*.32,z-w*.34*s],[x+w*s,y,z-w*c]];
+   if(prior){
+    const lit=i===steps;
+    const green=[.022+.045*p,.17+.42*p+.09*q,.14+.43*p+.21*q];
+    const tint=lit?[.14,.94,.87]:green;
+    const material=held?(lit?4:8):15;
+    quad(prior[0],ring[0],ring[1],prior[1],tint,material);
+    quad(prior[1],ring[1],ring[2],prior[2],mul(tint,.73),material);
+   }
+   prior=ring;
+  }
+ }
+ if(held){
+  rod(base,add(base,[0,size*.22,0]),size*.15,size*.12,neoprene,8,6);
+ }else{
+  // Keep the root still in wind. Encode bend weight in normal length
+  // so adjoining triangles that share a vertex always move together.
+  for(let i=start;i<cursor;i+=10){
+   const weight=1+clamp((vertices[i+1]-base[1])/size,0,1);
+   for(let k=3;k<=5;k++)vertices[i+k]*=weight;
+  }
+ }
+}
+// Salvage cartridge. A broken outer cage protects the copper-coloured
+// spindle. Only the removable spindle travels to the hand or collector.
+function salvageCell(base,size,spin,held=false){
+ const c=cos(spin),s=sin(spin);
+ const at=(u,h,v)=>{
+  if(!held)u+=.28*h;
+  return [base[0]+size*(u*c-v*s),base[1]+size*h,base[2]+size*(u*s+v*c)];
+ };
+ const ring=(y,r,a)=>at(r*cos(a),y,r*sin(a));
+ const band=(lo,hi,r1,r2,col,mat=0,caps=false)=>{
+  rod(at(0,lo,0),at(0,hi,0),size*r1,size*r2,col,mat,8,caps);
+ };
+ const copper=[.67,.31,.117],steel=[.31,.41,.43];
+ band(0,.68,.145,.145,metal,0,true);
+ band(.12,.44,.153,.153,copper);
+ band(.47,.54,.155,.155,amber,4);
+ band(.57,.66,.167,.167,steel);
+ band(.68,.7,.096,.081,amber,4,true);
+ if(held)return;
+ band(-.135,.13,.31,.263,metal,0,true);
+ band(.115,.163,.272,.272,steel);
+ for(let i=0;i<8;i++){
+  const a=TAU*i/8,b=a+.58;
+  const h=i===2||i===5?.23:.49+.075*sin(7*a+spin);
+  const l=ring(.15,.25,a),r=ring(.15,.25,b);
+  const p=ring(h,.189,a),q=ring(h,.189,b);
+  quad(l,p,q,r,i%3?metal:steel);
+  quad(p,ring(h+.027,.182,a),ring(h+.027,.182,b),q,i%2?copper:amber,8);
+  if(i%2===0)rod(l,p,.019,.015,ceramic,8,5,false);
+ }
+}
+// Only rebuild the static batch when a pickup appears, disappears or
+// changes height. Wind animation stays on the GPU. IDs remain save indices.
+const deposits=buffer(),depositHeights=[];
+function updateDeposits(reseat=false){
+ if(state.zone!==0){deposits.count=0;deposits.mask=null;return}
+ let mask=0;
+ for(const i of state.loot)if(i>=0&&i<resources.length)mask|=1<<i;
+ let dirty=mask!==deposits.mask;
+ if(reseat||deposits.mask==null){
+  for(let i=0;i<resources.length;i++){
+   const [x,z]=resources[i],h=supportAt(x,z);
+   if(h!==depositHeights[i])dirty=true;
+   depositHeights[i]=h;
+  }
+ }
+ if(!dirty)return;
+ for(let i=0;i<resources.length;i++){
+  if(mask&(1<<i))continue;
+  const [x,z,type]=resources[i],base=[x,depositHeights[i],z];
+  if(type)salvageCell(base,1,i*2.4);
+  else fiberWhorl(base,1+.08*sin(i*4),i*2.4);
+ }
+ upload(deposits);deposits.mask=mask;
+}
 function actors(){
  const s=state;
  if(lia)updateLiaMesh();
  if(s.zone===0){
-  for(let i=0;i<resources.length;i++){
-   if(s.loot.includes(i))continue;
-   let [x,z,type]=resources[i],y=supportAt(x,z);
-   if(type){
-    rod([x,y,z],[x+.25,y+.68,z],.28,.23,metal);
-    rod([x+.18,y+.5,z],[x+.21,y+.57,z],.26,.26,amber,4);
-   }else for(let k=-1;k<=1;k++)rod([x,y-.12,z],[x+k*.32,y+.94-abs(k)*.26,z+.12],.14,.02,aqua,4,5);
-  }
   for(const b of s.builds)if(b.kind==='Jangada')drawRaft(b);
   if(draft&&mode==='game')previewSite();
   if(s.y<1||s.stage===4){
@@ -4709,7 +4821,9 @@ function frame(now){
   }
   nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
  }
+ updateDeposits();
  draw(scenery,cam);
+ if(deposits.count)draw(deposits);
  if(grass.count)draw(grass,cam);
  if(shelters.count)draw(shelters,cam);
  if(lia?.distant)draw(liaBatch);
