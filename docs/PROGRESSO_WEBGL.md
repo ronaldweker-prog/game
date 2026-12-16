@@ -181,6 +181,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - A fibra ganhou folhas dobradas com pontas turquesa e vento no shader. A liga é um cartucho com carcaça danificada e núcleo removível. A mão gira, segura a peça entre os dedos e acompanha a orientação do pulso. A ferramenta mantém a amostra na pinça. O cenário usa um lote separado de 8.940 vértices quando completo, atualizado apenas quando muda a disponibilidade ou altura dos recursos. Mantidos IDs, créditos e formato de save.
 - `node tests/coleta.cjs` verifica ação por toque e tecla E, amostras em retrato e paisagem, malhas finitas, recarga, regeneração e ausência de novos envios do lote em 120 atualizações sem mudanças. Passaram também passos, abrigo, Lia, campanha, frota, braços e editor. Imagens de coleta verificadas em OpenGL ES por software. Faltam multitoque e desempenho no aparelho.
 
+### Mergulho e reserva de ar
+
+- Braçadas com rotação do pulso e flexão dos dedos, pernadas conforme o esforço e bolhas que acompanham a correnteza. Corrigido o ganho de velocidade ao nadar e descer juntos. O PAC indica corrente, profundidade, autonomia e quando iniciar a subida. O consumo varia com esforço e profundidade. Formato dos saves preservado.
+- `node tests/mergulho.cjs` passou com teclado e toque simulados a 30, 60 e 120 Hz, recarga, resgate e enquadramento do PAC em 16 fases nos dois formatos de tela. Passaram passos, abrigo, coleta, Lia e campanha local. Renderização em OpenGL ES por software. Faltam pressão, temperatura e validação em PC e POCO físicos.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

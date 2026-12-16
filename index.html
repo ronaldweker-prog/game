@@ -34,6 +34,8 @@ meter{width:76px;height:12px;margin-left:6px;vertical-align:middle;accent-color:
 #nub{position:absolute;inset:30px;border-radius:100%;background:#ddffff80;border:2px solid #fff9}
 #act,#jump,#dive{border-radius:50%;padding:0;width:var(--size);height:var(--size);right:max(22px,env(safe-area-inset-right));font-size:23px;background:#082c3b99;border:2px solid #fff8}
 #act{bottom:26px;right:calc(32px + var(--size));width:calc(var(--size)*1.48);height:calc(var(--size)*1.48);font-size:13px;color:#a4ffed;border-color:#87ffeb;background:#033343c9}
+.depth{font-variant-numeric:tabular-nums;color:#91fff3}
+.ascent{font-weight:850;color:#ffd170}
 #jump.cue{background:#ffb34e;color:#111e29;box-shadow:0 0 18px #ffa135}
 #jump{bottom:calc(24px + var(--size))}#dive{bottom:14px}
 #hud.lefty #act{right:auto;left:calc(32px + var(--size))}
@@ -2679,11 +2681,47 @@ function drawPulse(){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
  return goal+(value-goal)*exp(-rate*dt);
+}
+// Currents are tied to position and the saved world clock. The same
+// field transports divers and exhaled air independently of camera yaw.
+const swimSpeed=3.45;
+function currentAt(x,y,z,time,storm,out){
+ const depth=smoothPart((-y-.12)/1.8);
+ const speed=depth*(.29+.23*storm+.09*sin(.067*time+.09*z));
+ const angle=.94*sin(.074*x+.062*z+.041*time)+.58*cos(.13*z-.026*time);
+ out.flowX=speed*cos(angle);
+ out.flowZ=speed*sin(angle);
+}
+function oxygenRate(effort,y){
+ return 3.05+1.12*effort+.52*clamp(-y/10,0,1);
+}
+function diveReading(){
+ if(!swimming||state.sailing||state.zone!==0||state.y>=-.12)return null;
+ const m=motion,depth=-state.y;
+ const seconds=floor(state.oxygen/oxygenRate(m.effort,state.y));
+ // Budget for braking the descent, starting the ascent and a reserve.
+ // The displayed endurance is an estimate at the current exertion.
+ const ascent=depth/swimSpeed+.35+max(0,-m.vertical)*.08;
+ const urgent=state.oxygen<=(ascent+4)*oxygenRate(1,state.y);
+ const angle=atan2(m.flowX,-m.flowZ)-state.yaw;
+ const speed=hypot(m.flowX,m.flowZ);
+ const arrow=speed<.05?'·':'↑↗→↘↓↙←↖'[(Math.round(angle*8/TAU)%8+8)%8];
+ const label=depth.toFixed(1).replace('.',',')+' m · O₂ ~'+seconds+' s';
+ return {seconds,urgent,label,arrow,speed};
+}
+function swimInput(intensity){
+ let vertical=key('Space')-(state.stage>=3?key('KeyC'):0);
+ if(vertical<0&&state.y<=supportAt(state.x,state.z)+1.681)vertical=0;
+ if(vertical>0&&state.y>=.51)vertical=0;
+ const horizontal=min(1,intensity);
+ const factor=swimSpeed/max(1,hypot(horizontal,vertical));
+ motion.verticalGoal=vertical*factor;
+ return factor;
 }
 function steer(strafe,ahead,intensity,running,dt){
  const s=state,m=motion;
@@ -2692,7 +2730,7 @@ function steer(strafe,ahead,intensity,running,dt){
 
  let grade=0,descent=0;
  const walkSpeed=running?5.65:2.18-1.07*m.crouch;
- let speed=(swimming?3.45:walkSpeed)/max(1,intensity);
+ let speed=(swimming?swimInput(intensity):walkSpeed)/max(1,intensity);
  if(!swimming&&intensity>.05){
   const x=s.x+.45*(sin(s.yaw)*ahead+cos(s.yaw)*strafe)/intensity;
   const z=s.z+.45*(sin(s.yaw)*strafe-cos(s.yaw)*ahead)/intensity;
@@ -2772,29 +2810,32 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   foot.z=s.z+sy*lateral-cy*fore;
  }
 }
-// Bubbles detach at the regulator and continue rising when the diver turns.
-function exhale(dt){
+// Emit each bubble at the diver's position at release, then leave it
+// in world space. Turning midway through an exhale only moves its source.
+function exhale(dt,storm){
  const m=motion,s=state;
  if(!swimming||s.y>=-.12||s.zone!==0){
-  m.bubbles.length=0;m.breath=.26;return;
+  m.bubbles.length=0;m.breath=.26;m.remaining=0;return;
  }
  m.breath-=dt*(1+.46*m.effort);
  if(m.breath<=0&&s.oxygen>0){
-  m.breath=2.65;
+  m.breath=2.65;m.remaining=12;m.releaseIn=0;
+ }
+ if(m.remaining>0&&s.oxygen>0&&(m.releaseIn-=dt)<=0){
+  const i=12-m.remaining--;
+  m.releaseIn+=.043;
   const cy=cos(s.yaw),sy=sin(s.yaw);
   const f=.29*cos(s.pitch)+.13*sin(s.pitch);
-  for(let i=0;i<12;i++){
-   const side=(i%2?1:-1)*(.115+.018*sin(i*3.1+t));
-   m.bubbles.push({x:s.x+cy*side+sy*f,y:s.y+.29*sin(s.pitch)-.13*cos(s.pitch),z:s.z+sy*side-cy*f,
-    dx:cy*side*.92+m.vx*.28,dz:sy*side*.92+m.vz*.28,age:-.043*i});
-  }
+  const side=(i%2?1:-1)*(.115+.018*sin(i*3.1+t));
+  m.bubbles.push({x:s.x+cy*side+sy*f,y:s.y+.29*sin(s.pitch)-.13*cos(s.pitch),z:s.z+sy*side-cy*f,
+   dx:cy*side*.92+m.vx*.28,dz:sy*side*.92+m.vz*.28,age:0,id:i});
  }
  for(let i=m.bubbles.length-1;i>=0;i--){
   const b=m.bubbles[i];b.age+=dt;
-  if(b.age<0)continue;
-  b.x+=dt*(b.dx+.055*sin(b.age*9+i));
-  b.z+=dt*(b.dz+.04*cos(b.age*7+i));
-  b.y+=dt*(.45+.06*(i%4)+b.age*.18);
+  currentAt(b.x,b.y,b.z,s.calendar,storm,b);
+  b.x+=dt*(b.flowX+b.dx+.055*sin(b.age*9+b.id));
+  b.z+=dt*(b.flowZ+b.dz+.04*cos(b.age*7+b.id));
+  b.y+=dt*(.45+.06*(b.id%4)+b.age*.18);
   if(b.age>=1.55||b.y>-.04)m.bubbles.splice(i,1);
  }
 }
@@ -2835,7 +2876,8 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
  m.drag=clamp((m.drag+(m.forwardSpeed-forward)*.011)*damping,-.048,.048);
  m.sideSpeed=lateral;m.forwardSpeed=forward;
  m.lagX*=damping;m.lagY*=damping;
- const effort=swimming?clamp(hypot(speed,m.vertical)/3.45,0,1):0;
+ // The water can carry a resting swimmer without a power stroke.
+ const effort=swimming?clamp(hypot(m.vx,m.vz,m.vertical)/swimSpeed,0,1):0;
  m.effort=approach(m.effort,effort,5,dt);
  if(stepping&&speed<.075&&m.feet[0].x!==undefined)settleFeet(m,dt,s);
  else{
@@ -2894,7 +2936,14 @@ function update(dt){
  const oldX=state.x,oldZ=state.z;
  if(raft)navigate(raft,strafe,ahead,weather,dt);
  else steer(strafe,ahead,intensity,running,dt);
- let x=state.x+motion.vx*dt,z=state.z+motion.vz*dt;
+ if(swimming&&!raft){
+  currentAt(state.x,state.y,state.z,state.calendar,weather,motion);
+  motion.vertical=approach(motion.vertical,motion.verticalGoal,7,dt);
+  // Limit propulsion through water, not passive drift with the current.
+  const ratio=swimSpeed/max(swimSpeed,hypot(motion.vx,motion.vz,motion.vertical));
+  motion.vx*=ratio;motion.vz*=ratio;motion.vertical*=ratio;
+ }else motion.flowX=motion.flowZ=0;
+ let x=state.x+(motion.vx+motion.flowX)*dt,z=state.z+(motion.vz+motion.flowZ)*dt;
  const allowed=[hypot(x,z)<90,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
  [x,z]=resolveObstacles(x,z,true,dt);
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
@@ -2920,12 +2969,11 @@ function update(dt){
  const entering=deep&&!swimming&&state.y<=.55;
  swimming=deep&&(swimming||entering);
  if(swimming){
-  if(entering)motion.vertical=clamp(velocity*.52,-2.6,0);
+  if(entering){motion.vertical=clamp(velocity*.52,-2.6,0);swimInput(intensity)}
   velocity=0;
-  let vertical=key('Space')-(state.stage>=3?key('KeyC'):0);
-  if(!vertical&&state.y>.05)state.y=approach(state.y,.44,7,dt);
-  motion.vertical=approach(motion.vertical,vertical*3.45,7,dt);
+  if(!motion.verticalGoal&&!key('Space')&&state.y>.05)state.y=approach(state.y,.44,7,dt);
   state.y=clamp(state.y+motion.vertical*dt,ground,.51);
+  if((state.y===ground&&motion.vertical<0)||(state.y===.51&&motion.vertical>0))motion.vertical=0;
  }else if(raft){state.y=deckHeight(raft)+1.68;velocity=0}
  else{
   motion.vertical=0;
@@ -2946,8 +2994,8 @@ function update(dt){
  animateMotion(oldX,oldZ,ground,raft,dt);
  guideStep(dt);
  liaGaze(dt);
- exhale(dt);
- state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-3.8:18),0,100);
+ exhale(dt,weather);
+ state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-oxygenRate(motion.effort,state.y):18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
  if(state.zone===0&&state.builds.some(underRoof))state.hp=min(100,state.hp+dt*15);
  if(state.zone===3&&state.stage===8){
@@ -2971,9 +3019,15 @@ function hud(){
  $('orbit').hidden=!state.sailing||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
  $('camera').textContent=state.third?'3ª':'1ª';
- const cue=waveCue();
- $('jump').classList.toggle('cue',cue.startsWith('Pule'));
+ const dive=diveReading(),cue=waveCue();
+ $('jump').classList.toggle('cue',!!dive?.urgent||cue.startsWith('Pule'));
  $('goal').innerHTML='<small>'+g.area+'</small><br>'+(cue||g.task);
+ if(dive){
+  const flow='Fluxo '+dive.arrow+' '+dive.speed.toFixed(1).replace('.',',')+' m/s';
+  const advice=dive.urgent?(touch?'Suba agora ↑':'Suba agora · Espaço'):g.task;
+  $('stats').insertAdjacentHTML('beforeend','<div class="depth">'+flow+'</div>');
+  $('goal').innerHTML='<div class="depth">'+dive.label+'</div><span class="'+(dive.urgent?'ascent':'')+'">'+advice+'</span>';
+ }
  $('dive').hidden=state.sailing||(swimming&&state.stage<3);
  $('dive').ariaLabel=swimming?'Mergulhar':'Agachar';
  $('dive').textContent=swimming?'↓':'⇣';
@@ -3814,8 +3868,10 @@ function diver(){
   const base=.103+clamp(surface-root[1],-.16,.23+.395*m.crouch)*(1-m.air);
   const ankle=[lateral*(1-swim)+swim*side*.13,base+(foot.lift||0)+m.air*(side===1?.32:.12),fore];
   if(swim){
-   ankle[1]=ankle[1]*(1-swim)+swim*.132;
-   ankle[2]+=swim*side*.23*sin(m.stroke*2);
+   const kick=side*sin(m.stroke*2-.42);
+   const amplitude=.056+.168*m.effort;
+   ankle[1]=ankle[1]*(1-swim)+swim*(.116+.054*m.effort*max(0,-kick));
+   ankle[2]+=swim*amplitude*kick;
   }
   const planted=s.sailing||m.transfer?0:(1-swim)*(1-m.air)*clamp(1-(foot.lift||0)*8,0,1);
   const {slope,roll,offset}=solePose(fx,fz,yaw,planted,side,foot.lift||0,!planted);
@@ -3827,11 +3883,12 @@ function diver(){
  for(const side of [-1,1]){
   const step=drive*side*swing*(.29+.18*m.run);
   const shoulder=[side*.224,1.41,-step*.17];
-  const wave=m.stroke+(side===1?PI:0);
+  const stroke=swimmingArm(side,m);
   const reach=side===1?sin(m.reach*PI/.42):0;
   let goal=mix([side*(.258+.08*m.air),.88+.22*m.run+.14*abs(step),.105-step*1.16],
-    [side*(.31+.18*sin(wave)),1.44+.52*cos(wave),.35*sin(wave)],swim);
+    stroke.body,swim);
   let inward=0,grip=0,curl=.32+.2*m.run-.23*swim,origin=null;
+  curl+=(stroke.curl-curl)*swim;
   const meal=side===1&&m.meal&&!swimming&&!s.sailing&&!m.transfer?m.meal:null;
   const tool=side===1&&s.zone===0&&s.collector&&!swimming&&!s.sailing&&!m.transfer&&!meal;
   if(s.sailing){
@@ -4212,12 +4269,32 @@ function helmFraming(){
 function viewZoom(){
  return (innerWidth<innerHeight?1.03:1.34)*(1-.175*helmFraming());
 }
+// Glide, catch, pull and recovery are phased from the same stroke
+// clock in both views. The palm turns broadside on the power stroke
+// and rolls edge first as the fingers travel forward again.
+function swimmingArm(side,m){
+ const angle=m.stroke+(side>0?PI:0);
+ const phase=angle-.24*sin(angle)*m.effort;
+ const sweep=sin(phase),extension=cos(phase);
+ const pull=(.5+.5*sweep)*m.effort;
+ const rise=clamp(m.vertical/swimSpeed,-1,1);
+ const reach=.046+.154*m.effort;
+ const outward=.036+.092*m.effort;
+ return {
+  wrist:[side*(.255+outward*sweep),-.152+.02*extension-.038*pull+.032*rise,.465+reach*extension],
+  body:[side*(.324+outward*sweep),1.56+(.12+.27*m.effort)*extension,.115+.21*pull-.095*rise],
+  pitch:.04-.63*pull+.32*rise,
+  bank:side*(.2+.88*m.effort-1.43*pull),
+  spread:side*((.12+.29*m.effort)*extension-.18),
+  curl:.13+.23*pull
+ };
+}
 function firstPersonHands(){
  if(state.sailing||motion.transfer)return helmHands();
  const cam=camera(),m=motion,narrow=narrowGrip();
  const start=cursor;
  for(const side of [-1,1]){
-  const stroke=m.stroke+(side>0?PI:0);
+  const stroke=m.dive>.001?swimmingArm(side,m):null;
   const reach=side>0?sin(PI*m.reach/.42):0;
   const sway=m.pace*sin(m.phase)*side*(1-m.air)*(1-.55*max(m.stairs,m.grade));
   // Spread only free hands for balance. Keep the PAC visible on narrow
@@ -4226,10 +4303,8 @@ function firstPersonHands(){
    (side>0&&(state.collector||m.meal||m.reach));
   const balance=busy?0:m.descent*m.pace*(1-m.air)*(1-m.dive);
   const sleeve=[side*(.29-.094*narrow),-.32-.075*narrow,.16];
-  const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
-    [side*(.257+(.037+.089*m.effort)*sin(stroke)),
-     -.195+(.018+.054*m.effort)*cos(stroke)-.032*m.vertical/3.45,
-     .415+(.046+.147*m.effort)*cos(stroke)],m.dive);
+  const restWrist=[side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach];
+  const wrist=stroke?mix(restWrist,stroke.wrist,m.dive):restWrist;
   const free=1-reach;
   wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
   wrist[1]+=(m.lagY-.48*m.land-.012*clamp(velocity,-3,3)+.038*m.air)*free;
@@ -4251,9 +4326,14 @@ function firstPersonHands(){
   const rest=(.42+.32*m.run)*(1-m.dive)+.09-.23*balance;
   const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
-  const sweep=m.dive*(.12+.33*m.effort);
-  let direction=[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1];
+  let direction=[side*-.18,.08+.27*reach,1];
   let across=[1,0,0],bend=eating?1.08:gripping?1.3:curl;
+  if(stroke&&!busy){
+   const bank=m.dive*stroke.bank;
+   across=[cos(bank),sin(bank),0];
+   direction=mix(direction,[stroke.spread,stroke.pitch,1],m.dive);
+   bend+=(stroke.curl-bend)*m.dive;
+  }
   if(origin&&!gripping){
    const turn=.82*sin(PI*smoothPart((.42-m.reach-.085)/.335));
    across=[cos(turn),-sin(turn),0];
