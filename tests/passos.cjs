@@ -60,6 +60,32 @@ function geometry(visible){
  for(let i=9;i<cursor;i+=10)assert.ok(vertices[i]<16);
  cursor=0;
 }
+// Compare the cached physical surface against the barycentric height of
+// actual triangles uploaded to the graphics buffer. Revisit identical cells
+// after changing zone, including clashes in the 8 by 8 corner cache.
+for(const zone of [0,1,3,2,0]){
+ state.zone=zone;
+ if(zone===2){assert.equal(floorAt(0,0),.04);continue}
+ const step=zone===1?1:1.5;
+ cursor=0;
+ grid(9*step,step);
+ const count=cursor/30;
+ assert.equal(count,18*18*2);
+ for(let i=0;i<count;i++){
+  const start=i*30;
+  for(const weights of [[.2,.55,.25],[.67,.12,.21]]){
+   const p=[0,0,0];
+   for(let v=0;v<3;v++){
+    const j=start+10*v;
+    assert.equal(vertices[j+9],1);
+    for(let k=0;k<3;k++)p[k]+=vertices[j+k]*weights[v];
+   }
+   assert.ok(abs(floorAt(p[0],p[2])-p[1])<.00001);
+  }
+ }
+ cursor=0;
+}
+state.zone=0;
 // Measure actual transformed vertices, independently of the contact
 // calculation. This also exercises negative grid indices and zone changes.
 const slopes=[[0,0,18],[0,-1.5,17.4],[0,9,8],[0,13,0],[0,-11,-11],

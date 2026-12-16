@@ -171,6 +171,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Na ilha, o personagem antecipa a subida ou a descida na direção da marcha, encurta a passada e reduz a velocidade nos trechos íngremes. A perna de baixo ganha alcance, a câmera balança menos e as mãos livres se abrem na descida. O gesto respeita o PAC e o uso de objetos.
 - `node tests/passos.cjs` cobre subida e descida com toque e teclado a 30, 60 e 120 Hz simulados, inclinação, distância, parada e projeção do PAC. Em 8.400 amostras locais de movimento, os apoios suspensos mais de 12 mm passaram de 120 para zero. Passaram as regressões de abrigo, Lia, campanha, frota, braços e editor. Imagens de subida e descida em OpenGL ES revelaram textura esticada em encostas.
 
+### Relevo e materiais do ambiente
+
+- A textura do solo e das rochas usa projeção triplanar para evitar riscos alongados nas encostas. Inclui relevo superficial na iluminação, estratos de pedra, areia ondulada com faixa úmida e neve com marcas de vento. O detalhe diminui com a distância e o ângulo de visão, sem mudar a colisão.
+- `node tests/passos.cjs` compara a altura física com 5.184 pontos da malha em trocas de zona e verifica o piso do céu. Passaram também abrigo, Lia, campanha, frota, braços e editor. Shaders compilados e seis vistas conferidas em OpenGL ES por software. Medir custo do shader e estabilidade em movimento no POCO e em navegador de PC.
+
 ## Próximas lacunas
 
-Priorizar detalhe das encostas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar materiais coletáveis, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
