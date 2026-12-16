@@ -224,7 +224,13 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 ### Painéis laterais do abrigo
 
 - Após instalar o piso, o PAC permite aplicar 2 fibras e 1 liga em painéis retráteis. As laterais fechadas bloqueiam passagem, câmera e alcance de coleta. As duas escadas ficam livres. Estado salvo com o abrigo. Abrigos antigos permanecem abertos.
-- Descarte conservador por uma cabine próxima, apenas para volumes totalmente atrás da lateral fechada. Três vistas renderizadas por software ficaram idênticas com e sem esse descarte. Passaram `node tests/paineis.cjs`, coleta, abrigo e visibilidade. Faltam animação de recolhimento, ajuste das mãos perto dos painéis e medições no POCO e PC.
+- Descarte conservador por uma cabine próxima, apenas para volumes totalmente atrás da lateral fechada. Três vistas renderizadas por software ficaram idênticas com e sem esse descarte. Passaram `node tests/paineis.cjs`, coleta, abrigo e visibilidade.
+
+### Contato com as laterais do abrigo
+
+- Os botões no alto das escadas respondem ao toque na ação ou à tecla E. O indicador aciona o botão ao alcançar a superfície. Desviar o olhar antes do contato cancela o gesto. Mãos livres se apoiam na lateral em primeira pessoa.
+- As lâminas levam 1,12 s para percorrer o vão. O PAC inverte o movimento e a passagem ocupada interrompe o fechamento. A câmera e a colisão seguem a borda. Só as laterais em movimento entram na atualização do motor, mesmo fora da vista. A posição intermediária é retomada ao carregar um save feito durante o percurso.
+- `node tests/paineis.cjs` cobre acionamento, alcance e apoio nas duas orientações, interrupção, inversão, passagem, movimento fora da câmera e recarga. Onze suítes locais passaram. Três cenas em OpenGL ES por software ficaram iguais com e sem descarte por painel. Faltam validar o toque e medir desempenho no POCO M7 Pro 5G e em PC com GPU real.
 
 ## Próximas lacunas
 

@@ -636,7 +636,7 @@ function behindRidge(planes,x,y,z,rx,ry,rz){
 // onto a closed side, keeping a margin inside the opaque sheet.
 function panelView(eye){
  for(const {b,c,s,top,eave} of cabins){
-  if(!b.foundation||!b.shutters?.closed)continue;
+  if(!b.foundation||!b.shutters?.closed||b.shutters.phase!=null)continue;
   const dx=eye[0]-b.x,dz=eye[2]-b.z;
   if(dx*dx+dz*dz>144)continue;
   return {b,c,s,top,eave,u:dx*c+dz*s,v:dz*c-dx*s,y:eye[1]};
@@ -753,7 +753,7 @@ const obstacles=[];
 function block(x,z,radius,low,high,solid=true,bench=null){
  obstacles.push({x,z,radius,low,high,solid,bench});
 }
-const bodyRadius=.235;
+const bodyRadius=.235,shutterClearance=bodyRadius+.035;
 function slideAlong(nx,nz){
  const speed=min(0,motion.vx*nx+motion.vz*nz);
  motion.vx-=nx*speed;motion.vz-=nz*speed;
@@ -779,16 +779,16 @@ function resolveObstacles(x,z,slide=true,dt=1/60){
 // is deeper than this radius, leaving room to climb from both ends.
 function resolveDecks(x,z,dt){
  const feet=state.y-1.68;
- for(const {b,c,s,top,steps} of cabins){
+ for(const {b,c,s,top,steps,eave} of cabins){
   const dx=x-b.x,dz=z-b.z;
   if(!b.foundation||abs(dx)>3||abs(dz)>3)continue;
   let u=dx*c+dz*s,v=dz*c-dx*s;
-  if(b.shutters?.closed&&abs(v)<1.9){
+  if(b.shutters&&abs(v)<1.9&&state.y+.16-.395*motion.crouch>=shutterEdge(b,top,eave)){
    const side=u<0?-1:1;
    const previous=(state.x-b.x)*c+(state.z-b.z)*s;
    const normal=previous<side*1.65?-1:1;
-   if((u-side*1.65)*normal<bodyRadius+.035){
-    u=side*1.65+normal*(bodyRadius+.035);
+   if((u-side*1.65)*normal<shutterClearance){
+    u=side*1.65+normal*shutterClearance;
     x=b.x+c*u-s*v;z=b.z+s*u+c*v;
     slideAlong(normal*c,normal*s);
    }
@@ -1919,6 +1919,7 @@ function station(home,part,point,label){
  stations.push({home,part,point,label});
 }
 function stationReady({home,part}){
+ if(part==='shutters')return !!home.shutters&&home.shutters.phase==null;
  if(part==='bed')return home.bed?.growth>=90;
  if(part==='purifier')return home.purifier?.clean>0;
  return !!home.kitchen&&cookingStatus(home.kitchen)==='Pronta';
@@ -1926,6 +1927,12 @@ function stationReady({home,part}){
 function viewPoint(cam,point){
  const d=sub(point,cam.eye);
  return [cam.right,cam.up,cam.forward].map(v=>v[0]*d[0]+v[1]*d[1]+v[2]*d[2]);
+}
+// A recessed button can only be pressed from the landing side.
+function facesSwitch(home,point,eye){
+ const a=home.heading||0,c=cos(a),s=sin(a);
+ const v=(point[2]-home.z)*c-(point[0]-home.x)*s;
+ return Math.sign(v)*((point[2]-eye[2])*c-(point[0]-eye[0])*s)>.13;
 }
 function stationTarget(){
  if(!stations.length||state.zone!==0||state.third||state.sailing||motion.transfer||swimming||draft||
@@ -1937,6 +1944,7 @@ function stationTarget(){
   if(!underRoof(home)||!stationReady(item))continue;
   const [x,y,z]=viewPoint(cam,point);
   if(z<.16||z>.97||hypot(x,y)>.42*z)continue;
+  if(part==='shutters'&&(z<.32||!facesSwitch(home,point,cam.eye)))continue;
   const side=state.collector?-1:x<-.05?-1:1;
   const reach=stationReach(point,side);
   if(reach>.755)continue;
@@ -1978,11 +1986,16 @@ function advanceTask(dt,grounded){
  if(!job.done){
   const cam=camera(),[x,y,z]=viewPoint(cam,point);
   if(!grounded||!waterAccess(home)||home[part]!==job.source||!stationReady(job)||
+     (part==='shutters'&&(z<.25||!facesSwitch(home,point,cam.eye)))||
      stationReach(point,side)>.795||z<.1||hypot(x,y)>z*.79||draft||
      cameraLimit(cam.eye,sub(point,cam.eye),job.source)<.99){
    motion.task=null;nextAnimation=0;toast('Ação interrompida');return;
   }
   if(job.time>=job.contact){
+   if(part==='shutters'){
+    if(!switchShutters(home)){motion.task=null;return}
+    job.done=true;return;
+   }
    if(!claimStation(home,part)){motion.task=null;return}
    job.done=true;
    toast(part==='bed'?'Colheita • 2 frutos e 1 fibra':part==='kitchen'?'Ração guardada':'Cantil cheio');
@@ -2019,6 +2032,14 @@ function useStationHand(cam,wrist,direction,job){
  const approach=smoothPart(time/.34),away=smoothPart((time-contact)/.39);
  const weight=approach*(1-away);
  const anchor=viewPoint(cam,point);
+ if(part==='shutters'){
+  // Place the index fingertip at the switch, then relax the wrist as
+  // the hand returns. The knuckle offset changes sign for the left hand.
+  const tap=[anchor[0]+side*.041,anchor[1]-.005,anchor[2]-.178];
+  wrist.splice(0,3,...mix(wrist,tap,weight));
+  wrist[1]+=.025*sin(PI*weight);
+  return [mix(direction,[0,0,1],weight),[1,0,0],.38+.61*weight,weight];
+ }
  const carry=[side*(.152-.072*narrowGrip()),-.152,.37];
  const center=mix(carry,anchor,weight);
  center[1]+=.052*sin(PI*weight)-.41*smoothPart((time-contact-.34)/.25);
@@ -2378,7 +2399,7 @@ function previewSite(){
 }
 // Terrain stays independent of construction. Only the upgrade flag is saved.
 // Rebuild the same local surfaces for graphics, movement and camera queries.
-const cabins=[];
+const cabins=[],movingShutters=[];
 const landing=1.08,tread=.26,stairWidth=.85;
 function planCabin(b){
  const c=cos(b.heading||0),s=sin(b.heading||0);
@@ -2432,6 +2453,52 @@ function ceilingAt(x,z){
  }
  return limit;
 }
+// 'closed' is the destination. Only moving shutters need a phase in
+// the save. Older cabins already at either endpoint have no phase.
+const shutterSeconds=1.12;
+function shutterEdge(b,top,eave){
+ const motor=b.shutters;
+ if(!motor)return Infinity;
+ if(motor.phase==null)return motor.closed?top:Infinity;
+ return eave-(eave-top)*smoothPart(motor.phase);
+}
+function switchShutters(home){
+ const motor=home.shutters;
+ if(!motor||!home.foundation||!waterAccess(home))return false;
+ const dx=state.x-home.x,dz=state.z-home.z,a=home.heading||0;
+ if(!motor.closed&&abs(dx*cos(a)+dz*sin(a))>1.65-bodyRadius-.05){
+  toast('Afaste-se da lateral antes de fechar os painéis');return false;
+ }
+ motor.phase??=motor.closed?1:0;
+ motor.closed=!motor.closed;
+ rebuildShelters();nextAnimation=0;save();
+ chime(motor.closed?328:492,.18,.024);
+ toast(motor.closed?'Fechando as laterais • use as escadas':'Recolhendo as laterais');
+ return true;
+}
+function advanceShutters(dt){
+ let settled=false;
+ for(const {b,c,s,top,eave} of movingShutters){
+  const motor=b.shutters;
+  const dx=state.x-b.x,dz=state.z-b.z;
+  const u=abs(dx*c+dz*s),v=abs(dz*c-dx*s);
+  const head=state.y+.12-.395*motion.crouch;
+  // Sliding along a sheet after it blocks passage is not an obstruction.
+  if(motor.closed&&abs(u-1.65)<shutterClearance-.0001&&v<1.94&&
+     head>top&&shutterEdge(b,top,eave)<head+.22){
+   motor.closed=false;save();
+   toast('Passagem ocupada • reabrindo as laterais');
+   chime(193,.25,.028);
+  }
+  motor.phase=clamp(motor.phase+(motor.closed?dt:-dt)/shutterSeconds,0,1);
+  if(motor.phase===Number(motor.closed)){
+   delete motor.phase;settled=true;
+   if(dx*dx+dz*dz<25)chime(motor.closed?221:392,.12,.019);
+  }
+ }
+ // Only the moving slats use the actor buffer during travel.
+ if(settled){rebuildShelters();nextAnimation=0;save()}
+}
 function shutterMenu(home){
  if(!home.foundation)return;
  const installed=!!home.shutters,closed=!!home.shutters?.closed;
@@ -2439,37 +2506,59 @@ function shutterMenu(home){
   'Instalar painéis retráteis • 2 fibras + 1 liga';
  button(label,()=>{
   if(!waterAccess(home)||!home.foundation||installed!==!!home.shutters||closed!==!!home.shutters?.closed)return;
-  const dx=state.x-home.x,dz=state.z-home.z,a=home.heading||0;
-  if(!closed&&abs(dx*cos(a)+dz*sin(a))>1.65-bodyRadius-.05){
-   toast('Afaste-se da lateral para fechar os painéis');return;
-  }
   if(!installed){
    if(state.fiber<2||state.alloy<1)return;
-   state.fiber-=2;state.alloy--;home.shutters={closed:true};
-  }else home.shutters.closed=!closed;
-  rebuildShelters();nextAnimation=0;save();play();
-  toast(closed?'Laterais abertas':'Laterais fechadas • entradas pelas escadas');
+   home.shutters={closed:false};
+   state.fiber-=2;state.alloy--;
+  }
+  if(!switchShutters(home)){
+   if(!installed){delete home.shutters;state.fiber+=2;state.alloy++}
+   return;
+  }
+  play();
  }).disabled=!installed&&(state.fiber<2||state.alloy<1);
+ if(installed)$('panel').insertAdjacentHTML('beforeend','<small>Também dá para acionar as laterais pelo botão luminoso no alto de cada escada.</small>');
 }
-function drawShutters({b,c,s,top,eave},at){
+function shutterSlats({b,c,s,top,eave},at){
+ const edge=shutterEdge(b,top,eave);
+ if(edge>=eave)return;
+ const step=(eave-top)/10;
  for(const sign of [-1,1]){
-  const u=sign*1.65;
-  const bar=(y,r,color,mat)=>rod(at(u,y,-1.89),at(u,y,1.89),r,r,color,mat,10);
-  bar(eave-.015,.087,metal,0);
-  if(!b.shutters.closed){bar(eave-.112,.055,ceramic,8);continue}
-  const outside=[sign*c,0,sign*s];
+  const u=sign*1.65,outside=[sign*c,0,sign*s];
+  const bar=(y,r,color,mat)=>rod(at(u,y,-1.89),at(u,y,1.89),r,r,color,mat,7,false);
   for(let i=0;i<10;i++){
-   const lo=top+(eave-top)*i/10,hi=top+(eave-top)*(i+1)/10;
+   const lo=edge+step*i,hi=min(eave,lo+step);
+   if(lo>=eave-.00001)break;
    const col=i===8?[.94,.38,.085]:i<2?[.09,.18,.22]:[.19,.36,.39];
    quad(at(u,lo,-1.9),at(u,hi,-1.9),at(u,hi,1.9),at(u,lo,1.9),col,8,outside);
-   bar(lo,.014,metal,0);
+   if(i)bar(lo,.014,metal,0);
   }
+  bar(edge+.018,.038,ceramic,8);
+  bar(edge+.046,.009,amber,4);
+ }
+}
+function drawShutters(layout,at){
+ const {b,top,eave}=layout;
+ const light=b.shutters.closed?amber:aqua;
+ for(const sign of [-1,1]){
+  const u=sign*1.65;
+  rod(at(u,eave-.015,-1.89),at(u,eave-.015,1.89),.102,.102,metal,0,10);
   for(const edge of [-1,1]){
    const v=edge*1.77;
    rod(at(u,top,v),at(u,eave,v),.031,.031,rubber,8,6);
-   rod(at(u,top+1.22,v),at(u,top+1.47,v),.034,.034,aqua,4,6);
+   rod(at(u,top+1.22,v),at(u,top+1.47,v),.034,.034,light,4,6);
   }
+  // A recessed switch on each inner handrail, facing the landing.
+  const post=layout.rails.find(r=>r.sign===sign&&r.edge===sign);
+  const pad=v=>at(sign*.793,top+1.31,sign*v);
+  rod(post.start,pad(1.115),.03,.035,metal);
+  rod(pad(1.115),pad(.965),.048,.092,metal,0,12);
+  rod(pad(.965),pad(.93),.095,.093,ceramic,8,12);
+  rod(pad(.93),pad(.918),.076,.076,rubber,8,12);
+  rod(pad(.918),pad(.895),.057,.052,light,4,12);
+  station(b,'shutters',pad(.895),b.shutters.closed?'Abrir laterais':'Fechar laterais');
  }
+ if(b.shutters.phase==null)shutterSlats(layout,at);
 }
 function foundationMenu(home){
  if(home.foundation)return;
@@ -2647,10 +2736,11 @@ function registerPosts(b){
 }
 // Rebuild only when placing a shelter or loading a zone, never in the actor loop.
 function rebuildShelters(){
- cabins.length=0;stations.length=0;
+ cabins.length=0;stations.length=0;movingShutters.length=0;
  if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo'){
   const layout=planCabin(b);
   if(b.foundation)layout.rails=stairRails(layout);
+  if(b.foundation&&b.shutters?.phase!=null)movingShutters.push(layout);
   cabins.push(layout);fieldShelter(b,layout);
  }
  spatialUpload(shelters);updateDeposits(true);
@@ -3348,6 +3438,7 @@ function update(dt){
   state.economy.regen+=dt;
   if(state.economy.regen%75<dt&&state.loot.length)state.loot.shift();
  }
+ if(state.zone===0&&movingShutters.length)advanceShutters(dt);
  if(state.call)rendezvous(dt,weather);
  if(state.pin&&state.zone===0&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2){
   delete state.pin;save();toast('PAC • Ponto alcançado');
@@ -3724,7 +3815,7 @@ function paddedDigit(a,b,c,d,r,axis){
  suitSweep(path,radii,radii,[neoprene,graphite,rubber,neoprene,rubber],axis,6);
 }
 // Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
-function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim]){
+function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim],press=0){
  const start=cursor;
  const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
  const fabric=neoprene;
@@ -3742,7 +3833,8 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
  }
  for(let i=0;i<4;i++){
   const x=side*(i-1.5)*.021;
-  const size=[.084,.093,.086,.07][i],bend=curl*(.93+.055*i);
+  const flex=i===0?curl+(.072-curl)*press:curl;
+  const size=[.084,.093,.086,.07][i],bend=flex*(.93+.055*i);
   let a=[x,.002,.091-.004*abs(i-1)];
   const joints=detail?[a]:null;
   if(detail){
@@ -3753,7 +3845,7 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
   for(let j=0;j<3;j++){
    const angle=bend*[.34,1.38,2.15][j]-.08;
    const l=size*[.46,.32,.22][j];
-   const b=add(a,[x*.115*(1-curl),-l*sin(angle),l*cos(angle)]);
+   const b=add(a,[x*.115*(1-flex),-l*sin(angle),l*cos(angle)]);
    const radius=.012-j*.0012-(i===3?.001:0);
    if(detail)joints.push(b);
    else rod(a,b,radius,radius-.0008,j===1?fabric:rubber,8,5);
@@ -4832,9 +4924,46 @@ function swimmingArm(side,m){
   curl:.13+.23*pull+.16*cold
  };
 }
+// Bring a free palm up against the panel. The wall normal and world
+// vertical are expressed in the same eye-space basis as the glove.
+function panelContact(cam){
+ if(state.zone!==0||swimming||!cabins.length)return null;
+ for(const {b,c,s,top,eave} of cabins){
+  if(!b.foundation||!b.shutters||cam.eye[1]>eave+.1)continue;
+  const dx=cam.eye[0]-b.x,dz=cam.eye[2]-b.z;
+  const u=dx*c+dz*s,v=dz*c-dx*s;
+  const gap=(u<0?-1.65:1.65)-u,d=abs(gap);
+  if(d>.74||abs(v)>2.07)continue;
+  const bottom=shutterEdge(b,top,eave);
+  const sheet=smoothPart((cam.eye[1]-.04-bottom)/.34);
+  if(!sheet)continue;
+  const project=axis=>Math.sign(gap)*(axis[0]*c+axis[2]*s);
+  const n=[project(cam.right),project(cam.up),project(cam.forward)];
+  if(n[2]<.18)continue;
+  const vertical=[cam.right[1],cam.up[1],cam.forward[1]];
+  return {n,vertical,d,v,sheet,facing:Math.sign(gap)};
+ }
+ return null;
+}
+function bracePalm(wall,side,wrist,direction,across,bend,free,narrow){
+ const {d,n,vertical,v,facing,sheet}=wall;
+ const toward=side*n[0];
+ const weight=sheet*free*smoothPart((.73-d)/.22)*smoothPart((n[2]+.75*toward-.2)/.49);
+ if(weight<=0)return [direction,across,bend];
+ const along=cross(vertical,n);
+ const offset=side*(.14-.066*narrow);
+ const nearEdge=abs(v+offset*facing);
+ const press=weight*smoothPart((1.92-nearEdge)/.22);
+ const pivot=add(mul(n,d-.047),add(mul(along,offset),mul(vertical,-.125-.038*narrow)));
+ const fingers=unit(add(vertical,mul(along,.18*side)));
+ const right=cross(fingers,n);
+ wrist.splice(0,3,...mix(wrist,pivot,press));
+ return [mix(direction,fingers,press),mix(across,right,press),bend+(.082-bend)*press];
+}
 function firstPersonHands(){
  if(state.sailing||motion.transfer)return helmHands();
  const cam=camera(),m=motion,narrow=narrowGrip();
+ const wall=panelContact(cam);
  const start=cursor;
  for(const side of [-1,1]){
   const stroke=m.dive>.001?swimmingArm(side,m):null;
@@ -4895,12 +5024,17 @@ function firstPersonHands(){
    const turn=.82*sin(PI*smoothPart((.42-m.reach-.085)/.335))-roll;
    across=[cos(turn),-sin(turn),0];
   }
+  let press=0;
   if(working){
    const pose=useStationHand(cam,wrist,direction,m.task);
+   press=pose[3]||0;
    direction=pose[0];bend+=(pose[2]-bend)*jobWeight;
   }
   else if(m.hold?.side===side&&!(side>0&&(gripping||m.meal||m.reach))){
    [direction,across,bend]=restOnRail(cam,wrist,direction,curl,across);
+  }
+  if(wall&&occupied<1){
+   [direction,across,bend]=bracePalm(wall,side,wrist,direction,across,bend,1-occupied,narrow);
   }
   const axis=unit(sub(wrist,sleeve));
   const arm=sub(wrist,mul(axis,.268));
@@ -4909,7 +5043,7 @@ function firstPersonHands(){
    oval(arm,[.059,.063,.061],rubber,8,8);
    limb([side*.325,-.39,.01],arm,.078,.057);
   }
-  const grasp=glove(wrist,direction,side,bend,across,true);
+  const grasp=glove(wrist,direction,side,bend,across,true,undefined,press);
   if(origin||(gripping&&!eating&&!working))gatherProp(wrist,reach,gripping,origin,grasp);
   if(side<0)wristPAC(arm,wrist);
  }
@@ -5335,6 +5469,11 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
    const radius=hypot(beam[tier],lengthZ[tier]);
    if(inView(planes,b.x,1.12,b.z,.3,radius,2.6,radius))drawRaft(b);
   }
+  for(const layout of movingShutters){
+   const {b,eave}=layout;
+   if(!inView(planes,b.x,eave-1,b.z,3.45))continue;
+   shutterSlats(layout,(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]});
+  }
   if(draft&&mode==='game')previewSite();
   reefLife(cam,planes);
  }else if(s.zone===3){
@@ -5367,7 +5506,7 @@ function cameraLimit(origin,delta,bench=null){
  // Use the actual closed sheet for interaction rays and camera booms.
  // A projected visibility bound would incorrectly block open stairways.
  if(state.zone===0)for(const {b,c,s,top,eave} of cabins){
-  if(!b.foundation||!b.shutters?.closed)continue;
+  if(!b.foundation||!b.shutters)continue;
   const u=(x-b.x)*c+(z-b.z)*s,v=(z-b.z)*c-(x-b.x)*s;
   const du=dx*c+dz*s,dv=dz*c-dx*s;
   if(abs(du)<.00001)continue;
@@ -5375,7 +5514,7 @@ function cameraLimit(origin,delta,bench=null){
    const hit=(edge-u)/du;
    if(hit<=0||hit>limit||abs(v+dv*hit)>1.9)continue;
    const h=y+dy*hit;
-   if(h>=top&&h<=eave)limit=max(0,hit-.09/abs(du));
+   if(h>=shutterEdge(b,top,eave)-.025&&h<=eave)limit=max(0,hit-.09/abs(du));
   }
  }
  for(const o of obstacles){
