@@ -122,6 +122,11 @@ void main(){
   float wind=(.052+storm*.14)*bend*bend;
   P.xz+=wind*vec2(sin(time*1.8+P.x*.8+P.z),.48*cos(time*1.1+P.x));
  }
+ if(M==36){
+  float bend=clamp(length(N)-1.,0.,1.);
+  float flow=sin(time*1.06+pos.x*.28+pos.z*.17)+.31*sin(time*2.1+pos.z*.61);
+  P.xz+=vec2(.82,.56)*(.34+.1*storm)*flow*bend*bend;
+ }
  if(M==3) P.x+=(.075+storm*.17)*sin(time*1.6+P.x*.8+P.z)*max(0.,norm.y);
  if(M==2){
   float swell=sin(P.x*.37+P.z*.24+time*1.8);
@@ -479,6 +484,12 @@ void main(){
    float tip=smoothstep(.78,.89,C.g);
    c=C*(.31+.57*abs(dot(n,sun))*light)+C*tip*.56;
   }
+  if(M==36){
+   float edge=pow(1.-abs(dot(n,v)),2.);
+   float rear=.28+.72*abs(dot(n,sun));
+   float vein=.85+.15*sin(P.y*23.+P.x*4.+P.z*2.);
+   c=C*vein*(.32+.62*rear*light)+C*.18*edge;
+  }
   if(M==3)c+=albedo*(.09+.25*grain);
   if(M==0 && C.r<.12){
    vec3 reflected=reflect(v,n);
@@ -498,13 +509,20 @@ void main(){
   }
   if(P.y<0. && zone==0){
    float ripple=abs(fb(uv*1.5+time*.29)-fb(uv*1.7-time*.21));
-   c=c*vec3(.5,.92,.99)+vec3(.17,.43,.38)*pow(1.-ripple,24.)*max(0.,n.y);
+   // Direct sun disappears progressively in the deep basin and in storms.
+   float descent=max(0.,-P.y-6.);
+   float caustic=exp(-descent*.18)*(1.-.72*storm);
+   c=c*vec3(.5,.92,.99)*mix(vec3(1.),vec3(.28,.51,.71),1.-exp(-descent*.075))
+      +vec3(.17,.43,.38)*pow(1.-ripple,24.)*max(0.,n.y)*caustic;
   }
  }
  if(wet){
-  vec3 deep=mix(vec3(.004,.072,.17),vec3(.04,.58,.66),clamp(.52+v.y*.62+eye.y*.03,0.,1.));
-  c=mix(c,deep,1.-exp(-dist*.072));
-  c+=vec3(.05,.18,.19)*pow(noise(vec2(v.x*.9+v.z*.37+time*.003,v.y*.04)*53.),3.)*max(.0,.6+v.y);
+  float descent=max(0.,-eye.y-6.);
+  float scatter=exp(-descent*.058)*(1.-.38*storm);
+  vec3 deep=mix(vec3(.004,.072,.17),vec3(.04,.58,.66),clamp(.52+v.y*.62+eye.y*.03,0.,1.))*scatter;
+  c*=mix(vec3(1.),vec3(.54,.79,.94),1.-exp(-dist*.028));
+  c=mix(c,deep,1.-exp(-dist*(.072+.014*storm+.0015*descent)));
+  c+=vec3(.05,.18,.19)*pow(noise(vec2(v.x*.9+v.z*.37+time*.003,v.y*.04)*53.),3.)*max(.0,.6+v.y)*exp(-descent*.135)*(1.-.65*storm);
  }else if(zone==1)c=mix(c,vec3(.008,.045,.088),1.-exp(-dist*.047));
  if(M!=5 && zone!=1){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
@@ -614,7 +632,7 @@ function upload(batch){
 function spatialUpload(batch=scenery){
  const tiles=new Map();
  const cell=batch===ocean||batch===frontierSea?30:batch===grass?5:batch===deposits||batch===frontierDeposits?3:batch===shelters?6:12;
- const pad=batch===ocean||batch===frontierSea?.48:.32;
+ const pad=batch===ocean||batch===frontierSea?.48:marineScenery.includes(batch)?.72:.32;
  for(let offset=0;offset<cursor;offset+=30){
   const key=batch===scenery&&offset===0?'sky':
    floor(vertices[offset]/cell)*1024+floor(vertices[offset+2]/cell);
@@ -978,6 +996,21 @@ function palm(x,z,h){
 }
 // The original seven islands and their coordinates are unchanged.
 const worldRadius=240,frontierStep=54;
+// Secondary locations on the expanded coast, independent of the campaign
+// reef and the confirmed names of historical creatures.
+const marineSites=[
+ {id:'fitas',name:'Bosque das Fitas',x:-126,z:-45,kind:'kelp',fiber:[-1.6,2.6],cell:[-2.7,-1.9]},
+ {id:'nacar',name:'Jardim de Nácar',x:5,z:132,kind:'coral',fiber:[2.8,-1.5],cell:[-3.3,-1.5]},
+ {id:'lanternas',name:'Recife das Lanternas',x:137,z:12,kind:'coral',fiber:[-3.1,2.3],cell:[-2.8,-2.5]},
+ {id:'arco',name:'Destroços do Arco',x:130,z:-122,kind:'wreck',fiber:[4.2,2.7],cell:[-1.7,3.3]},
+ {id:'leques',name:'Campos de Leques',x:-105,z:120,kind:'kelp',fiber:[-2.5,-2.2],cell:[2.8,-1.9]},
+ {id:'garganta',name:'Garganta Azul',x:110,z:-143,kind:'deep',fiber:[-6.1,2.2],cell:[.7,2.1]}
+];
+const trench={x:110,z:-143,r:16,depth:14};
+const marineScenery=marineSites.map(()=>buffer());
+const marinePatches=marineSites.flatMap((site,index)=>['fiber','cell'].map((kind,type)=>({
+ id:index+':'+kind,site:index,type,x:site.x+site[kind][0],z:site.z+site[kind][1]
+})));
 const frontierIslands=[
  {name:'Ilha das Agulhas',x:-166,z:-42,r:26,h:18},
  {name:'Refúgio das Chuvas',x:5,z:173,r:29,h:17},
@@ -1019,6 +1052,9 @@ function height(x,z){
   surface+=clearing*(h*.72-surface);
   y=max(y,surface);
  }
+ // The depression is smooth at its edge and has gently sloping shoulders.
+ const d=hypot(x-trench.x,z-trench.z)/trench.r;
+ if(d<1&&y<-3)y-=trench.depth*smoothPart(1-d*d);
  return y;
 }
 // Interpolate over the same diagonal as the visible triangles (not bilinear).
@@ -1097,7 +1133,8 @@ function generateFrontier(){
  for(let z=-270;z<270;z+=frontierStep)for(let x=-270;x<270;x+=frontierStep){
   if(x>=-108&&x<108&&z>=-108&&z<108)continue;
   const land=islands.some(([a,b,r])=>hypot(a-clamp(a,x,x+54),b-clamp(b,z,z+54))<r*1.24+2);
-  frontierTiles.push({x:x+27,z:z+27,land});
+  const deep=hypot(trench.x-clamp(trench.x,x,x+54),trench.z-clamp(trench.z,z,z+54))<trench.r;
+  frontierTiles.push({x:x+27,z:z+27,land,deep});
  }
  // The original water sheet ends at 150 m. The new ring shares every
  // edge vertex with it. Beyond playable waters, use gradually wider
@@ -1133,7 +1170,143 @@ function streamFrontier(force=false){
 }
 function drawFrontier(planes){
  if(state.zone!==0)return;
- for(const tile of frontierTiles)if(tile.batch&&inView(planes,tile.x,7,tile.z,.03,27,20,27))draw(tile.batch);
+ for(const tile of frontierTiles)if(tile.batch&&inView(planes,tile.x,tile.deep?0:7,tile.z,.03,27,tile.deep?29:20,27))draw(tile.batch);
+}
+// Submerged, rooted plant geometry. The weight stored in the normal's
+// length is shared at every adjoining vertex, so the ribbons cannot tear.
+function kelpRibbon(x,y,z,a,h,w,tint){
+ const start=[x,y-.04,z],f=[cos(a),0,sin(a)],side=[-f[2],0,f[0]];
+ let last=null;
+ for(let j=0;j<=9;j++){
+  const q=j/9,drift=.58*q*q+.17*sin(q*PI*2+a)*q;
+  const mid=add(start,add(mul(f,drift),[0,h*q,0]));
+  const width=w*(.08+.92*sin(PI*q))*(j===9?.08:1);
+  const ridge=add(mid,mul(f,.055*sin(PI*q)));
+  const ring=[add(mid,mul(side,width)),ridge,add(mid,mul(side,-width))];
+  if(last){
+   for(let k=0;k<2;k++){
+    const col=mul(tint,(k?.78:1)*(.64+.36*q));
+    const n=unit(cross(sub(ring[k],last[k]),sub(ring[k+1],last[k])));
+    for(const [v,weight] of [[last[k],q-1/9],[ring[k],q],[ring[k+1],q],[last[k],q-1/9],[ring[k+1],q],[last[k+1],q-1/9]])
+     point(v,mul(n,1+weight),col,36);
+   }
+  }
+  last=ring;
+ }
+}
+function kelpClump(x,y,z,h,spin){
+ for(let j=0;j<5;j++){
+  const a=spin+j*2.39996,scale=.64+.36*sin(j*2.4+spin)**2;
+  kelpRibbon(x+.09*cos(a),y,z+.09*sin(a),a,h*scale,.17+.06*sin(j+spin)**2,[.15+.05*scale,.38+.14*scale,.13]);
+ }
+}
+function coralPlate(x,y,z,r,spin,col){
+ // Lobed plate with a dark underside, raised radial ribs and a pale lip.
+ const center=[x,y,z],base=add(center,[0,-.3*r,0]);
+ rod(base,center,.13*r,.25*r,[.27,.22,.26],6,7);
+ for(let j=0;j<16;j++){
+  const a=spin+j*TAU/16,b=a+TAU/16;
+  const at=(t,k)=>[x+cos(t)*r*k*(1+.09*sin(5*t)),y+r*(.06+.13*k+.08*sin(t*4+spin)*k),z+sin(t)*r*k*(1+.09*sin(5*t))];
+  const a0=at(a,.45),b0=at(b,.45),a1=at(a,1),b1=at(b,1);
+  tri(center,a0,b0,mul(col,.75),0,[0,1,0]);
+  quad(a0,a1,b1,b0,mul(col,j%2?.91:1.03),0,[0,1,0]);
+  tri(add(center,[0,-.05*r,0]),b1,a1,mul(col,.56),0,[0,-1,0]);
+  rod(a1,b1,.023*r,.023*r,mul(col,1.15),0,4,false);
+ }
+}
+function fanCoral(x,y,z,h,spin,col){
+ const direction=[cos(spin),0,sin(spin)],lift=[0,1,0];
+ const root=[x,y-.05,z],stem=add(root,[0,h*.32,0]);
+ rod(root,stem,.055,.038,mul(col,.62),0,6);
+ for(let j=-3;j<=3;j++){
+  const q=j/3;
+  const knee=add(stem,add(mul(direction,q*h*.26),mul(lift,h*(.29+.08*(1-abs(q))))));
+  const tip=add(stem,add(mul(direction,q*h*.55),mul(lift,h*(.58+.1*(1-abs(q))))));
+  rod(stem,knee,.024,.017,col,0,5,false);
+  rod(knee,tip,.017,.009,col,0,5,false);
+  for(const sign of [-1,1]){
+   const end=add(mix(knee,tip,.54),add(mul(direction,sign*h*.11),mul(lift,h*.19)));
+   rod(knee,end,.014,.007,mul(col,1.12),0,5,false);
+  }
+ }
+}
+// A punctured instrument hull, no fake interior or unimplemented controls.
+// The openings stay clear, and the retained frame has matching blockers.
+function oceanWreck(site){
+ const x=site.x,z=site.z,y=floorAt(x,z)+.8,a=.62;
+ const at=(u,h,v)=>[x+u*cos(a)-v*sin(a),y+h,z+u*sin(a)+v*cos(a)];
+ const frame=[.29,.4,.43],rust=[.49,.22,.105],alloy=[.62,.68,.61];
+ for(let j=0;j<5;j++){
+  const v=-3+j*1.45;
+  for(let k=0;k<12;k++){
+   const a0=k*TAU/12,a1=(k+1)*TAU/12;
+   if(j===2&&k>1&&k<5)continue;
+   const p=at(1.15*cos(a0),.91*sin(a0),v),q=at(1.15*cos(a1),.91*sin(a1),v);
+   rod(p,q,.075,.075,j%2?frame:alloy,0,6);
+   if(j===4||k===1||k===6||k===7||j===1&&k>8)continue;
+   const r=at(1.15*cos(a1),.91*sin(a1),v+1.45),s=at(1.15*cos(a0),.91*sin(a0),v+1.45);
+   quad(p,s,r,q,k%3?frame:rust,8);
+  }
+  // Fuselage proxy is deliberately conservative; exterior remains explorable.
+  const c=at(0,0,v);block(c[0],c[2],.98,y-1.05,y+1.02);
+ }
+ for(const sign of [-1,1]){
+  const p=at(sign*.98,-.17,-2.8),q=at(sign*.98,-.17,2.8);
+  rod(p,q,.16,.13,rust,0,7);
+  rod(at(sign*.95,-.27,.5),at(sign*2.25,-.64,1.2),.19,.1,frame,0,8);
+  const pos=at(sign*2.25,-.64,1.2);oval(pos,[.52,.39,.75],alloy,8,9,.32);
+ }
+ const mast=at(.22,.75,-2.6),tip=at(.51,1.94,-2.27);
+ rod(mast,tip,.064,.032,rust,0,7);oval(tip,[.11,.12,.11],[.21,.78,.8],4,7);
+}
+function marineWorld(){
+ const before=seed;
+ for(const [index,site] of marineSites.entries()){
+  const batch=marineScenery[index];
+  if(state.zone!==0){batch.count=0;gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);continue}
+  seed=18091+index*1197;
+  if(site.kind==='wreck')oceanWreck(site);
+  for(let j=0;j<34;j++){
+   const a=j*2.39996,r=2.5+random()*7.8;
+   const x=site.x+cos(a)*r,z=site.z+sin(a)*r,y=floorAt(x,z);
+   if(y> -1.9||marinePatches.some(p=>p.site===index&&hypot(x-p.x,z-p.z)<1.55))continue;
+   if(site.kind==='wreck'&&hypot(x-site.x,z-site.z)<4.1)continue;
+   if(site.kind==='deep'){
+    const h=.65+random()*1.7,w=.42+random()*.72;
+    oval([x,y+h*.33,z],[w,h,w*.78],[.12,.18,.22],6,8,.42);
+    block(x,z,w*.75,y-.22,y+h*1.1);
+    for(let k=0;k<5;k++){
+     const a=k*2.4,p=[x+cos(a)*w*.45,y+h*.65,z+sin(a)*w*.45],q=add(p,[.16*cos(a),.29,.16*sin(a)]);
+     rod(p,q,.055,.026,[.2,.27,.31],0,5);
+     oval(q,[.048,.065,.048],[.16,.69,.71],4,5);
+    }
+    continue;
+   }
+   const tall=min(-y-.54,.95+random()*2.2);
+   if(site.kind==='kelp'||j%4===0){
+    kelpClump(x,y,z,tall,a);
+   }else{
+    const colors=[[.65,.32,.35],[.7,.45,.16],[.39,.27,.52],[.29,.54,.47]];
+    const color=colors[(j+index)%colors.length];
+    if(j%2)fanCoral(x,y,z,min(tall,.64+random()*.66),a,color);
+    else{
+     const w=.44+random()*.52;
+     oval([x,y-.09,z],[w,w*.47,w*.84],[.23,.29,.31],6,8,.35);
+     coralPlate(x,y+w*.54,z,w,a,color);
+     coralPlate(x+.32*w,y+w*.9,z-.28*w,w*.5,a+.6,mul(color,1.12));
+    }
+   }
+  }
+  spatialUpload(batch);
+ }
+ seed=before;
+}
+function drawMarine(cam,planes){
+ if(state.zone!==0)return;
+ for(const [i,s] of marineSites.entries()){
+  if(hypot(cam.eye[0]-s.x,cam.eye[2]-s.z)>43)continue;
+  draw(marineScenery[i],planes);
+ }
 }
 // Distinct silhouettes and wreck fragments mark the outer islands. The
 // placement seed is isolated from the original island and saved systems.
@@ -1451,6 +1624,7 @@ function makeWorld(){
  }
  spatialUpload(ocean);
  if(zone===0)generateFrontier();
+ marineWorld();
  rebuildShelters();trimGrass();
 }
 
@@ -1726,11 +1900,12 @@ function chart(){
  map+='<text x="'+cx+'" y="'+(cz-radius)+'" text-anchor="middle" fill="white" font-size="'+(6*factor)+'">N</text>';
  for(const o of frontierIslands)if(shown(o))map+='<text x="'+o.x+'" y="'+(o.z+o.r+4)+'" text-anchor="middle" fill="#cbdedb" font-size="'+(chartLocal?4:6)+'">'+o.name+'</text>';
  if(s.free)ports.forEach(p=>map+=dot(p,'#e9fff3',2));
+ if(s.stage>=3)marineSites.forEach((p,i)=>map+=dot(p,marineRecord(i)?.seenAt!=null?'#55d8ff':'#45789f',2.2));
  s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
  map+=dot(g,'#fae56b',2.7);
  if(s.pin&&shown(s.pin))map+='<path stroke="#ff88bc" stroke-width="'+factor+'" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
  map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+') scale('+factor+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
- panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
+ panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos · azul indica sinais submersos. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
  const el=$('chart');
  el.onclick=e=>{
   const r=el.getBoundingClientRect();
@@ -1739,6 +1914,7 @@ function chart(){
   if(hypot(x,z)<worldRadius&&hypot(x-cx,z-cz)<radius){s.pin={x,z};save();play()}
  };
  button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
+ if(s.stage>=3)button('Carta batimétrica',marinePanel);
  if(s.pin)button('Remover marca',()=>{delete s.pin;save();chart()});
  button('Continuar',play,true);
  if(s.free)button('Rotas e contratos',logbook);
@@ -2015,6 +2191,83 @@ function collectMaterial(id){
  toast(type?'Liga +1':'Fibra +1');
  return true;
 }
+// Map of local survey records. Existing saves require no migration, and
+// regrowth is based on absolute game time even across zone changes/rest.
+function marineRecord(i,create=false){
+ const id=marineSites[i].id;
+ if(create){state.marine??={};return state.marine[id]??=( {} )}
+ return state.marine?.[id];
+}
+function marineAvailable(p){
+ const record=marineRecord(p.site);
+ return p.type?!record?.salvaged:!(record?.fiberAt>state.calendar);
+}
+function marineBase(p){
+ return [p.x,floorAt(p.x,p.z),p.z];
+}
+function marinePoint(p){
+ const b=marineBase(p);
+ // Reach the removable spindle, not the silt below its cage.
+ return p.type?[b[0]+.16*cos(p.site),b[1]+.82,b[2]+.16*sin(p.site)]:add(b,[0,.76,0]);
+}
+function surveyMarine(){
+ if(state.zone!==0||state.stage<3||!swimming||state.sailing||state.y>-.8)return;
+ for(const [i,s] of marineSites.entries()){
+  if(marineRecord(i)?.seenAt!=null||hypot(s.x-state.x,s.z-state.z)>9.4)continue;
+  if(s.kind==='deep'&&state.y> -7)continue;
+  marineRecord(i,true).seenAt=state.calendar;save();toast('PAC • '+s.name+' registrado');
+ }
+}
+function marineTarget(){
+ if(state.stage<3||state.zone!==0||!swimming||state.y>-.22||state.sailing||motion.transfer||motion.task||motion.pickup)return null;
+ const range=state.collector?4.5:2.25;
+ const cam=camera(),origin=cam.eye;
+ let best=null,score=Infinity;
+ for(const p of marinePatches){
+  if(abs(p.x-origin[0])>range||abs(p.z-origin[2])>range||!marineAvailable(p))continue;
+  const point=marinePoint(p),d=sub(point,origin),distance=hypot(...d);
+  if(distance>range||distance<.06)continue;
+  const align=(d[0]*cam.forward[0]+d[1]*cam.forward[1]+d[2]*cam.forward[2])/distance;
+  if(align<.42)continue;
+  const cost=distance-.62*align;
+  if(cost>=score||cameraLimit(origin,d)<.97)continue;
+  score=cost;best=p;
+ }
+ return best;
+}
+function collectMarine(){
+ const p=marineTarget();
+ if(!p)return false;
+ const record=marineRecord(p.site,true);
+ if(p.type){record.salvaged=true;state.alloy+=2}
+ else{record.fiberAt=state.calendar+150;state.fiber++}
+ record.seenAt??=state.calendar;
+ motion.meal=null;motion.pickup={type:p.type,origin:marinePoint(p),marine:true};motion.reach=.42;
+ chime(p.type?665:510,.22);save();
+ toast(p.type?'Recuperação submersa • Liga +2':'Fibra marinha +1 • broto preservado');
+ return true;
+}
+function marinePanel(){
+ if(state.zone!==0)return inventory();
+ panel('PAC • Carta batimétrica','<p>'+marineSites.filter((o,i)=>marineRecord(i)?.seenAt!=null).length+' / '+marineSites.length+' locais catalogados. Em azul profundo, planeje a reserva de O₂ e a subida.</p>');
+ for(const [i,s] of marineSites.entries()){
+  const record=marineRecord(i),depth=Math.round(-floorAt(s.x,s.z));
+  const d=Math.ceil(hypot(s.x-state.x,s.z-state.z));
+  let detail=record?.seenAt!=null?'Catalogado':'Sinal não visitado';
+  detail+=' · '+depth+' m no fundo · '+d+' m de distância';
+  if(record?.seenAt!=null){
+   const wait=max(0,Math.ceil((record.fiberAt||0)-state.calendar));
+   detail+='<br>'+ (record.salvaged?'Liga recuperada':'Liga disponível')+' · '+(wait?'Alga regenera em '+wait+' s':'Alga disponível');
+  }
+  $('panel').insertAdjacentHTML('beforeend','<p><strong>'+s.name+'</strong><br><small>'+detail+'</small></p>');
+  button('Marcar '+s.name,()=>{state.pin={x:s.x,z:s.z};save();play()});
+ }
+ button('Voltar ao mapa',chart);
+}
+function installDiveTank(){
+ if(state.stage<3||state.zone!==0||state.extendedTank||swimming||motion.transfer||state.y<0||state.fiber<2||state.alloy<3)return false;
+ state.fiber-=2;state.alloy-=3;state.extendedTank=true;save();toast('Respirador reforçado • consumo de O₂ reduzido');return true;
+}
 const cargoTypes=[['fiber','fibra'],['alloy','liga'],['fruit','fruto'],['rations','ração'],['flasks','cantil']];
 function cargoCount(box){
  return box.fiber+box.alloy+(box.fruit||0)+(box.rations||0)+(box.flasks||0);
@@ -2070,6 +2323,7 @@ function interact(){
   if(home)return gardenPanel(home);
   const kitchen=facingGarden('kitchen');
   if(kitchen)return kitchenPanel(kitchen);
+  if(collectMarine()){hud();return}
   if(nearRaft())return changeCrew();
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
@@ -3274,7 +3528,7 @@ function inventory(){
   if(state.fruit<1||state.hp>=100&&state.stamina>=100)return;
   state.fruit--;state.hp=min(100,state.hp+15);state.stamina=min(100,state.stamina+30);eatGesture(false);save();play();
  }).disabled=state.hp>=100&&state.stamina>=100;
- if(state.zone===0)button('Mapa e frota · M',chart,true);
+ if(state.zone===0){button('Mapa e frota · M',chart,true);if(state.stage>=3)button('Carta batimétrica',marinePanel);}
  button('Clima · '+skyClock(),weatherPanel);
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
  button('Personalizar tripulante',characterMenu);
@@ -3285,6 +3539,11 @@ function inventory(){
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
+  if(state.extendedTank)$('panel').insertAdjacentHTML('beforeend','<p>Respirador reforçado · 32% menos consumo de O₂</p>');
+  else button('Reforçar respirador • 2 fibras + 3 ligas',()=>{
+   if(installDiveTank())play();
+   else toast('Faça a montagem fora da água, com os materiais necessários');
+  }).disabled=swimming||state.fiber<2||state.alloy<3;
   $('panel').insertAdjacentHTML('beforeend','<p>Frio acumulado · '+floor(state.cold||0)+'% · '+(state.liner?'Forro térmico instalado':'Traje básico')+'</p><small>Pressão e frio aumentam o gasto de O₂. Volte à superfície para se aquecer ou descanse no abrigo.</small>');
   if(!state.liner&&!swimming&&!state.sailing){
    button('Costurar forro térmico • 2 fibras + 1 liga',()=>{
@@ -3306,7 +3565,7 @@ function inventory(){
   });
   button('Recolher material próximo',()=>{
    play();
-   if(!collectMaterial(nearbyMaterial()))toast('Aproxime-se a pé e olhe para o material');
+   if(!collectMarine()&&!collectMaterial(nearbyMaterial()))toast('Aproxime-se e olhe para o material');
   });
   for(let kind of ['Abrigo','Jangada'])button(kind+' • 2 fibras + 1 liga',()=>{
    draft={kind,angle:0};play();
@@ -3701,7 +3960,7 @@ function thermalStep(dt,weather,sheltered){
 }
 function oxygenRate(effort,y){
  const pressure=waterPressure(y);
- return (3.05+1.12*effort)*(1+.21*(pressure-1.01)+.24*coldStress());
+ return (3.05+1.12*effort)*(1+.21*(pressure-1.01)+.24*coldStress())*(state.extendedTank?.68:1);
 }
 function needsAscent(depth){
  // Budget for braking the descent, starting the ascent and a reserve.
@@ -4020,6 +4279,7 @@ function update(dt){
  liaGaze(dt);
  const sheltered=state.zone===0&&state.builds.some(underRoof);
  thermalStep(dt,weather,sheltered);
+ surveyMarine();
  exhale(dt,weather);
  state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-oxygenRate(motion.effort,state.y):18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
@@ -4074,9 +4334,10 @@ function hud(){
  const tap=!g.ready&&facingPurifier();
  const garden=!g.ready&&!tap&&facingGarden();
  const kitchen=!g.ready&&!tap&&!garden&&facingGarden('kitchen');
- const id=!g.ready&&!tap&&!garden&&!boat&&!kitchen?nearbyMaterial():-1;
- $('act').hidden=!!motion.transfer||!!motion.task||(!direct&&!g.ready&&!tap&&!boat&&!garden&&!kitchen&&id<0);
- $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
+ const marine=!g.ready&&!direct&&!tap&&!garden&&!kitchen?marineTarget():null;
+ const id=!g.ready&&!tap&&!garden&&!boat&&!kitchen&&!marine?nearbyMaterial():-1;
+ $('act').hidden=!!motion.transfer||!!motion.task||(!direct&&!g.ready&&!tap&&!boat&&!garden&&!kitchen&&!marine&&id<0);
+ $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):marine?(marine.type?'Recuperar liga':'Colher alga'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -5125,7 +5386,7 @@ function helmHands(){
 }
 function gatherPose(wrist,cam,reach){
  const m=motion,job=m.pickup;
- const equipped=state.zone===0&&state.collector&&!swimming;
+ const equipped=state.zone===0&&state.collector&&(!swimming||job?.marine);
  if(!job&&!equipped)return;
  let dx=0,dy=0;
  if(job){
@@ -5475,14 +5736,15 @@ function firstPersonHands(){
   // screens and leave object, rail and workstation targets unchanged.
   const working=m.task?.side===side;
   const eating=side>0&&m.meal&&!swimming;
-  const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
+  const gripping=side>0&&state.zone===0&&state.collector&&(!swimming||m.pickup?.marine);
   const mealWeight=eating?smoothPart(min(m.meal.elapsed,.95-m.meal.elapsed)/.14):0;
   const jobWeight=working?smoothPart(m.task.time/.14)*(1-smoothPart((m.task.time-m.task.contact-.46)/.13)):0;
   const occupied=max(gripping?1:0,mealWeight,jobWeight,m.hold?.side===side?m.grasp:0,smoothPart(reach*1.5));
   const balance=(1-occupied)*m.descent*m.pace*(1-m.air)*(1-m.dive);
   const sleeve=[side*(.29-.094*narrow),-.32-.075*narrow,.16];
   const restWrist=[side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach];
-  const wrist=stroke?mix(restWrist,stroke.wrist,m.dive):restWrist;
+  const swimReach=side>0&&m.pickup?.marine?smoothPart(reach*1.3):0;
+  const wrist=stroke?mix(restWrist,stroke.wrist,m.dive*(1-swimReach*.94)):restWrist;
   const brace=state.zone===3?(1-occupied)*coldStress()*(1-.6*m.pace):0;
   if(brace){
    wrist[0]-=side*.063*brace;
@@ -5936,12 +6198,12 @@ function shoalPose(i,clock,out){
  return out;
 }
 const fishPose={};
-function reefFish(p,i,detail){
+function reefFish(p,i,detail,colors=null){
  const {x,y,z,fx,fz,tail}=p;
  const at=(u,h,w=0)=>[x+fx*u-fz*w,y+h,z+fz*u+fx*w];
- const flank=i%2?[.89,.39,.082]:[.04,.54,.64];
- const back=i%2?[.39,.12,.048]:[.04,.17,.31];
- const lightSide=i%2?[1,.82,.38]:[.33,.91,.84];
+ const flank=colors?.[0]||(i%2?[.89,.39,.082]:[.04,.54,.64]);
+ const back=colors?.[1]||(i%2?[.39,.12,.048]:[.04,.17,.31]);
+ const lightSide=colors?.[2]||(i%2?[1,.82,.38]:[.33,.91,.84]);
  // Fin flex lags behind the narrow root of the tail.
  const root=at(-.258,0,.03*tail),tip=at(-.36,0,.096*tail);
  for(const sign of [-1,1]){
@@ -5995,6 +6257,128 @@ function reefLife(cam,planes){
   reefFish(p,i,d2<100);
  }
 }
+// Shoals and solitary rays follow the saved calendar even when omitted
+// from rendering. Their small evasive motion responds to the diver,
+// not the camera; opening the map or turning is not an ecology event.
+const marineColors=[
+ [[.36,.57,.37],[.12,.27,.25],[.78,.77,.4]],
+ [[.59,.29,.42],[.22,.14,.31],[.87,.63,.51]],
+ [[.18,.54,.59],[.044,.19,.31],[.7,.91,.92]],
+ [[.65,.41,.15],[.28,.17,.14],[.81,.72,.39]],
+ [[.27,.48,.49],[.1,.25,.35],[.65,.83,.69]],
+ [[.08,.32,.36],[.033,.105,.19],[.29,.88,.88]]
+];
+function marineFishPose(site,i,clock,out){
+ const s=marineSites[site],large=i<0;
+ const a=clock*(large?.19:.67)+site*1.43+(large?0:i*.27);
+ const radius=large?4.8:2.8+.88*sin(i*3.7);
+ const depth=large?3.72:2.1+.49*cos(i*4.31);
+ out.x=s.x+radius*cos(a);out.z=s.z+depth*sin(a);
+ const floor=floorAt(out.x,out.z),clearance=large?1.22:.65;
+ const natural=s.kind==='deep'?floor+2.7:-1.8-.4*sin(clock*.44+site)+.19*sin(i*1.2);
+ out.y=min(-.75,max(natural,floor+clearance));
+ const dx=-radius*sin(a),dz=depth*cos(a),norm=1/hypot(dx,dz);
+ out.fx=dx*norm;out.fz=dz*norm;
+ // At close range a fish moves aside. The offset vanishes gradually
+ // rather than teleporting when the diver exits its response radius.
+ if(swimming&&!state.sailing&&state.zone===0){
+  const ax=out.x-state.x,ay=out.y-state.y,az=out.z-state.z,d=hypot(ax,ay,az);
+  if(d>.01&&d<3.2){
+   const push=smoothPart(1-d/3.2)*(large?.68:1.08);
+   out.x+=ax/d*push;out.z+=az/d*push;
+   out.y=min(-.65,max(out.y+ay/d*push*.45,floorAt(out.x,out.z)+clearance));
+  }
+ }
+ // A shoal moving through a beach's shallows follows the seabed
+ // contour; no creature emerges onto land when a nearby wave recedes.
+ if(floorAt(out.x,out.z)+clearance>out.y){
+  out.x=s.x+(out.x-s.x)*.45;out.z=s.z+(out.z-s.z)*.45;
+  out.y=min(-.65,max(out.y,floorAt(out.x,out.z)+clearance));
+ }
+ out.tail=sin(clock*(large?2.2:10.3)+i*2.4+site);
+ return out;
+}
+const outerFishPose={};
+// A living ray has a flattened body, flexing fins and a trailing tail;
+// the outline differs from the artificial manta in the campaign.
+function seaRay(p,clock,detail){
+ const {x,y,z,fx,fz}=p;
+ const at=(u,h,v)=>[x+fx*u-fz*v,y+h,z+fz*u+fx*v];
+ const back=[.16,.31,.34],belly=[.61,.74,.67],edge=[.17,.43,.44];
+ const res=detail?9:5;
+ for(const sign of [-1,1]){
+  function section(q,bottom=false){
+   const front=.52-.86*q*q,back=-.72+.29*q+.19*q*q;
+   const spread=sign*(.13+1.38*q);
+   const lift=.49*q*q*sin(clock*2.1-q*1.55)+.12*sin(q*PI);
+   const thick=(.082*(1-q)+.012)*(bottom?-1:1);
+   return [at(front,lift+thick,spread),at((front+back)*.5,lift+thick*1.6,spread),at(back,lift+thick*.45,spread)];
+  }
+  let upper=section(0),lower=section(0,true);
+  for(let j=1;j<=res;j++){
+   const q=j/res,row=section(q),base=section(q,true);
+   const col=mix(back,edge,q*.64);
+   // Each dorsal/ventral panel follows the contiguous wing section.
+   for(let k=0;k<2;k++){
+    quad(upper[k],row[k],row[k+1],upper[k+1],col,0);
+    quad(lower[k+1],base[k+1],base[k],lower[k],belly,0);
+   }
+   quad(upper[0],lower[0],base[0],row[0],edge);
+   quad(upper[2],row[2],base[2],lower[2],mul(back,.8));
+   if(j===res)for(let k=0;k<2;k++)quad(row[k],base[k],base[k+1],row[k+1],edge);
+   if(detail&&j%2===1)for(let k=0;k<2;k++){
+    const c=mix(row[k],row[k+1],.54);
+    oval(add(c,[0,.009,0]),[.043,.016,.045],[.47,.69,.65],0,5);
+   }
+   upper=row;lower=base;
+  }
+ }
+ let last=null;
+ for(const [u,w,h] of [[-.76,.036,.029],[-.52,.23,.078],[0,.34,.139],[.35,.31,.106],[.54,.13,.042],[.58,.03,.018]]){
+  const ring=Array.from({length:8},(_,i)=>at(u,cos(i*PI/4)*h,sin(i*PI/4)*w));
+  if(last)for(let i=0;i<8;i++)quad(last[i],ring[i],ring[(i+1)%8],last[(i+1)%8],i>1&&i<6?belly:back);
+  last=ring;
+ }
+ let prev=at(-.71,0,0);
+ for(let i=1;i<=7;i++){
+  const q=i/7,tip=at(-.71-1.04*q,-.06*q,.16*q*q*sin(clock*2.5-q*1.7));
+  rod(prev,tip,.035*(1-(i-1)/8),.035*(1-i/8),back,0,6,false);prev=tip;
+ }
+ if(detail)for(const sign of [-1,1]){
+  oval(at(.34,.103,.245*sign),[.055,.041,.058],edge,0,8);
+  oval(at(.35,.128,.25*sign),[.034,.03,.036],rubber,8,8);
+  oval(at(.365,.149,.25*sign),[.008,.008,.009],porcelain,4,5);
+ }
+}
+function marineLife(cam,planes){
+ if(cam.eye[1]>3)return;
+ const clock=state.calendar;
+ for(const [i,s] of marineSites.entries()){
+  const dist=hypot(s.x-cam.eye[0],s.z-cam.eye[2]);
+  if(dist>35)continue;
+  const depth=floorAt(s.x,s.z);
+  if(!inView(planes,s.x,(depth-1)*.5,s.z,2.5,11,max(5,-depth*.5),11))continue;
+  if(state.stage>=3)for(const p of marinePatches){
+   if(p.site!==i||!marineAvailable(p))continue;
+   const base=marineBase(p);
+   if(!inView(planes,p.x,base[1]+.7,p.z,.9))continue;
+   if(p.type)salvageCell(base,1.18,p.site);
+   else fiberWhorl(base,1.22,p.site*2.4,false);
+  }
+  for(let j=0;j<(s.kind==='deep'?7:12);j++){
+   const p=marineFishPose(i,j,clock,outerFishPose);
+   if(!inView(planes,p.x,p.y,p.z,.7))continue;
+   const near=hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<8.5;
+   reefFish(p,j,near,marineColors[i]);
+   if(s.kind==='deep'&&near)oval([p.x,p.y+.048,p.z],[.07,.025,.07],[.17,.79,.82],4,6);
+  }
+  if(s.kind!=='deep'){
+   const p=marineFishPose(i,-1,clock,outerFishPose);
+   if(inView(planes,p.x,p.y,p.z,2.1)&&floorAt(p.x,p.z)+1<p.y)
+    seaRay(p,clock+i,hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<12);
+  }
+ }
+}
 function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
@@ -6017,7 +6401,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
    shutterSlats(layout,(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]});
   }
   if(draft&&mode==='game')previewSite();
-  reefLife(cam,planes);
+  reefLife(cam,planes);marineLife(cam,planes);
  }else if(s.zone===3){
   if(inView(planes,0,13,-21,1,12,10,11))observer();
   // The wave can reach the camera while its source is behind it.
@@ -6252,6 +6636,7 @@ function frame(now){
  updateDeposits();
  draw(scenery,planes);drawFrontier(planes);
  if(frontierScenery.count)draw(frontierScenery,planes);
+ drawMarine(cam,planes);
  if(deposits.count)draw(deposits,planes);
  if(frontierDeposits.count)draw(frontierDeposits,planes);
  if(grass.count)draw(grass,planes);
