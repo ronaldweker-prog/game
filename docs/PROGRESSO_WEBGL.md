@@ -131,6 +131,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - No Ártico, a silhueta alada ganha membranas articuladas, filamentos e luz que percorre as asas antes da emissão. O PAC conta as emissões, permite ouvir o sinal e informa o intervalo após duas ocorrências. A câmera acompanha a abertura das asas em VISÃO V. A aparência continua em aberto no cânone.
 - Passaram `node tests/lia.cjs`, `node tests/abrigo.cjs` e simulações locais de campanha, frota e personagem. Conferidos enquadramentos em OpenGL ES por software. Áudio simulado, sem medição de desempenho ou escuta em equipamento físico.
 
+### Corpo em primeira pessoa
+
+- Ao olhar para baixo a pé, aparecem colete, cinto, calça, joelheiras e botas com as cores do traje. A bacia acompanha a passada e a flexão das pernas. O giro em repouso alterna o pé de apoio e o pé que se reposiciona. A cabeça avança ao baixar o olhar. O jogo evita montar essa malha olhando à frente, nadando, embarcando e pilotando.
+- `node tests/passos.cjs` verifica caminhada nas quatro direções, corrida, pivôs, agachamento, salto, comprimento das pernas, apoio e descarte. Passaram também Lia, abrigo e as simulações de campanha, braços, frota e editor. Enquadramento conferido em OpenGL ES por software em duas orientações. Faltam validação física no POCO e refinamento nas bordas altas.
+
 ## Próximas lacunas
 
-Priorizar contato com o terreno, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar mãos em telas estreitas, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

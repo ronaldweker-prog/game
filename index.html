@@ -2560,7 +2560,7 @@ function drawPulse(){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{task:null,stepOffset:0,stairs:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -2601,7 +2601,7 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   const width=side*(.118+.04*m.crouch);
   const restX=s.x+cy*width,restZ=s.z+sy*width;
   if(!grounded||foot.x===undefined){
-   Object.assign(foot,{x:restX,z:restZ,lift:0,locked:false});
+   Object.assign(foot,{x:restX,z:restZ,yaw:s.yaw,lift:0,locked:false});
    continue;
   }
   const phase=(m.phase/TAU+.25+.5*i)%1;
@@ -2632,6 +2632,7 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   const depthNow=sy*wx-cy*wz;
   if(foot.locked&&widthNow>=.06&&widthNow<=.395&&abs(depthNow)<=.435)continue;
   foot.locked=false;
+  foot.yaw=s.yaw;
   const lateral=clamp(widthNow,.076,.38)*side;
   const fore=clamp(depthNow,-.41,.41);
   foot.x=s.x+cy*lateral+sy*fore;
@@ -2703,7 +2704,11 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
  m.lagX*=damping;m.lagY*=damping;
  const effort=swimming?clamp(hypot(speed,m.vertical)/3.45,0,1):0;
  m.effort=approach(m.effort,effort,5,dt);
- stepContacts(dx,dz,speed,dt,stepping);
+ if(stepping&&speed<.075&&m.feet[0].x!==undefined)settleFeet(m,dt,s);
+ else{
+  m.step=null;
+  stepContacts(dx,dz,speed,dt,stepping);
+ }
  advanceTask(dt,stepping);
  railContact(dt,stepping);
  if(swimming)m.stroke=(m.stroke+dt*(1.25+4.55*m.effort))%TAU;
@@ -3025,9 +3030,9 @@ function limb(a,b,thick,thin){
  rod(mid,b,thick,thin,rubber,8,10);
  rod(mix(a,b,.46),mix(a,b,.52),thick,thick*.97,ceramic,8,10);
 }
-function kneeJoint(hip,ankle){
+function kneeJoint(hip,ankle,outward=0){
  const axis=unit(sub(ankle,hip));
- const bend=unit(cross([1,0,0],axis));
+ const bend=unit(cross([1,0,-outward],axis));
  const half=hypot(...sub(ankle,hip))*.5;
  return sub(mix(hip,ankle,.5),mul(bend,sqrt(max(.0004,.437**2-half**2))));
 }
@@ -3464,12 +3469,49 @@ function wearSuit(sealed,pitch){
  tiltMesh(start+suitCache.head,[0,sealed?1.635:1.567,.006],
           sealed?clamp(pitch,-.14,.21):pitch);
 }
-function drawLeg(hip,ankle,pitch,copper,swim,close=false){
-  const knee=kneeJoint(hip,ankle);
-  limb(hip,knee,.102,.064);limb(knee,ankle,.078,.051);
+// Taper the fabric around the quadriceps and suggest a reinforced outer
+// seam. Only the close view needs the extra contour and knee hardware.
+function trouser(hip,knee,side,trim){
+ const axis=unit(sub(knee,hip)),forward=unit(cross(axis,[1,0,0])),right=cross(forward,axis);
+ const rows=[[0,.087,.091],[.15,.104,.111],[.35,.1,.109],[.63,.092,.095],[.84,.075,.082],[1,.067,.065]];
+ let previous;
+ for(const [v,width,depth] of rows){
+  const center=mix(hip,knee,v),row=[];
+  for(let j=0;j<12;j++){
+   const a=j*TAU/12;
+   const normal=add(mul(right,side*cos(a)),mul(forward,sin(a)));
+   const pos=add(center,add(mul(right,side*width*cos(a)),mul(forward,depth*sin(a))));
+   row.push([pos,normal]);
+  }
+  if(previous)for(let j=0;j<12;j++){
+   const k=(j+1)%12;
+   const col=j===1?metal:j===2&&v===.63?trim:j===3?neoprene:rubber;
+   for(const [p,n] of [previous[j],row[j],row[k],previous[j],row[k],previous[k]])point(p,n,col,8);
+  }
+  previous=row;
+ }
+}
+function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0){
+  const side=hip[0]<0?-1:1;
+  const knee=kneeJoint(hip,ankle,side*(.12+.19*clamp(.85-hip[1]+ankle[1],0,.6)));
+  if(close)trouser(hip,knee,side,copper);
+  else limb(hip,knee,.102,.064);
+  limb(knee,ankle,.078,.051);
   oval(add(knee,[0,0,.025]),[.078,.088,.067],metal,0,8);
-  rod(mix(hip,knee,.34),mix(hip,knee,.43),.105,.103,rubber,8,10);
+  if(close)rod(mix(hip,knee,.65),mix(hip,knee,.72),.096,.094,rubber,8,12);
+  else rod(mix(hip,knee,.34),mix(hip,knee,.43),.105,.103,rubber,8,10);
   rod(mix(knee,ankle,.32),mix(knee,ankle,.42),.081,.079,copper,8,10);
+  if(close){
+   const guard=add(knee,[side*.009,.027,.045]);
+   oval(guard,[.068,.076,.054],neoprene,8,10);
+   for(const j of [-1,1]){
+    const root=add(guard,[j*.048,.052,.009]);
+    rod(root,add(root,[-j*.024,.015,.014]),.006,.006,copper,8,5);
+   }
+   const a=mix(hip,knee,.48),b=mix(hip,knee,.67);
+   a[0]+=side*.084;b[0]+=side*.08;
+   rod(a,b,.034,.033,metal,8,8);
+  }
   const bootStart=cursor;
   oval(add(ankle,[0,-.034,.05]),[.069,.063,.143],rubber,8,10);
   oval(add(ankle,[0,-.08,.04]),[.072,.022,.146],neoprene,8,8);
@@ -3479,6 +3521,14 @@ function drawLeg(hip,ankle,pitch,copper,swim,close=false){
    for(const d of [0,.028])rod(add(ankle,[-.061,d,.043]),add(ankle,[.061,d,.043]),.01,.01,rubber,8,6);
   }
   tiltMesh(bootStart,ankle,pitch);
+  if(abs(toeAngle)>.001){
+   const c=cos(toeAngle),s=sin(toeAngle);
+   for(let i=bootStart;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
+    const x=k===i?ankle[0]:0,z=k===i?ankle[2]:0;
+    const u=vertices[k]-x,v=vertices[k+2]-z;
+    vertices[k]=x+u*c+v*s;vertices[k+2]=z+v*c-u*s;
+   }
+  }
   if(swim>.45)oval(add(ankle,[0,-.127,-.065]),[.093,.153,.038],copper,8,8);
 }
 // Solve a two-link arm in local space. Keep a little bend even at full
@@ -3734,6 +3784,70 @@ function mealProp(wrist,meal,inward=0){
   if(p<.42)rod(at(0,.077,0),at(.008,.098,0),.005,.003,wood,6,5);
  }
 }
+// Keep world-space boot anchors separate from view-space hands. Looking
+// down bends at the waist and neck without sliding the soles with the gaze.
+function legPose(){
+ const s=state,m=motion,cy=cos(s.yaw),sy=sin(s.yaw);
+ const drive=m.pace*(1-m.air);
+ const shift=-.025*drive*cos(m.phase);
+ const lean=.154+.088*m.crouch+.014*m.run;
+ const root=s.y-1.68;
+ const legs=[];
+ let hipY=.968-.395*m.crouch+.016*drive*cos(2*m.phase)+m.stepOffset*.48-m.land*.82;
+ for(const side of [-1,1]){
+  const f=m.feet[(side+1)/2],width=side*.118;
+  const x=f.x??s.x+width*cy,z=f.z??s.z+width*sy;
+  const dx=x-s.x,dz=z-s.z;
+  const u=dx*cy+dz*sy,v=dx*sy-dz*cy+side*.12*m.air;
+  const lift=f.lift||0;
+  const contact=(1-m.air)*clamp(1-lift*8,0,1);
+  const turn=(f.yaw??s.yaw)-s.yaw;
+  const toeAngle=clamp(atan2(sin(turn),cos(turn)),-.62,.62)+side*(.09+.12*m.crouch);
+  const slope=solePitch(x,z,s.yaw+toeAngle,contact);
+  const surface=clamp(supportAt(x,z)-root,-.245,.245)*(1-m.air);
+  const h=surface+.103/cos(slope)+lift+m.air*(side>0?.29:.12);
+  const hip=side*.098+shift;
+  const reach=sqrt(max(0,.873**2-(hip-u)**2-(v+lean)**2));
+  hipY=min(hipY,h+reach);
+  legs.push({hip,ankle:[u,h,v],slope,toeAngle});
+ }
+ return {root,hipY,shift,lean,legs};
+}
+function firstPersonLegs(){
+ if(state.sailing||motion.transfer||swimming||motion.dive>.08)return;
+ // Avoid building hidden geometry when looking ahead on mobile.
+ const zoom=innerWidth<innerHeight?1.03:1.34;
+ if(state.pitch>atan2(1,zoom)-1.05+.26*motion.crouch+.22*motion.air)return;
+ const {root,hipY,shift,lean,legs}=legPose();
+ const start=cursor,trim=suitColors[(state.look||basicLook).trim];
+ const cy=cos(state.yaw),sy=sin(state.yaw);
+ for(const {hip,ankle,slope,toeAngle} of legs)drawLeg([hip,hipY,-lean],ankle,slope,trim,0,true,toeAngle);
+ const waist=cursor;
+ profile([
+  [-.104,.135,.087,0,rubber],[-.045,.173,.112,0,neoprene],
+  [.056,.169,.116,0,neoprene],[.069,.18,.124,0,rubber],
+  [.128,.177,.12,0,rubber],[.143,.17,.112,0,trim],
+  [.254,.169,.118,0,neoprene],[.35,.199,.12,-.022,neoprene],
+  [.42,.204,.127,-.037,metal],[.455,.192,.116,-.055,ceramic],
+  [.483,.135,.077,-.068,rubber],[.487,0,0,-.068,rubber]
+ ]);
+ for(const side of [-1,1]){
+  const a=[side*.095,.127,.079],b=[side*.138,.347,.067],c=[side*.147,.443,.034];
+  rod(a,b,.019,.026,rubber,8,8);
+  rod(b,c,.026,.034,rubber,8,8);
+  rod(mix(a,b,.29),mix(a,b,.46),.024,.025,trim,8,8);
+ }
+ rod([0,.157,.119],[0,.35,.099],.009,.012,rubber,8,6);
+ rod([-.058,.097,.12],[.058,.097,.12],.035,.035,metal,8,8);
+ rod([-.026,.101,.153],[.026,.101,.153],.005,.005,trim,8,6);
+ for(let i=start;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
+  const position=j===i,belt=position&&i>=waist;
+  const u=vertices[j]+(belt?shift:0),v=vertices[j+2]-(belt?lean:0);
+  vertices[j]=u*cy+v*sy+(position?state.x:0);
+  vertices[j+2]=u*sy-v*cy+(position?state.z:0);
+  if(position)vertices[j+1]+=root+(belt?hipY:0);
+ }
+}
 function firstPersonHands(){
  if(state.sailing||motion.transfer)return helmHands();
  const cam=camera(),m=motion;
@@ -3812,26 +3926,28 @@ function guideMenu(){
 }
 // Move one boot at a time during a pivot or the last half-step of a stop.
 // The other sole stays on its last contact point even as the torso turns.
-function settleFeet(g,dt){
- const cy=cos(g.yaw),sy=sin(g.yaw);
+function settleFeet(g,dt,body=g){
+ const cy=cos(body.yaw),sy=sin(body.yaw),width=.118+.04*g.crouch;
  if(!g.step){
   let worst=.04;
   for(let i=0;i<2;i++){
-   const f=g.feet[i],u=(i*2-1)*.118;
-   const error=hypot(g.x+cy*u-f.x,g.z+sy*u-f.z)+f.lift;
+   const f=g.feet[i],u=(i*2-1)*width;
+   const error=hypot(body.x+cy*u-f.x,body.z+sy*u-f.z)+f.lift;
    if(error>worst){
     worst=error;
-    g.step={i,time:0,x:f.x,z:f.z,h:f.lift};
+    g.step={i,time:0,x:f.x,z:f.z,h:f.lift,yaw:f.yaw??body.yaw};
    }
    f.locked=true;f.lift=0;
   }
  }
  const p=g.step;
  if(!p)return;
- const f=g.feet[p.i],u=(p.i*2-1)*.118;
+ const f=g.feet[p.i],u=(p.i*2-1)*width;
  const t=min(1,(p.time+=dt)/.172),w=smoothPart(t);
- f.x=p.x+(g.x+cy*u-p.x)*w;
- f.z=p.z+(g.z+sy*u-p.z)*w;
+ const turn=body.yaw-p.yaw;
+ f.yaw=p.yaw+w*atan2(sin(turn),cos(turn));
+ f.x=p.x+(body.x+cy*u-p.x)*w;
+ f.z=p.z+(body.z+sy*u-p.z)*w;
  f.lift=p.h*(1-w)+.056*sin(PI*t);
  f.locked=false;
  if(t>=1){
@@ -4046,7 +4162,7 @@ function actors(){
  if(mode==='game'){
   const g=target();
   if(!draft&&!g.ready)oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(s.third&&!motion.closeView)diver();else if(!s.third)firstPersonHands();
+  if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}
  }
  upload(moving);
 }
@@ -4137,6 +4253,11 @@ function camera(dt=0){
    forward=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
   }
   const walk=m.pace*(1-m.air)*(1-m.dive)*(1-.62*m.stairs);
+  // Nodding forward moves the eyes slightly ahead of the collar.
+  if(!s.sailing&&!m.transfer&&!swimming){
+   const reach=.114*smoothPart((-s.pitch-.69)/.59);
+   eye[0]+=reach*sin(s.yaw);eye[2]-=reach*cos(s.yaw);
+  }
   const lateral=.012*walk*sin(m.phase)*settings.bob;
   eye[0]+=lateral*cos(s.yaw);eye[2]+=lateral*sin(s.yaw);
   eye[1]+=settings.bob*((.016+.009*m.run)*walk*cos(2*m.phase)-m.land*.42+
