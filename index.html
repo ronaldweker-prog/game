@@ -547,8 +547,11 @@ function upload(batch){
 // Group nearby triangles and skip patches outside the viewing frustum.
 function spatialUpload(batch=scenery){
  const tiles=new Map();
+ const cell=batch===ocean?30:batch===grass?5:batch===deposits?3:batch===shelters?6:12;
+ const pad=batch===ocean?.48:.32;
  for(let offset=0;offset<cursor;offset+=30){
-  const key=floor(vertices[offset]/14)*1024+floor(vertices[offset+2]/14);
+  const key=batch===scenery&&offset===0?'sky':
+   floor(vertices[offset]/cell)*1024+floor(vertices[offset+2]/cell);
   if(!tiles.has(key))tiles.set(key,[]);
   tiles.get(key).push(offset);
  }
@@ -567,26 +570,58 @@ function spatialUpload(batch=scenery){
    }
   }
   patches.push({first:start/10,count:(index-start)/10,x:(minX+maxX)/2,y:(minY+maxY)/2,z:(minZ+maxZ)/2,
-   radius:hypot(maxX-minX,maxY-minY,maxZ-minZ)*.5+.32,sky:batch===scenery&&start===0});
+   rx:(maxX-minX)*.5,ry:(maxY-minY)*.5,rz:(maxZ-minZ)*.5,pad,sky:batch===scenery&&start===0});
  }
  vertices.set(sorted);batch.patches=patches;upload(batch);
 }
-function draw(batch,cam){
+// Camera-space clip planes expressed in world space. The right/up axes
+// also cover orbit, cutscenes, portrait aspect and the helm's wider lens.
+// Build once per frame. Gameplay never queries these rendering planes.
+function viewingVolume(cam){
+ const {eye,forward,right,up}=cam;
+ const v=1/viewZoom(),h=v*canvas.width/canvas.height;
+ const planes=[];
+ function plane(axis,scale,sign){
+  const x=forward[0]*scale+axis[0]*sign;
+  const y=forward[1]*scale+axis[1]*sign;
+  const z=forward[2]*scale+axis[2]*sign;
+  const w=-(eye[0]*x+eye[1]*y+eye[2]*z);
+  planes.push({x,y,z,w,ax:abs(x),ay:abs(y),az:abs(z),length:hypot(x,y,z)});
+ }
+ plane(forward,1,0);
+ plane(right,h,1);plane(right,h,-1);
+ plane(up,v,1);plane(up,v,-1);
+ return planes;
+}
+// Reject only when even the nearest corner to the visible half-space
+// is outside. A sphere margin accounts for motion between mesh uploads.
+function inView(planes,x,y,z,radius,rx=0,ry=0,rz=0){
+ for(let i=0;i<planes.length;i++){
+  const p=planes[i];
+  if(x*p.x+y*p.y+z*p.z+p.w+rx*p.ax+ry*p.ay+rz*p.az+radius*p.length<-.001)return false;
+ }
+ return true;
+}
+function draw(batch,planes){
+ if(!batch.count)return;
  gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
  for(let i=0;i<4;i++){
   gl.enableVertexAttribArray(i);
   gl.vertexAttribPointer(i,i===3?1:3,gl.FLOAT,false,40,i*12);
  }
  if(!batch.patches){gl.drawArrays(gl.TRIANGLES,0,batch.count);return}
- const {eye,forward,right,up}=cam;
- const v=1/viewZoom(),h=v*canvas.width/canvas.height;
+ // Neighbouring visible patches are contiguous in the same GPU buffer.
+ // Submit a run in one draw, preserving the original triangle order.
+ let first=0,count=0;
  for(const p of batch.patches){
-  const x=p.x-eye[0],y=p.y-eye[1],z=p.z-eye[2];
-  const project=a=>a[0]*x+a[1]*y+a[2]*z;
-  const depth=project(forward),r=p.radius;
-  if(!p.sky&&(depth< -r||abs(project(right))>depth*h+r*sqrt(1+h*h)||abs(project(up))>depth*v+r*sqrt(1+v*v)))continue;
-  gl.drawArrays(gl.TRIANGLES,p.first,p.count);
+  if(p.sky||inView(planes,p.x,p.y,p.z,p.pad,p.rx,p.ry,p.rz)){
+   if(!count)first=p.first;
+   count+=p.count;
+  }else if(count){
+   gl.drawArrays(gl.TRIANGLES,first,count);count=0;
+  }
  }
+ if(count)gl.drawArrays(gl.TRIANGLES,first,count);
 }
 const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.53,.11],wood=[.42,.24,.11],basalt=[.34,.36,.34];
 function rod(a,b,r,s,color,mat=0,res=8,caps=true){
@@ -1062,7 +1097,7 @@ function makeWorld(){
   for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
   grid(150,3,true);
  }
- upload(ocean);
+ spatialUpload(ocean);
  rebuildShelters();trimGrass();
 }
 
@@ -2875,7 +2910,7 @@ function waveCue(){
  if(seconds>1.25)return '';
  return seconds>.46?'Prepare o salto':touch?'Pule agora ↑':'Pule agora · Espaço';
 }
-function drawPulse(){
+function drawPulse(planes){
  const radius=pulse();
  if(radius<.025)return;
  // A pair of crossing strips follows the surface. Unlike a horizontal
@@ -2887,7 +2922,7 @@ function drawPulse(){
   const y=supportAt(x,z)+waveHeight;
   const top=[x,y,z],bottom=[x,y-.142,z];
   const outer=[x+.105*c,y-.072,z+.105*s],inner=[x-.105*c,y-.072,z-.105*s];
-  if(prior){
+  if(prior&&(!planes||inView(planes,x,y,z,2.3))){
    quad(prior.top,top,bottom,prior.bottom,[1,.35,.043],4,[c,0,s]);
    quad(prior.inner,inner,outer,prior.outer,[1,.86,.34],4,[0,1,0]);
   }
@@ -3093,11 +3128,11 @@ function exhale(dt,storm){
   if(b.age>=1.55||b.y>-.04)m.bubbles.splice(i,1);
  }
 }
-function drawBreath(){
+function drawBreath(planes){
  if(mode!=='game'||!motion.bubbles.length)return;
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
  for(const b of motion.bubbles){
-  if(b.age<=0)continue;
+  if(b.age<=0||!inView(planes,b.x,b.y,b.z,.035))continue;
   const size=(.005+.009*(.5+.5*sin(b.x*25+b.z*12)))*(1+.28*b.age);
   const fade=clamp(min(b.age*13,(1.55-b.age)*3),0,1);
   for(const [u,v] of corners)point([b.x,b.y,b.z],[u,v,size],[fade,0,0],10);
@@ -3443,15 +3478,15 @@ function signalLog(){
  if(count)button('Ouvir emissão',observerCall).disabled=!settings.sound||!audio;
  button('Voltar',inventory);
 }
-function manta(x,y,z,size){
+function manta(x,y,z,size,clock=t){
  const p=(a,b,c)=>[x+a*size,y+b*size,z+c*size];
  oval(p(0,0,0),[size*.53,size*.28,size*1.3],metal,0,12);
  for(let side of [-1,1]){
-  const tip=p(2.45*side,.66*sin(t*1.7),.64);
+  const tip=p(2.45*side,.66*sin(clock*1.7),.64);
   for(let j=0;j<9;j++){
    let a=j/9,b=(j+1)/9;
-   const wing=v=>p(side*(.24+v*1.91),.21*sin(v*PI)+.63*v*v*sin(t*1.7),-.94+v*1.35);
-   const edge=v=>p(side*(.22+v*1.98),-.05+.56*v*v*sin(t*1.7),1.16-.58*v);
+   const wing=v=>p(side*(.24+v*1.91),.21*sin(v*PI)+.63*v*v*sin(clock*1.7),-.94+v*1.35);
+   const edge=v=>p(side*(.22+v*1.98),-.05+.56*v*v*sin(clock*1.7),1.16-.58*v);
    if(j===8)tri(tip,wing(1),edge(1),aqua,4);
    quad(wing(a),wing(b),edge(b),edge(a),[.055,.26,.35],0,[0,1,0]);
    rod(wing(a),wing(b),.03*size,.03*size,aqua,4,4);
@@ -3459,7 +3494,7 @@ function manta(x,y,z,size){
 
   oval(p(.32*side,.12,-.91),[.075*size,.055*size,.08*size],amber,4,6);
  }
- rod(p(0,0,1),p(.23*sin(t),-.12,3.3),size*.12,.01,metal);
+ rod(p(0,0,1),p(.23*sin(clock),-.12,3.3),size*.12,.01,metal);
 }
 // Ring profiles define the suit silhouette in metres, with seams at material changes.
 const neoprene=[.052,.098,.144],rubber=[.023,.038,.055],ceramic=[.68,.77,.77];
@@ -4963,14 +4998,13 @@ function drawLia(cam=camera()){
 }
 // Keep a stationary distant pose on the GPU. Limit distant motion uploads.
 // Use a small margin at the frustum edges for the hands and feet.
-function updateLiaMesh(){
- const cam=camera(),[u,v,d]=viewPoint(cam,[lia.x,lia.y+1,lia.z]);
- const h=1/viewZoom(),w=h*canvas.width/canvas.height;
+function updateLiaMesh(cam=camera(),planes=viewingVolume(cam)){
+ const wasDistant=lia.distant;
  lia.distant=false;
- if(d< -1||abs(u)>w*d+1.5||abs(v)>h*d+1.5)return;
- lia.distant=hypot(u,v,d)>9;
+ if(!inView(planes,lia.x,lia.y+1+lia.air,lia.z,1.6))return;
+ lia.distant=hypot(lia.x-cam.eye[0],lia.y+1-cam.eye[1],lia.z-cam.eye[2])>9;
  if(lia.distant&&lia.uploaded)return;
- if(lia.distant&&lia.lastUpload!=null&&t-lia.lastUpload<.075)return;
+ if(lia.distant&&wasDistant&&lia.lastUpload!=null&&t-lia.lastUpload<.075)return;
  drawLia(cam);
  if(lia.distant){upload(liaBatch);lia.uploaded=true;lia.lastUpload=t}
 }
@@ -5068,35 +5102,117 @@ function updateDeposits(reseat=false){
   if(type)salvageCell(base,1,i*2.4);
   else fiberWhorl(base,1+.08*sin(i*4),i*2.4);
  }
- upload(deposits);deposits.mask=mask;
+ spatialUpload(deposits);deposits.mask=mask;
 }
-function actors(){
- const s=state;
- if(lia)updateLiaMesh();
- if(s.zone===0){
-  for(const b of s.builds)if(b.kind==='Jangada')drawRaft(b);
-  if(draft&&mode==='game')previewSite();
-  if(s.y<1||s.stage===4){
-   manta(8*sin(t*.36),-3+cos(t*.5),-33+cos(t*.36)*3,1.35);
-   for(let i=0;i<20;i++){
-    let x=7*sin(t*.5+i*.12),y=-3.2+sin(t+i),z=-29+cos(i*4)*3;
-    oval([x,y,z],[.34,.12,.09],i%2?amber:aqua,0,6);
-    tri([x-.26,y,z],[x-.46,y+.14,z],[x-.46,y-.14,z],amber);
-   }
+// Evaluate paths directly at the saved simulation time. No per-fish
+// position array or catch-up steps are needed when the camera returns.
+function shoalPose(i,clock,out){
+ const a=clock*.31+i*.272;
+ const radius=5.8+.95*sin(i*4);
+ const depth=2.36+.68*cos(i*7);
+ out.x=radius*sin(a);
+ out.z=-29.4+depth*cos(a)+.41*sin(i*3);
+ // Lift smoothly over the shallow shelf. Use the same triangles as
+ // the terrain and allow room for the tail through the turn.
+ const natural=-3.2+.74*sin(.83*clock+i*1.7);
+ const clearance=floorAt(out.x,out.z)+.82;
+ const gap=natural-clearance;
+ out.y=.5*(natural+clearance+sqrt(gap*gap+.09));
+ const dx=radius*cos(a),dz=-depth*sin(a),scale=1/hypot(dx,dz);
+ out.fx=dx*scale;out.fz=dz*scale;
+ out.tail=sin(clock*10.3+i*2.4);
+ return out;
+}
+const fishPose={};
+function reefFish(p,i,detail){
+ const {x,y,z,fx,fz,tail}=p;
+ const at=(u,h,w=0)=>[x+fx*u-fz*w,y+h,z+fz*u+fx*w];
+ const flank=i%2?[.89,.39,.082]:[.04,.54,.64];
+ const back=i%2?[.39,.12,.048]:[.04,.17,.31];
+ const lightSide=i%2?[1,.82,.38]:[.33,.91,.84];
+ // Fin flex lags behind the narrow root of the tail.
+ const root=at(-.258,0,.03*tail),tip=at(-.36,0,.096*tail);
+ for(const sign of [-1,1]){
+  tri(root,tip,at(-.46,.145*sign,.13*tail),flank,0,[fz,0,-fx]);
+ }
+ if(!detail){
+  const nose=at(.29,0),ridge=at(.05,.13),belly=at(.032,-.102);
+  for(const sign of [-1,1]){
+   const mid=at(.06,0,.075*sign);
+   quad(nose,ridge,root,mid,flank,0,[-fz*sign,.58,fx*sign]);
+   quad(nose,mid,root,belly,lightSide,0,[-fz*sign,-.58,fx*sign]);
   }
+  return;
+ }
+ let last;
+ for(const [u,r] of [[-.26,.022],[-.14,.086],[.03,.124],[.17,.103],[.26,.057],[.3,.009]]){
+  const ring=[];
+  for(let j=0;j<8;j++){
+   const a=j*PI/4;
+   const h=cos(a),w=sin(a);
+   const pt=at(u,h*r,w*r*.68+max(0,-u)*tail*.12);
+   ring.push([pt,unit([-fz*w+fx*u,h*.73,fz*u+fx*w])]);
+  }
+  if(last)for(let j=0;j<8;j++){
+   const k=(j+1)%8;
+   const c=j===0||j===7?back:j===3||j===4?lightSide:flank;
+   for(const v of [last[j],ring[j],ring[k],last[j],ring[k],last[k]])point(v[0],v[1],c,0);
+  }
+  last=ring;
+ }
+ tri(at(.09,.106),at(-.128,.19),at(-.1,.08),back);
+ for(const sign of [-1,1]){
+  tri(at(.13,-.008,.075*sign),at(.055,-.05,.08*sign),at(-.06,-.081,.14*sign),lightSide);
+  const normal=[-fz*sign,0,fx*sign];
+  const eye=at(.2,.026,.063*sign);
+  const rim=add(eye,mul(normal,.006));
+  rod(eye,rim,.023,.023,lightSide,4,6);
+  rod(rim,add(rim,mul(normal,.005)),.014,.014,rubber,8,6);
+ }
+}
+function reefLife(cam,planes){
+ if(!inView(planes,0,-3,-32,1,13,3,10))return;
+ const clock=state.calendar;
+ const x=8*sin(clock*.36),z=-33+cos(clock*.36)*3;
+ const y=max(-3+cos(clock*.5),floorAt(x,z)+1.24);
+ if(inView(planes,x,y,z,5))manta(x,y,z,1.35,clock);
+ for(let i=0;i<20;i++){
+  const p=shoalPose(i,clock,fishPose);
+  if(!inView(planes,p.x,p.y,p.z,.66))continue;
+  const d2=(p.x-cam.eye[0])**2+(p.y-cam.eye[1])**2+(p.z-cam.eye[2])**2;
+  reefFish(p,i,d2<100);
+ }
+}
+function actors(cam=camera(),planes=viewingVolume(cam)){
+ const s=state;
+ if(lia)updateLiaMesh(cam,planes);
+ if(s.zone===0){
+  for(const b of s.builds){
+   if(b.kind!=='Jangada')continue;
+   const tier=b.tier||0;
+   const radius=hypot(beam[tier],lengthZ[tier]);
+   if(inView(planes,b.x,1.12,b.z,.3,radius,2.6,radius))drawRaft(b);
+  }
+  if(draft&&mode==='game')previewSite();
+  reefLife(cam,planes);
  }else if(s.zone===3){
-  observer();
-  if(s.stage===8)drawPulse();
- }else if(s.zone===2)manta(15*sin(t*.42),7,-16,2);
+  if(inView(planes,0,13,-21,1,12,10,11))observer();
+  // The wave can reach the camera while its source is behind it.
+  if(s.stage===8)drawPulse(planes);
+ }else if(s.zone===2){
+  const x=15*sin(s.calendar*.42);
+  if(inView(planes,x,7,-16,7))manta(x,7,-16,2,s.calendar);
+ }
  if(s.zone===0&&s.ending===1){
   for(let i=0;i<160;i++){
    let x=-26+sin(i*67)*15,z=16+cos(i*41)*14;
+   if(!inView(planes,x,.14,z,.27))continue;
    oval([x,.14,z],[.12+.09*sin(t+i),.045,.1],aqua,4,4);
   }
  }
  if(mode==='game'){
   const g=target();
-  if(!draft&&!g.ready)oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
+  if(!draft&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
   if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}
  }
  upload(moving);
@@ -5239,6 +5355,7 @@ function resize(){
  $('hud').style.setProperty('--size',settings.size+'px');
 }
 window.onresize=resize;
+let meshView=null;
 let refreshWorld=false,last=0,hudTime=0,nextAnimation=0,lastZone=-1,previousPose='';
 function frame(now){
  measure((now-last)/1000);
@@ -5271,9 +5388,18 @@ function frame(now){
  gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
+ const planes=viewingVolume(cam);
  const pose=mode+(state.third?(motion.closeView?'close':'body'):'hands');
- if(now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
-  actors();
+ // Snap turns over 30 degrees, camera cuts and resizes reveal actors immediately,
+ // even between the normal 30 Hz animation uploads.
+ const aspect=canvas.width/canvas.height;
+ const old=meshView?.forward;
+ const cut=!old||aspect!==meshView.aspect||viewZoom()!==meshView.zoom||
+  old[0]*cam.forward[0]+old[1]*cam.forward[1]+old[2]*cam.forward[2]<.8660254||
+  hypot(...sub(cam.eye,meshView.eye))>.32;
+ if(cut||now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
+  meshView={forward:cam.forward,eye:cam.eye,aspect,zoom:viewZoom()};
+  actors(cam,planes);
   const [left,right]=shoeShadows;
   const visible=mode==='game'&&!state.third&&left.center[1]>-400;
   gl.uniform3fv(loc.soleL,visible?left.center:[0,-500,0]);
@@ -5285,14 +5411,14 @@ function frame(now){
   nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
  }
  updateDeposits();
- draw(scenery,cam);
- if(deposits.count)draw(deposits);
- if(grass.count)draw(grass,cam);
- if(shelters.count)draw(shelters,cam);
+ draw(scenery,planes);
+ if(deposits.count)draw(deposits,planes);
+ if(grass.count)draw(grass,planes);
+ if(shelters.count)draw(shelters,planes);
  if(lia?.distant)draw(liaBatch);
  draw(moving);
- if(ocean.count){gl.enable(gl.BLEND);draw(ocean);gl.disable(gl.BLEND)}
- drawBreath();
+ if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);gl.disable(gl.BLEND)}
+ drawBreath(planes);
  if(storm>.04&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
  }
