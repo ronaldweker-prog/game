@@ -113,6 +113,12 @@ void main(){
   return;
  }
  if(M==10||M==35)P+=(right*norm.x+up*norm.y)*norm.z;
+ if(M==41){
+  vec3 drift=vec3(time*.037,.05*sin(time*.43+pos.x),time*.026);
+  vec3 span=vec3(13.,8.,13.);
+  P=eye+mod(pos+drift-eye+span*.5,span)-span*.5;
+  P+=(right*norm.x+up*norm.y)*norm.z;
+ }
  if(M==32){
   float wind=sin(time*1.84+pos.x*.77+pos.z*.49)+.37*sin(4.2*time+pos.z*1.8);
   P.xz+=vec2(.95,.31)*(.052+.13*storm)*wind*norm.y*norm.y;
@@ -159,6 +165,8 @@ uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 cabinOrigin,cabinAxis;
 uniform float cabinFade,cabinLamp;
+uniform vec3 subLampOrigin,subLampDir;
+uniform float subLampPower;
 uniform float time,light,storm,lamp,wave;
 uniform int zone;
 uniform sampler2D noiseMap,shadeMap;
@@ -236,6 +244,18 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
   float wetLine=.24+.105*storm+.075*broad+.04*chips;
   float damp=1.-smoothstep(wetLine-.12,wetLine+.18,P.y);
   base*=mix(vec3(1.),vec3(.62,.69,.74),damp);
+  if(P.y<-.25&&!boulder){
+   float depth=clamp(-P.y/16.,0.,1.);
+   float bedrock=smoothstep(-.17,.22,broad+.75*chips+stone*.32);
+   vec3 sandBed=mix(vec3(.58,.50,.34),vec3(.30,.36,.32),depth);
+   vec3 slateBed=mix(vec3(.27,.32,.28),vec3(.16,.22,.24),depth);
+   vec3 bed=mix(sandBed,slateBed,bedrock);
+   float carpet=smoothstep(.02,.38,broad+.32*chips)*smoothstep(.20,.68,n.y)*(1.-depth);
+   bed=mix(bed,vec3(.23,.32,.18),carpet*.77);
+   float wavelet=sin(dot(P.xz,vec2(5.3,14.2))+broad*9.+1.6*chips);
+   variation=mix(variation,.25*broad+.27*chips+.19*grit+wavelet*.066*nearby*(1.-bedrock),.74);
+   base=mix(base,bed,smoothstep(.25,1.4,-P.y)*.96);
+  }
  }else if(zone==3){
   float drift=sin(dot(P.xz,vec2(6.,2.8))+broad*7.+chips*.83);
   float snow=smoothstep(.36,.76,n.y+.25*broad+.16*chips);
@@ -261,13 +281,27 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
  return base*max(.35,1.+variation-.19*seam);
 }
 vec3 horizon(){
- float sunset=1.-smoothstep(.0,.42,abs(sun.y));
- return mix(mix(vec3(.045,.112,.2),vec3(.84,.95,.98),light),vec3(.99,.46,.27),.82*sunset);
+ float sunset=1.-smoothstep(.015,.32,abs(sun.y));
+ vec3 day=mix(vec3(.51,.74,.83),vec3(.58,.74,.80),storm);
+ vec3 dusk=vec3(.65,.32,.19);
+ return mix(mix(vec3(.022,.041,.085),day,light),dusk,.72*sunset*(1.-storm*.7));
+}
+// A broad aerosol layer and cooler Rayleigh-like upper sky meet at
+// the horizon. The directional glow has its own angular scale.
+vec3 airSky(vec3 d){
+ float h=max(0.,d.y);
+ float air=1.-exp(-h*3.4);
+ vec3 zenith=mix(vec3(.036,.22,.46),vec3(.17,.31,.47),float(zone==3));
+ vec3 c=mix(horizon(),mix(vec3(.004,.013,.042),zenith,light),air);
+ float glare=max(0.,dot(d,sun));
+ float twilight=(1.-smoothstep(.02,.46,abs(sun.y)))*light;
+ c+=twilight*vec3(.38,.115,.03)*pow(glare,4.)*exp(-2.8*h)*(1.-storm);
+ c+=vec3(.20,.24,.27)*pow(glare,16.)*light*(1.-.78*storm);
+ return c;
 }
 vec3 sky(vec3 d){
  float h=max(.0,d.y);
- vec3 top=mix(vec3(.025,.28,.53),vec3(.17,.35,.52),float(zone==3));
- vec3 c=mix(horizon(),mix(vec3(.006,.017,.069),top,light),pow(min(1.,h*1.4),.52));
+ vec3 c=airSky(d);
  if(light<.97 && h>.0){
   vec2 grid=d.xz/(.23+h)*185.;
   if(zone==3){
@@ -290,15 +324,59 @@ vec3 sky(vec3 d){
   c+=(1.-light)*(vec3(.72,.89,1.)*(smoothstep(.99936,.99955,moon)+.23*pow(moon,170.))+star*.8);
  }
  if(h>.001){
-  vec2 uv=d.xz/(h+.05)*3.+vec2(time*(.016+storm*.057),0);
-  float f=fb(uv)+.25*fb(uv*4.);
-  vec3 clouds=mix(vec3(.085,.14,.24),vec3(1.,.99,.956),light);
-  clouds=mix(clouds,vec3(.14,.21,.29)*(.54+light)*(.62+f*.7),storm);
-  c=mix(c,clouds,smoothstep(.56-.42*storm,.87-.24*storm,f)*smoothstep(.01,.22,h));
-  c=mix(c,vec3(.9,.42,.21),.47*(1.-smoothstep(.0,.34,abs(sun.y)))*smoothstep(.6,.8,f)*(1.-storm));
+  // Perspective-projected cloud deck with broad irregular masses,
+  // advected detail and edge lighting instead of independent speckles.
+  vec2 uv=d.xz/(h+.09)*2.35+vec2(time*(.016+storm*.052),time*.006);
+  vec2 warp=vec2(noise(uv*.49+vec2(13.7,92.)),noise(uv*.55+vec2(29.,17.)))-.5;
+  uv+=warp*1.2;
+  float broad=fb(uv);
+  float curls=noise(uv*3.72+warp*3.)*.67+noise(uv*9.4)*.33;
+  float f=broad*.83+curls*.17;
+  float coverage=.497-.18*storm;
+  float density=smoothstep(coverage,coverage+.135,f);
+  float toward=noise(uv+sun.xz*.44)-noise(uv-sun.xz*.27);
+  float edge=smoothstep(.004,.3,toward)*smoothstep(coverage,coverage+.095,f);
+  vec3 lit=mix(vec3(.81,.86,.89),vec3(.96,.955,.89),edge);
+  vec3 under=mix(vec3(.40,.51,.62),vec3(.17,.24,.32),storm);
+  vec3 clouds=mix(lit,under,smoothstep(coverage+.026,coverage+.21,f)*(.66+.27*storm));
+  clouds=mix(vec3(.036,.057,.104),clouds,light);
+  float twilight=(1.-smoothstep(.015,.35,abs(sun.y)))*max(0.,dot(d,sun));
+  clouds=mix(clouds,vec3(.98,.57,.31),twilight*.54*(1.-storm));
+  c=mix(c,clouds,density*smoothstep(.015,.17,h));
+  // Thin high wisps appear in the gaps; no ray march on mobile.
+  float wisps=smoothstep(.69,.88,noise(uv*vec2(.49,1.45)+vec2(83.,36.)));
+  c=mix(c,vec3(.75,.86,.93)*(.2+.8*light),wisps*.16*(1.-density)*(1.-storm)*smoothstep(.18,.65,h));
  }
  float s=max(0.,dot(d,sun));
- return c+light*(1.-storm)*vec3(1.,.81,.53)*(.34*pow(s,9.)+.6*pow(s,90.)+2.*pow(s,1400.));
+ return c+light*(1.-storm)*vec3(1.,.86,.63)*(.22*pow(s,35.)+.66*pow(s,220.)+2.3*smoothstep(.99965,.99987,s));
+}
+// Reflection approximation samples the same cloud deck at reduced detail.
+// Water uses this instead of running the full sky shader for every fragment.
+vec3 skyReflection(vec3 r){
+ r.y=max(.0,r.y);r=normalize(r+vec3(0.,.0001,0.));
+ vec3 c=airSky(r);
+ float h=r.y;
+ vec2 uv=r.xz/(h+.09)*2.35+vec2(time*(.016+storm*.052),time*.006);
+ float f=noise(uv)*.6+noise(uv*2.17)*.28+noise(uv*4.74)*.12;
+ float veil=smoothstep(.50-.18*storm,.66-.15*storm,f)*smoothstep(.015,.17,h);
+ vec3 clouds=mix(vec3(.59,.73,.81),vec3(.20,.29,.38),storm)*(.22+.78*light);
+ return mix(c,clouds,veil);
+}
+// Analytic slope of the geometry wave plus wind capillary waves. Attenuate
+// the short waves using pixel footprint to avoid distant shimmer.
+vec2 waterSlope(vec2 p,float distance,float depth){
+ vec2 grad=vec2(.0385*cos(p.x*.7+time),.042*cos(p.y*1.2-time));
+ grad+=vec2(.37,.24)*(.36*storm*cos(dot(p,vec2(.37,.24))+time*1.8))*smoothstep(0.,4.,depth);
+ vec2 uv=p*vec2(1.4,.96)+vec2(time*.28,-time*.16);
+ float pixel=length(fwidth(p));
+ float detail=(1.-smoothstep(.10,.68,pixel))*(1.-smoothstep(24.,66.,distance));
+ vec2 a=normalize(vec2(.91,.41)),b=normalize(vec2(-.36,.93)),c=normalize(vec2(.52,-.85));
+ grad+=a*(.095+.10*storm)*cos(dot(p,a)*2.15-time*1.66);
+ grad+=b*(.071+.08*storm)*cos(dot(p,b)*3.65+time*2.41);
+ grad+=c*.06*cos(dot(p,c)*5.6-time*3.37)*detail;
+ vec2 chop=vec2(noise(uv*3.7+vec2(16.,32.)),noise(uv*3.9+vec2(53.,14.)))-.5;
+ grad+=chop*detail*(.16+.16*storm);
+ return grad*(1.-smoothstep(92.,180.,distance)*.88);
 }
 // Local space with y=0 at the eaves. A single nearby cabin receives a
 // projected roof shadow and warm spill from the existing pendant bulb.
@@ -353,11 +431,35 @@ vec3 cabinLight(vec3 base,vec3 pigment,vec3 view){
  shaded+=vec3(1.,.61,.29)*(.1+pigment)*watts*spill*cabinLamp;
  return mix(base,shaded,blend);
 }
+float subBeam(vec3 p){
+ if(subLampPower<=0.)return 0.;
+ vec3 delta=p-subLampOrigin;
+ if(dot(delta,delta)>325.)return 0.;
+ vec3 side=vec3(-subLampDir.z,0.,subLampDir.x);
+ float brightness=0.;
+ for(int i=0;i<2;i++){
+  vec3 ray=delta+side*(i==0?.83:-.83);
+  float d2=dot(ray,ray);
+  float facing=dot(ray*inversesqrt(max(.015,d2)),subLampDir);
+  brightness+=smoothstep(.77,.965,facing)*(1.-smoothstep(225.,325.,d2))/(.73+.085*d2);
+ }
+ return brightness*subLampPower;
+}
 void main(){
  vec3 v=normalize(M==5?P:P-eye);
  float dist=M==5?260.:length(P-eye);
  bool wet=eye.y<-.12 && zone==0;
  vec3 c;float alpha=1.;
+ if(M==41){
+  float edge=length(N.xy);
+  if(!wet||P.y>-.17||edge>=1.||dist<.4)discard;
+  float close=smoothstep(.4,.85,dist)*(1.-smoothstep(4.5,7.5,dist));
+  float depth=exp(-max(0.,-P.y-2.)*.08);
+  float beam=clamp(lamp*smoothstep(.8,.98,dot(v,forward))/(1.+.17*dist*dist)+subBeam(P)*.7,0.,1.);
+  float strength=(.32+.34*light*depth+.58*beam)*C.x;
+  color=vec4(mix(vec3(.38,.69,.66),vec3(.86,.94,.82),beam),strength*close*pow(max(0.,1.-edge),1.6));
+  return;
+ }
  if(M==10){
   float r=length(N.xy);
   if(!wet || r>1. || P.y>-.04 || dist<.085)discard;
@@ -388,19 +490,41 @@ void main(){
  }
  if(M==5)c=sky(v);
  else if(M==2){
-  vec2 uv=P.xz*1.55;
-  float a=fb(uv+vec2(time*.58,time*.3));
-  float b=fb(uv*2.7-vec2(time*.35,time*.73));
-  vec3 n=normalize(vec3((a-.5)*.68,1.,(b-.5)*.63));
+  float depth=max(0.,-C.x);
+  vec2 slope=waterSlope(P.xz,dist,depth);
+  vec3 n=normalize(vec3(-slope.x,1.,-slope.y));
+  float nv=clamp(abs(dot(n,v)),0.,1.);
+  float fres=.02+.98*pow(1.-nv,5.);
   vec3 r=reflect(v,n);
-  float glint=max(0.,dot(r,sun))*(1.-storm*.12);
-  float fres=pow(1.-abs(dot(n,v)),3.);
-  float foam=smoothstep(.53,.68,a+.09*sin(C.x*8.+time*2.))*smoothstep(-1.15,-.12,C.x);
-  c=mix(vec3(.015,.68,.68),vec3(.008,.21,.38),smoothstep(.3,6.,-C.x));
-  c=mix(c,sky(r),.13+.72*fres)+vec3(1.,.92,.72)*(2.*pow(glint,240.)+.27*pow(glint,20.));
-  c=mix(c,vec3(.91,1.,.95),foam);
-  alpha=clamp(.32+.55*fres+.43*smoothstep(.4,5.,-C.x)+foam,.3,1.);
-  if(wet){c=vec3(.35,.95,1.);alpha=.64;}
+  float glaze=max(.0,dot(r,sun));
+  float rough=.045+.14*storm+.06*smoothstep(15.,125.,dist);
+  float lobed=pow(glaze,2./max(.007,rough*rough));
+  float spread=pow(glaze,26.);
+  // Absorption changes continuously from transparent shallows to open sea.
+  vec3 water=mix(vec3(.028,.46,.42),vec3(.008,.135,.204),1.-exp(-depth*.31));
+  water=mix(water,vec3(.024,.19,.23),storm*.48);
+  c=mix(water,skyReflection(r),clamp(fres*.94+.07,.0,1.));
+  c+=light*(1.-.76*storm)*vec3(1.,.88,.67)*(1.52*lobed+.12*spread);
+  // Shoaling wavefronts run parallel to the actual depth contours.
+  // Broken foam lace and little wind streaks are advected, not static spots.
+  vec2 uv=P.xz*.83+vec2(-time*.095,time*.065);
+  float broken=noise(uv*5.2)*.52+noise(uv*12.8)*.26+noise(uv)*.22;
+  float wash=depth+.09*sin(dot(P.xz,vec2(.72,.39))-time*.88);
+  float swash=1.-smoothstep(.11,.38,abs(wash-(.18+.19*sin(time*1.18+noise(uv)*2.7))));
+  float lace=swash*smoothstep(.24,.68,broken);
+  float rim=(1.-smoothstep(.035,.33,abs(C.x+.045)))*smoothstep(.23,.62,broken);
+  float whitecaps=storm*.43*smoothstep(.70,.92,length(slope)*1.65+broken*.35)*smoothstep(2.,6.,depth);
+  float foam=clamp(max(lace*.72,rim*.88)+whitecaps,0.,1.);
+  c=mix(c,vec3(.80,.91,.88)*(.35+.65*light),foam);
+  alpha=clamp(.10+.76*(1.-exp(-depth*.48))+fres*.83+foam*.5,.10,.98);
+  if(wet){
+   // An underwater observer sees a soft bright Snell window; beyond it
+   // the surface reflects the water, not a solid cyan ceiling.
+   float window=smoothstep(.51,.78,nv);
+   c=mix(vec3(.023,.23,.28),skyReflection(vec3(-v.x,max(.08,abs(v.y)), -v.z))*.64+vec3(.01,.10,.09),window);
+   c+=vec3(.04,.14,.13)*foam;
+   alpha=mix(.67,.33,window);
+  }
  }else{
   vec3 n=(M==13||M==32)?vec3(0.,1.,0.):normalize(N);
   vec2 uv=P.xz+P.y*vec2(.53,.91);
@@ -507,6 +631,15 @@ void main(){
     c+=C*vec3(1.07,.72,.54)*key*(1.-smoothstep(.6,3.1,dist));
    }
   }
+  if(M==40){
+   float close=1.-smoothstep(5.,16.,dist);
+   float pores=noise(uv*33.)*.58+noise(uv*79.)*.42;
+   float pits=smoothstep(.48,.77,pores);
+   float tint=noise(uv*6.2);
+   float scatter=.14+.28*abs(dot(n,sun));
+   c=C*(.39+.57*diffuse+.22*scatter)*(.81+.36*tint-.23*pits*close);
+   c+=C*.13*pow(1.-abs(dot(n,v)),2.);
+  }
   if(M==39){
    float sheen=pow(max(0.,dot(reflect(v,n),sun)),26.);
    float patina=noise(uv*21.)*.6+noise(uv*79.)*.4;
@@ -519,12 +652,15 @@ void main(){
    c*=.94+.06*noise(uv*42.);
   }
   if(P.y<0. && zone==0 && M!=37){
-   float ripple=abs(fb(uv*1.5+time*.29)-fb(uv*1.7-time*.21));
-   // Direct sun disappears progressively in the deep basin and in storms.
-   float descent=max(0.,-P.y-6.);
-   float caustic=exp(-descent*.18)*(1.-.72*storm);
-   c=c*vec3(.5,.92,.99)*mix(vec3(1.),vec3(.28,.51,.71),1.-exp(-descent*.075))
-      +vec3(.17,.43,.38)*pow(1.-ripple,24.)*max(0.,n.y)*caustic;
+   vec2 warp=vec2(noise(uv*.85+time*.19),noise(uv*.92-time*.14))-.5;
+   vec2 p=uv+warp*.74+sun.xz*(-P.y)*.16;
+   float ripple=abs(noise(p*1.94+time*.162)-noise(p*1.65-time*.18));
+   float causticLine=exp(-18.*ripple)*(.55+.45*noise(p*2.7+time*.23));
+   // Absorption and rain soften projected wave light below the surface.
+   float descent=max(0.,-P.y-2.);
+   float caustic=exp(-descent*.12)*(1.-.82*storm)*light;
+   c=c*vec3(.43,.78,.88)*mix(vec3(1.),vec3(.26,.49,.68),1.-exp(-descent*.076))
+      +vec3(.115,.29,.26)*causticLine*max(0.,n.y)*caustic;
   }
  }
  if(wet&&M!=37){
@@ -533,7 +669,19 @@ void main(){
   vec3 deep=mix(vec3(.004,.072,.17),vec3(.04,.58,.66),clamp(.52+v.y*.62+eye.y*.03,0.,1.))*scatter;
   c*=mix(vec3(1.),vec3(.54,.79,.94),1.-exp(-dist*.028));
   c=mix(c,deep,1.-exp(-dist*(.072+.014*storm+.0015*descent)));
-  c+=vec3(.05,.18,.19)*pow(noise(vec2(v.x*.9+v.z*.37+time*.003,v.y*.04)*53.),3.)*max(.0,.6+v.y)*exp(-descent*.135)*(1.-.65*storm);
+  float rayFade=(.27+.73*smoothstep(-.20,.66,v.y))*exp(-descent*.135)*(1.-.82*storm)*light;
+  // Three inexpensive samples integrate scattered sunlight through a
+  // moving field of caustic columns fixed to the world, not to the screen.
+  float scattered=0.;
+  float range=min(dist,18.);
+  for(int j=0;j<3;j++){
+   float along=(float(j)+.5)*range/3.;
+   vec3 q=eye+v*along;
+   vec2 reach=(q.xz+sun.xz*max(0.,-q.y)/max(.26,sun.y))*.72+vec2(time*.046,-time*.039);
+   float veil=noise(reach)*.70+noise(reach*1.87)*.30;
+   scattered+=smoothstep(.42,.77,veil)*exp(-max(.0,-q.y)*.038);
+  }
+  c+=vec3(.052,.16,.143)*scattered*.33*rayFade*(1.-exp(-range*.16));
  }else if(zone==1)c=mix(c,vec3(.008,.045,.088),1.-exp(-dist*.047));
  if(M!=5 && M!=37 && zone!=1){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
@@ -579,6 +727,14 @@ void main(){
   float spot=smoothstep(.8,.982,dot(v,forward));
   c+=vec3(.88,.94,.85)*spot*(.17+.62*clamp(C,0.,1.))/(1.+.047*dist*dist);
  }
+ if(M!=5&&M!=37&&M!=2&&subLampPower>0.){
+  float energy=subBeam(P);
+  if(energy>0.){
+   vec3 ray=normalize(subLampOrigin-P);
+   float surface=.26+.74*max(.0,dot(normalize(N),ray));
+   c+=vec3(.68,.88,.82)*energy*surface*(.13+.83*clamp(C,0.,1.))*exp(-.026*dist);
+  }
+ }
  if(M==37){
   vec3 normal=normalize(N);
   float fill=.48+.24*max(0.,normal.y)+.12*max(0.,dot(normal,-forward));
@@ -600,7 +756,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -627,7 +783,16 @@ function quad(a,b,c,d,col,m=0,n){
  tri(a,b,c,col,m,n);tri(a,c,d,col,m,n);
 }
 function buffer(){return {id:gl.createBuffer(),count:0}}
-const liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
+const marineDust=buffer(),liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
+function makeMarineDust(){
+ const before=seed;seed=93217;
+ for(let i=0;i<330;i++){
+  const pos=[13*random(),8*random(),13*random()],radius=.009+.031*random()**2;
+  const tint=[.37+.63*random(),0,0];
+  for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])point(pos,[u,v,radius],tint,41);
+ }
+ upload(marineDust);seed=before;
+}
 function precipitation(){
  const oldSeed=seed;
  seed=4762;
@@ -800,7 +965,12 @@ function viewingVolume(cam){
  plane(right,h,1);plane(right,h,-1);
  plane(up,v,1);plane(up,v,-1);
  const x=-forward[0],y=-forward[1],z=-forward[2];
- planes.push({x,y,z,w:375.2-(eye[0]*x+eye[1]*y+eye[2]*z),ax:abs(x),ay:abs(y),az:abs(z),length:1});
+ // Underwater transmission at the shorter clip is already negligible.
+ // Keep the surface horizon as the eye crosses the water, then retire
+ // distant scenery without stopping its simulation or altering the save.
+ const submerged=state.zone===0?smoothPart((-eye[1]-.32)/1.52):0;
+ const visibility=375.2+(max(58,91-max(0,-eye[1]-5)*1.4)-375.2)*submerged;
+ planes.push({x,y,z,w:visibility-(eye[0]*x+eye[1]*y+eye[2]*z),ax:abs(x),ay:abs(y),az:abs(z),length:1});
  return planes;
 }
 // Reject only when even the nearest corner to the visible half-space
@@ -1202,12 +1372,12 @@ function kelpRibbon(x,y,z,a,h,w,tint){
  for(let j=0;j<=9;j++){
   const q=j/9,drift=.58*q*q+.17*sin(q*PI*2+a)*q;
   const mid=add(start,add(mul(f,drift),[0,h*q,0]));
-  const width=w*(.08+.92*sin(PI*q))*(j===9?.08:1);
-  const ridge=add(mid,mul(f,.055*sin(PI*q)));
+  const width=w*(.08+.92*sin(PI*q))*(.86+.14*cos(j*2.37+a))*(j===9?.08:1);
+  const ridge=add(mid,mul(f,.095*sin(PI*q)));
   const ring=[add(mid,mul(side,width)),ridge,add(mid,mul(side,-width))];
   if(last){
    for(let k=0;k<2;k++){
-    const col=mul(tint,(k?.78:1)*(.64+.36*q));
+    const col=mul(tint,(k?.83:1)*(.57+.43*q));
     const n=unit(cross(sub(ring[k],last[k]),sub(ring[k+1],last[k])));
     for(const [v,weight] of [[last[k],q-1/9],[ring[k],q],[ring[k+1],q],[last[k],q-1/9],[ring[k+1],q],[last[k+1],q-1/9]])
      point(v,mul(n,1+weight),col,36);
@@ -1219,7 +1389,8 @@ function kelpRibbon(x,y,z,a,h,w,tint){
 function kelpClump(x,y,z,h,spin){
  for(let j=0;j<5;j++){
   const a=spin+j*2.39996,scale=.64+.36*sin(j*2.4+spin)**2;
-  kelpRibbon(x+.09*cos(a),y,z+.09*sin(a),a,h*scale,.17+.06*sin(j+spin)**2,[.15+.05*scale,.38+.14*scale,.13]);
+  kelpRibbon(x+.09*cos(a),y,z+.09*sin(a),a,h*scale,.13+.085*sin(j+spin)**2,[.18+.06*scale,.39+.18*scale,.105]);
+  if(j%2===0)kelpRibbon(x+.18*cos(a),y,z+.18*sin(a),a+.62,h*scale*.48,.07,[.26,.48,.12]);
  }
 }
 function coralPlate(x,y,z,r,spin,col){
@@ -1230,9 +1401,9 @@ function coralPlate(x,y,z,r,spin,col){
   const a=spin+j*TAU/16,b=a+TAU/16;
   const at=(t,k)=>[x+cos(t)*r*k*(1+.09*sin(5*t)),y+r*(.06+.13*k+.08*sin(t*4+spin)*k),z+sin(t)*r*k*(1+.09*sin(5*t))];
   const a0=at(a,.45),b0=at(b,.45),a1=at(a,1),b1=at(b,1);
-  tri(center,a0,b0,mul(col,.75),0,[0,1,0]);
-  quad(a0,a1,b1,b0,mul(col,j%2?.91:1.03),0,[0,1,0]);
-  tri(add(center,[0,-.05*r,0]),b1,a1,mul(col,.56),0,[0,-1,0]);
+  tri(center,a0,b0,mul(col,.75),40,[0,1,0]);
+  quad(a0,a1,b1,b0,mul(col,j%2?.91:1.03),40,[0,1,0]);
+  tri(add(center,[0,-.05*r,0]),b1,a1,mul(col,.56),40,[0,-1,0]);
   rod(a1,b1,.023*r,.023*r,mul(col,1.15),0,4,false);
  }
 }
@@ -1240,15 +1411,49 @@ function fanCoral(x,y,z,h,spin,col){
  const direction=[cos(spin),0,sin(spin)],lift=[0,1,0];
  const root=[x,y-.05,z],stem=add(root,[0,h*.32,0]);
  rod(root,stem,.055,.038,mul(col,.62),0,6);
- for(let j=-3;j<=3;j++){
-  const q=j/3;
+ for(let j=-5;j<=5;j++){
+  const q=j/5;
   const knee=add(stem,add(mul(direction,q*h*.26),mul(lift,h*(.29+.08*(1-abs(q))))));
   const tip=add(stem,add(mul(direction,q*h*.55),mul(lift,h*(.58+.1*(1-abs(q))))));
-  rod(stem,knee,.024,.017,col,0,5,false);
-  rod(knee,tip,.017,.009,col,0,5,false);
+  rod(stem,knee,.023,.016,col,40,5,false);
+  rod(knee,tip,.017,.009,col,40,5,false);
   for(const sign of [-1,1]){
-   const end=add(mix(knee,tip,.54),add(mul(direction,sign*h*.11),mul(lift,h*.19)));
-   rod(knee,end,.014,.007,mul(col,1.12),0,5,false);
+   const middle=mix(knee,tip,.46);
+   const end=add(middle,add(mul(direction,sign*h*.11),mul(lift,h*.16)));
+   rod(middle,end,.012,.006,mul(col,1.12),40,5,false);
+   const high=mix(knee,tip,.78),bud=add(high,add(mul(direction,sign*h*.073),mul(lift,h*.074)));
+   rod(high,bud,.010,.004,mul(col,1.16),40,4,false);
+  }
+ }
+}
+// Hollow mineralized filter sponges with scalloped rims and distinct
+// dark inner lips. A few small colonies decorate the sand between kelp.
+function tubeColony(x,y,z,r,spin,col){
+ for(let j=0;j<5;j++){
+  const a=spin+TAU*j/5,offset=j?(.45+.12*sin(j*7))*r:0;
+  const h=r*(.67+.64*sin(j*3.6+spin)**2),w=r*(.18+.05*cos(j*1.7)**2);
+  const cx=x+offset*cos(a),cz=z+offset*sin(a);
+  const at=(t,q,inner=false)=>{
+   const b=w*(.79+.22*q)*(inner?.64:1)*(1+.08*sin(t*5+j));
+   return [cx+cos(t)*b+.20*h*q*q*cos(a),y+h*q+(q>.99?.035*h*sin(t*3+j):0),cz+sin(t)*b+.20*h*q*q*sin(a)];
+  };
+  for(let k=0;k<9;k++){
+   const a=k*TAU/9,b=a+TAU/9;
+   quad(at(a,0),at(a,.52),at(b,.52),at(b,0),mul(col,.78),40);
+   quad(at(a,.52),at(a,1),at(b,1),at(b,.52),col,40);
+   quad(at(a,1),at(a,1,true),at(b,1,true),at(b,1),mul(col,1.13),40);
+   quad(at(a,1,true),at(a,.68,true),at(b,.68,true),at(b,1,true),mul(col,.36),40);
+   tri([cx,y+h*.69,cz],at(b,.68,true),at(a,.68,true),mul(col,.24),40);
+  }
+ }
+}
+function seaGrass(x,y,z,spin,r){
+ for(let j=0;j<5;j++){
+  const a=spin+j*2.39,at=(q,s)=>[x+r*q*q*cos(a)+s*sin(a)*.027*r,y+r*q*.92,z+r*q*q*sin(a)-s*cos(a)*.027*r];
+  const tint=j%2?[.25,.42,.12]:[.32,.49,.18],n=[cos(a)*.3,.82,sin(a)*.3];
+  for(let k=0;k<4;k++){
+   const q=k/4,v=(k+1)/4;
+   for(const [p,b] of [[at(q,-1),q],[at(v,-1),v],[at(v,1),v],[at(q,-1),q],[at(v,1),v],[at(q,1),q]])point(p,mul(unit(n),1+b),tint,36);
   }
  }
 }
@@ -1317,6 +1522,19 @@ function marineWorld(){
      coralPlate(x,y+w*.54,z,w,a,color);
      coralPlate(x+.32*w,y+w*.9,z-.28*w,w*.5,a+.6,mul(color,1.12));
     }
+   }
+  }
+  if(site.kind!=='deep'){
+   seed=24117+index*239;
+   for(let j=0;j<36;j++){
+    const a=j*2.39996+random()*.3,r=1.8+random()*9.1;
+    const x=site.x+cos(a)*r,z=site.z+sin(a)*r,y=floorAt(x,z);
+    if(y> -2.1||marinePatches.some(p=>p.site===index&&hypot(x-p.x,z-p.z)<1.45))continue;
+    if(site.kind==='wreck'&&hypot(x-site.x,z-site.z)<4.25)continue;
+    if(j%3===0){
+     const palette=[[.76,.54,.21],[.68,.34,.39],[.48,.35,.53],[.43,.62,.43]];
+     tubeColony(x,y-.06,z,.38+random()*.36,a,palette[(j+index)%palette.length]);
+    }else seaGrass(x,y-.04,z,a,.3+random()*.42);
    }
   }
   spatialUpload(batch);
@@ -1880,6 +2098,7 @@ function weatherPanel(){
  button('Voltar',inventory);
 }
 function toggleLamp(){
+ if(activeSub()){toggleSubLights(state.sub);return}
  state.lamp=!state.lamp;chime(state.lamp?610:420,.19);save();
 }
 
@@ -6658,7 +6877,16 @@ function frame(now){
  gl.uniform3fv(loc.sun,sun);
  gl.uniform1f(loc.light,clamp((sun[1]+.19)*2.75,0,1));
  gl.uniform1f(loc.storm,storm);
- gl.uniform1f(loc.lamp,Number((state.lamp||activeSub())&&mode==='game'));
+ gl.uniform1f(loc.lamp,Number(state.lamp&&!activeSub()&&mode==='game'));
+ const vessel=state.zone===0&&state.sub;
+ const emitting=vessel&&subLights(vessel)&&hypot(vessel.x-cam.eye[0],vessel.y-cam.eye[1],vessel.z-cam.eye[2])<26;
+ gl.uniform1f(loc.subLampPower,emitting?min(1,vessel.charge/8)*(.68+.32*integrity(vessel)/100):0);
+ if(emitting){
+  gl.uniform3fv(loc.subLampOrigin,subPoint(vessel,0,-.24,1.31));
+  gl.uniform3fv(loc.subLampDir,[sin(vessel.heading),0,-cos(vessel.heading)]);
+ }else{
+  gl.uniform3fv(loc.subLampOrigin,[0,-1000,0]);gl.uniform3fv(loc.subLampDir,[0,0,-1]);
+ }
  gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
@@ -6696,6 +6924,9 @@ function frame(now){
  if(lia?.distant)draw(liaBatch);
  draw(moving);
  if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);draw(frontierSea,planes);gl.disable(gl.BLEND)}
+ if(state.zone===0&&cam.eye[1]<-.22){
+  gl.enable(gl.BLEND);gl.depthMask(false);draw(marineDust);gl.depthMask(true);gl.disable(gl.BLEND);
+ }
  drawBreath(planes);
  if(storm>.04&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
@@ -6713,6 +6944,12 @@ function subPoint(b,u,h,v){
  return [b.x+c*u+s*v,b.y+h,b.z+s*u-c*v];
 }
 function subRating(b){return b.reinforced?29:16}
+function subLights(b){return b.charge>.7&&integrity(b)>8&&(b.lights??!!(activeSub()||b.recall))}
+function toggleSubLights(b){
+ if(b!==state.sub||(!activeSub()&&!nearSub()))return false;
+ b.lights=!(b.lights??!!(activeSub()||b.recall));
+ chime(b.lights?610:420,.19);save();return true;
+}
 function subClear(b,x=b.x,y=b.y,z=b.z,heading=b.heading){
  if(hypot(x,z)>worldRadius-2.2||y>subSurface+.001)return false;
  const c=cos(heading),s=sin(heading);
@@ -6801,6 +7038,7 @@ function tickSubPower(seconds){
  const b=state.sub;if(!b)return;
  const passed=max(0,state.calendar-(b.powerAt??state.calendar-seconds));
  b.powerAt=state.calendar;
+ if(!activeSub()&&subLights(b)&&passed)b.charge=max(0,b.charge-min(passed,seconds)*.16);
  if(b.y> -1.1&&integrity(b)>0&&passed){
   const phase=TAU*(state.calendar/secondsPerDay-.25);
   const daylight=max(0,sin(phase)),weather=forecast(state.calendar,0);
@@ -6844,6 +7082,7 @@ function subPanel(){
    button('Carta batimétrica',marinePanel);
    button('Mapa e frota',chart);
   }
+  if(activeSub()||nearSub())button(subLights(b)?'Desligar faróis':'Ligar faróis',()=>{toggleSubLights(b);subPanel()});
   if(!b.reinforced)button('Reforçar casco • 2 fibras + 4 ligas',()=>serviceSub('reinforce')).disabled=!ready||state.fiber<2||state.alloy<4;
   if(integrity(b)<100)button('Reparar 40% • 1 liga',()=>serviceSub('repair')).disabled=!ready||state.alloy<1;
   if(b.charge<100)button('Instalar célula de reserva • 1 liga',()=>serviceSub('charge')).disabled=!ready||state.alloy<1;
@@ -6926,7 +7165,7 @@ function driveSub(strafe,ahead,weather,dt){
  else{subImpact(b,abs(m.speed));m.speed=0}
  if(subClear(b,b.x,y,b.z)){b.y=y;if(y===subSurface&&m.vertical>0)m.vertical=0}
  else{subImpact(b,abs(m.vertical)*.83);m.vertical=0}
- b.charge=max(0,b.charge-dt*(.095+.31*abs(m.speed)+.51*abs(m.vertical)+.13*abs(m.rudder)));
+ b.charge=max(0,b.charge-dt*(.095+.31*abs(m.speed)+.51*abs(m.vertical)+.13*abs(m.rudder)+(subLights(b)?.16:0)));
  if(depth>limit+.5)b.hull=max(0,integrity(b)-dt*(depth-limit)*.53);
  state.x=b.x;state.y=b.y+.25;state.z=b.z;state.yaw=b.heading;state.pitch=0;
  // The cabin provides air and warmth only while it retains pressure.
@@ -7006,7 +7245,7 @@ function drawSub(b,cabin){
   rod(at(side*.64,-.55,-1.31),at(side*.65,-.55,.95),.055,.055,yellow,0,8);
   rod(at(side*.64,-.55,.95),at(side*.55,-.35,1.32),.055,.055,yellow,0,8);
   rod(at(side*.83,-.24,.88),at(side*.83,-.24,1.28),.133,.115,metal,cabin?37:0,12);
-  rod(at(side*.83,-.24,1.28),at(side*.83,-.24,1.30),.10,.10,integrity(b)>8&&b.charge>.7?porcelain:navy,4,12);
+  rod(at(side*.83,-.24,1.28),at(side*.83,-.24,1.30),.10,.10,subLights(b)?porcelain:navy,subLights(b)?4:0,12);
   if(!cabin){
    // Hydroplane fins with a reinforced edge and angled tail vane.
    const fin=[at(side*.8,-.18,-.83),at(side*1.44,-.19,-1.48),at(side*.88,-.21,-1.43)];
@@ -7073,5 +7312,5 @@ function drawSub(b,cabin){
  }
 }
 
-resize();precipitation();makeWorld();requestAnimationFrame(frame);
+resize();precipitation();makeMarineDust();makeWorld();requestAnimationFrame(frame);
 </script></body></html>
