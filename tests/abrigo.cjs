@@ -35,6 +35,41 @@ for(const type of ['soil','ice','timber','stone','sand','metal','shallows']){
  assert.ok(data.some(x=>abs(x)>.1));
 }
 assert.equal(seed,oldSeed);
+// Sample the outsole in world space, including both sides of the toe cap.
+// Checking the ankle alone misses the next riser when walking uphill.
+let onTimber=0;
+function checkBoots(settled=false){
+ const p=legPose(),a=state.yaw;
+ for(const leg of p.legs){
+  const [u,h,v]=leg.ankle;
+  const x=state.x+u*cos(a)+v*sin(a),z=state.z+u*sin(a)-v*cos(a);
+  const angle=a+leg.toeAngle;
+  assert.ok(Number.isFinite(x+z+h+leg.slope));
+  for(const length of [-.1,0,.09,.185])for(const width of [-.032,.032]){
+   const fx=x+sin(angle)*length+cos(angle)*width;
+   const fz=z-cos(angle)*length+sin(angle)*width;
+   const board=deckAt(fx,fz);
+   if(board===-Infinity)continue;
+   onTimber++;
+   assert.ok(p.root+h-.102+length*sin(leg.slope)>=board-.002);
+  }
+  if(settled){
+   assert.ok(deckAt(x,z)>-Infinity);
+   assert.ok(abs(p.root+h-.103-supportAt(x,z))<.005);
+  }
+ }
+}
+for(const end of [-1,1])for(let j=0;j<4;j++)for(const u of [-.34,0,.34]){
+ stand(u,end*(landing+(j+.5)*tread),end>0?0:PI);
+ state.pitch=-1.35;
+ update(.2);checkBoots(true);
+ for(const turn of [PI/4,PI*3/4]){
+  state.yaw+=turn;
+  for(let frame=0;frame<60;frame++){
+   update(1/120);checkBoots(frame===59);
+  }
+ }
+}
 for(const side of [1,-1])for(const sprint of [true,false]){
  stand(0,side*2.36,side<0?PI:0);
  if(sprint){
@@ -42,15 +77,18 @@ for(const side of [1,-1])for(const sprint of [true,false]){
   canvas.onpointermove({pointerId:1,pointerType:'touch',clientX:120,clientY:200});
   assert.equal(axisY,1);
  }else keys.add('KeyW');
+ onTimber=0;
  const initial=hits.length;
  for(let i=0;i<240;i++){
   const eye=camera().eye[1],prev=state.y;
   update(1/60);
+  checkBoots();
   assert.ok(abs(camera().eye[1]-eye)<.13);
   assert.ok(abs(state.y-prev)<.23);
   if(hypot(state.x-home.x,state.z-home.z)>2.5)break;
  }
  release();
+ assert.ok(onTimber>500);
  assert.ok(hits.slice(initial).includes(impactBuffer('timber')));
  const v=(state.z-home.z)*cos(home.heading)-(state.x-home.x)*sin(home.heading);
  assert.ok(v*side< -2.3);

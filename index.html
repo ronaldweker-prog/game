@@ -1938,18 +1938,21 @@ function planCabin(b){
  if(b.foundation)eave=max(eave,top+2.24);
  return {b,c,s,top,steps,valid,eave};
 }
+function plankHeight(layout,u,v,stairsOnly=false){
+ if(u<=1.66&&abs(v)<=landing)return stairsOnly?-Infinity:layout.top;
+ if(u>stairWidth||abs(v)>landing+4*tread)return -Infinity;
+ const n=clamp(1+floor((abs(v)-landing)/tread),1,4);
+ return layout.top-n*layout.steps[v<0?0:1];
+}
 function deckAt(x,z,stairsOnly=false){
  if(state.zone!==0)return -Infinity;
- for(const {b,c,s,top,steps} of cabins){
+ for(const cabin of cabins){
+  const {b,c,s}=cabin;
   if(!b.foundation)continue;
   const dx=x-b.x,dz=z-b.z;
   if(abs(dx)>2.8||abs(dz)>2.8)continue;
-  const u=abs(c*dx+s*dz),v=c*dz-s*dx;
-  if(u<=1.66&&abs(v)<=landing)return stairsOnly?-Infinity:top;
-  if(u<=stairWidth&&abs(v)<=2.12){
-   const n=clamp(1+floor((abs(v)-landing)/tread),1,4);
-   return top-n*steps[v<0?0:1];
-  }
+  const height=plankHeight(cabin,abs(c*dx+s*dz),c*dz-s*dx,stairsOnly);
+  if(height>-Infinity)return height;
  }
  return -Infinity;
 }
@@ -2606,7 +2609,7 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   }
   const phase=(m.phase/TAU+.25+.5*i)%1;
   const support=.445-.23*m.run*(1-m.stairs);
-  if(phase<advance&&speed>.16)footSound(foot.x,foot.z,.54+.42*m.run+.16*m.stairs,side,m);
+  if(phase<advance&&speed>.16)footSound(foot.boot?.x??foot.x,foot.boot?.z??foot.z,.54+.42*m.run+.16*m.stairs,side,m);
   const error=hypot(foot.x-restX,foot.z-restZ);
   if(speed<.075){
    const settle=1-exp(-13*dt);
@@ -2709,6 +2712,7 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
   m.step=null;
   stepContacts(dx,dz,speed,dt,stepping);
  }
+ fitBoots(dt,stepping);
  advanceTask(dt,stepping);
  railContact(dt,stepping);
  if(swimming)m.stroke=(m.stroke+dt*(1.25+4.55*m.effort))%TAU;
@@ -3791,6 +3795,90 @@ function mealProp(wrist,meal,inward=0){
 }
 // Keep world-space boot anchors separate from view-space hands. Looking
 // down bends at the waist and neck without sliding the soles with the gaze.
+// Project the heel, toe cap and both sides of a boot onto the two cabin
+// axes. The ankle can occupy a tread even when the toe overlaps a riser.
+function bootTurn(f,side){
+ const a=(f.yaw??state.yaw)-state.yaw;
+ return clamp(atan2(sin(a),cos(a)),-.62,.62)+side*(.09+.12*motion.crouch);
+}
+function bootExtent(forward,across){
+ return max(.201*forward,-.111*forward)+.073*abs(across)+.004;
+}
+function floorBoot(f,side,dt,layout){
+ const {b,c,s,steps,top}=layout;
+ const dx=f.x-b.x,dz=f.z-b.z;
+ const u=dx*c+dz*s,v=dz*c-dx*s;
+ const su=u<0?-1:1,sv=v<0?-1:1;
+ const angle=state.yaw+bootTurn(f,side)-(b.heading||0);
+ const along=cos(angle),across=sin(angle);
+ const toe=bootExtent(along*sv,across),edge=bootExtent(-across*su,along);
+ const rise=steps[sv<0?0:1],root=state.y-1.68;
+ const a=abs(u),d=abs(v);
+ // The previous landing height limits vertical travel during the swing.
+ // Lift before crossing an edge, lower only after the heel has cleared it.
+ const terrain=floorAt(f.x,f.z);
+ const board=plankHeight(layout,a,v);
+ const base=board>root+.245?terrain:max(terrain,board);
+ const prior=f.boot;
+ let y=base+f.lift,out=a,end=d;
+ const speed=min(5,hypot(motion.vx,motion.vz));
+ const travel=dt*(2.85+speed*1.15);
+ if(prior){
+  const vertical=dt*(2.35+min(1.7,speed*.64));
+  const x=prior.x-f.x,z=prior.z-f.z;
+  const lag=1-travel/max(travel,hypot(x,z));
+  out+=su*(x*c+z*s)*lag;
+  end+=sv*(z*c-x*s)*lag;
+  y=clamp(y,prior.y-vertical,prior.y+vertical);
+ }
+ // Separating the rectangles at every height also handles diagonal
+ // approaches, both entrances and the exposed edges of the raised deck.
+ for(let j=0;j<=4;j++){
+  const h=top-j*rise;
+  if(y>=h-.0001)break;
+  const du=(j?stairWidth:1.66)+edge-out,dv=landing+j*tread+toe-end;
+  if(du<=0||dv<=0)continue;
+  const clear=min(du,dv);
+  // Do not snap forward a whole boot length when the heel is still
+  // on the upper board on descent. Slide to its lip before dropping.
+  let move=clear;
+  if(prior&&prior.y>=h-.0001){
+   const px=prior.x-b.x,pz=prior.z-b.z;
+   const start=du<dv?su*(px*c+pz*s)-out:sv*(pz*c-px*s)-end;
+   move=min(clear,max(0,start+travel));
+  }
+  if(du<dv)out+=move;else end+=move;
+  if(clear>move){y=h;break}
+ }
+ const moved=out!==a||end!==d;
+ const x=moved?b.x+c*su*out-s*sv*end:f.x;
+ const z=moved?b.z+s*su*out+c*sv*end:f.z;
+ const ground=moved?floorAt(x,z):terrain;
+ y=max(y,ground);
+ const boot=prior||{};
+ boot.x=x;boot.z=z;boot.y=y;
+ boot.level=moved||board>=ground-.003;
+ f.boot=boot;
+}
+function fitBoots(dt,grounded){
+ if(!cabins.length&&!motion.feet[0].boot)return;
+ let layout=null;
+ if(grounded&&state.zone===0){
+  for(const cabin of cabins){
+   if(!cabin.b.foundation)continue;
+   const dx=state.x-cabin.b.x,dz=state.z-cabin.b.z;
+   if(abs(dx)>4||abs(dz)>4)continue;
+   if(abs(dx*cabin.c+dz*cabin.s)<2.45&&abs(dz*cabin.c-dx*cabin.s)<2.95){
+    layout=cabin;break;
+   }
+  }
+ }
+ for(let i=0;i<2;i++){
+  const f=motion.feet[i];
+  if(layout)floorBoot(f,i*2-1,dt,layout);
+  else f.boot=null;
+ }
+}
 function legPose(){
  const s=state,m=motion,cy=cos(s.yaw),sy=sin(s.yaw);
  const drive=m.pace*(1-m.air);
@@ -3801,16 +3889,15 @@ function legPose(){
  let hipY=.968-.395*m.crouch+.016*drive*cos(2*m.phase)+m.stepOffset*.48-m.land*.82;
  for(const side of [-1,1]){
   const f=m.feet[(side+1)/2],width=side*.118;
-  const x=f.x??s.x+width*cy,z=f.z??s.z+width*sy;
+  const x=f.boot?.x??f.x??s.x+width*cy,z=f.boot?.z??f.z??s.z+width*sy;
   const dx=x-s.x,dz=z-s.z;
   const u=dx*cy+dz*sy,v=dx*sy-dz*cy+side*.12*m.air;
   const lift=f.lift||0;
   const contact=(1-m.air)*clamp(1-lift*8,0,1);
-  const turn=(f.yaw??s.yaw)-s.yaw;
-  const toeAngle=clamp(atan2(sin(turn),cos(turn)),-.62,.62)+side*(.09+.12*m.crouch);
-  const slope=solePitch(x,z,s.yaw+toeAngle,contact);
-  const surface=clamp(supportAt(x,z)-root,-.245,.245)*(1-m.air);
-  const h=surface+.103/cos(slope)+lift+m.air*(side>0?.29:.12);
+  const toeAngle=bootTurn(f,side);
+  const slope=f.boot?.level?0:solePitch(x,z,s.yaw+toeAngle,contact);
+  const surface=f.boot?max(-.245,f.boot.y-root):clamp(supportAt(x,z)-root,-.245,.245);
+  const h=surface*(1-m.air)+.103/cos(slope)+(f.boot?0:lift)+m.air*(side>0?.29:.12);
   const hip=side*.098+shift;
   const reach=sqrt(max(0,.873**2-(hip-u)**2-(v+lean)**2));
   hipY=min(hipY,h+reach);
@@ -3978,7 +4065,7 @@ function settleFeet(g,dt,body=g){
  f.locked=false;
  if(t>=1){
   f.lift=0;g.step=null;
-  footSound(f.x,f.z,.24,p.i*2-1,g);
+  footSound(f.boot?.x??f.x,f.boot?.z??f.z,.24,p.i*2-1,g);
  }
 }
 // The path is monotone in Z. Limit travel by arc length so the turn around
