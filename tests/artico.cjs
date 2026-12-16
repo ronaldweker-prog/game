@@ -1,6 +1,17 @@
 // node tests/artico.cjs
 require('./jogo.cjs')(`
 state=fresh();state.zone=3;state.stage=8;respawn();makeWorld();play();
+// Scenery must preserve simulation RNG and stay outside the playable disk.
+const previousSeed=seed;
+cursor=0;glacier();
+assert.equal(seed,previousSeed);
+assert.ok(cursor>0&&cursor/10<12000);
+assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));
+for(let i=0;i<cursor;i+=10){
+ assert.ok(hypot(vertices[i],vertices[i+2])>25);
+ assert.ok(abs(hypot(vertices[i+3],vertices[i+4],vertices[i+5])-1)<.001);
+}
+cursor=0;
 const place=(x,z)=>{
  state.x=x;state.z=z;state.y=supportAt(x,z)+1.68;
 };

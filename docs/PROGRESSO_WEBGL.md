@@ -196,6 +196,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - A intensidade da neve altera temperatura e exposição. O forro reduz o frio acumulado em 58%. O personagem recolhe os braços e treme, recupera fôlego mais devagar e perde vida no limite. Dois aquecedores com área âmbar permitem recuperação sem interromper os pulsos do Observador. O aviso de salto tem prioridade no PAC.
 - `node tests/artico.cjs` passou com exposição a 30/60/120 Hz simulados, recarga, colisão, aquecimento, prioridade de salto, malhas e resgate. Passaram também mergulho, passos, abrigo, coleta, Lia e campanha local. Conferidos dois enquadramentos em OpenGL ES por software. Faltam medir desempenho e conferir leitura do HUD na nevasca em PC e POCO reais.
 
+### Aurora e geleiras
+
+- Aurora animada com intensidade ligada à noite e à nevasca. Geleiras estratificadas, fissuras próximas, flocos suaves e iluminação do traje pelo céu e pelos aquecedores. A geometria das geleiras entra no lote estático.
+- `node tests/artico.cjs` verifica também o limite de vértices, normais, distância do percurso e preservação da sequência aleatória. Passaram mergulho, passos, abrigo, coleta, Lia e campanha local. Cena renderizada de dia, ao entardecer e à noite por software em OpenGL ES, incluindo captura 1920 × 1080 sem interface. Faltam medições de desempenho em dispositivos físicos.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

@@ -205,7 +205,15 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
   base*=mix(vec3(1.),vec3(.62,.69,.74),damp);
  }else if(zone==3){
   float drift=sin(dot(P.xz,vec2(6.,2.8))+broad*7.+chips*.83);
-  base*=mix(vec3(1.),vec3(.58,.78,.97),stone);
+  float snow=smoothstep(.36,.76,n.y+.25*broad+.16*chips);
+  float layers=sin(P.y*4.8+P.x*.43+P.z*.26+2.6*broad+.6*chips);
+  vec3 blue=mix(vec3(.058,.27,.42),vec3(.38,.78,.89),clamp(.5+broad+.17*layers,0.,1.));
+  base=mix(blue,base,snow);
+  if(!boulder){
+   float crack=abs(broad+.28*chips+.12*sin(P.x*.94+P.z*.3));
+   float fracture=(1.-smoothstep(.002,.032,crack))*nearby;
+   base=mix(base,vec3(.12,.44,.66),fracture*.52);
+  }
   variation=variation*.38+drift*.052*nearby;
  }
  // Screen derivatives of the world position turn the same grain into
@@ -229,6 +237,21 @@ vec3 sky(vec3 d){
  vec3 c=mix(horizon(),mix(vec3(.006,.017,.069),top,light),pow(min(1.,h*1.4),.52));
  if(light<.97 && h>.0){
   vec2 grid=d.xz/(.23+h)*185.;
+  if(zone==3){
+   // Two drifting curtains projected onto the sky. The fold follows
+   // azimuth, with fine vertical rays fading towards the zenith.
+   float x=(d.x+.32*d.z)/max(.12,length(d.xz));
+   float phase=x*5.+time*.094;
+   float crest=.37+.095*sin(phase)+.043*sin(phase*2.7-time*.16);
+   float rays=noise(vec2(x*91.+h*2.-time*.32,time*.07));
+   float u=h-crest+.018*rays;
+   float v=u-.15-.06*cos(phase*1.8);
+   float veil=smoothstep(-.055,.022,u)*exp(-9.*max(u,0.));
+   float echo=smoothstep(-.038,.019,v)*exp(-13.*max(v,0.));
+   vec3 tint=mix(vec3(.035,.91,.63),vec3(.37,.17,.83),smoothstep(.025,.21,u));
+   c+=(tint*veil+vec3(.13,.5,.84)*echo*.6)*(.48+.52*rays)
+      *(1.-light)*(1.-storm)*smoothstep(.08,.27,h)*(1.-smoothstep(.76,.98,h));
+  }
   float star=step(.973,noise(floor(grid)+.5))*(1.-smoothstep(.0,.19,length(fract(grid)-.5)));
   float moon=max(.0,dot(d,-sun));
   c+=(1.-light)*(vec3(.72,.89,1.)*(smoothstep(.99936,.99955,moon)+.23*pow(moon,170.))+star*.8);
@@ -260,7 +283,12 @@ void main(){
  }
  if(M==7){
   if(P.y<0. || dist<.8)discard;
-  color=vec4(mix(vec3(.42,.62,.82),vec3(.9,.97,1.),light),storm*(zone==3?.93:.5)*(1.-smoothstep(5.,10.,dist)));
+  float opacity=.5*storm;
+  if(zone==3){
+   vec2 q=(N.xy-vec2(0.,.34))*vec2(1.9,3.4);
+   opacity=storm*1.6*(1.-smoothstep(.1,1.,dot(q,q)));
+  }
+  color=vec4(mix(vec3(.42,.62,.82),vec3(.9,.97,1.),light),opacity*(1.-smoothstep(5.,10.,dist)));
   return;
  }
  if(M==5)c=sky(v);
@@ -372,6 +400,21 @@ void main(){
  if(M!=5 && zone!=1){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
   if(!wet)c=mix(c,mix(horizon(),vec3(.28,.37,.46)*(.55+.62*light),storm),1.-exp(-(.004+.024*storm)*dist));
+ }
+ // Grazing sky light on the suit and warm bounce near radiators.
+ if(zone==3 && M!=5 && M!=4 && M!=1 && M!=6 && dist<12.){
+  vec3 n=normalize(N);
+  float edge=1.-min(1.,abs(dot(n,v)));
+  float upLight=.5+.5*n.y;
+  c+=(1.-light)*(.09+.91*upLight)*(vec3(.044,.106,.15)*edge+C*vec3(.35,.63,.81));
+  vec2 a=vec2(${heaters[0]})-P.xz,b=vec2(${heaters[1]})-P.xz;
+  vec2 dir=dot(a,a)<dot(b,b)?a:b;
+  float glow=max(0.,dot(n,normalize(vec3(dir.x,-.52,dir.y))));
+  c+=vec3(1.,.35,.08)*glow*(.15+C)*max(0.,1.-dot(dir,dir)*.045);
+ }
+ if(zone==3 && (M==1||M==6)){
+  float rim=pow(1.-abs(clamp(dot(normalize(N),v),-1.,1.)),3.);
+  c+=vec3(.055,.29,.38)*(.35+.65*rim)*(1.-light)*(1.-storm)*(.64+.36*N.y);
  }
  if(zone==3 && M==1 && dist<42.){
   vec2 a=P.xz-vec2(${heaters[0]}),b=P.xz-vec2(${heaters[1]});
@@ -791,6 +834,32 @@ function heatTower(x,z){
  rod(at(1.46),at(1.54),.25,.25,amber,4,12);
  rod(at(1.54),at(1.65),.33,.14,porcelain,0,12);
 }
+// Fractured ice shelves outside the playable radius. Each column
+// shares its ring vertices across a steep face and a sloped snow cap.
+function glacier(){
+ const savedSeed=seed;
+ seed=901;
+ for(let i=0;i<112;i++){
+  const a=i*2.39996,dist=33+random()*39;
+  const x=cos(a)*dist,z=sin(a)*dist;
+  const w=3+random()*5,h=3+(dist-29)*(.14+.52*random());
+  const lean=(random()-.5)*.62*w;
+  const ring=[];
+  for(let j=0;j<7;j++){
+   const angle=j*TAU/7,r=w*(.76+.24*random());
+   const u=r*cos(angle),v=r*sin(angle);
+   ring.push([[x+u,-1,z+v],[x+.75*u+lean,h*(.6+.33*random()),z+.73*v],
+    [x+.45*u+lean,h*(.93+.08*random()),z+.43*v]]);
+  }
+  const ice=[.82,.95,1];
+  for(let j=0;j<7;j++){
+   const [p,q,r]=ring[j],[u,v,w]=ring[(j+1)%7];
+   quad(p,q,v,u,ice,6);quad(q,r,w,v,ice,6);
+   tri(r,[x+lean,h*1.05,z],w,ice,6);
+  }
+ }
+ seed=savedSeed;
+}
 function makeWorld(){
  obstacles.length=0;tufts=null;platform=null;
  seed=709;
@@ -876,10 +945,7 @@ function makeWorld(){
   relay(0,-12,4);
  }else{
   grid(96,1.5);
-  for(let i=0;i<73;i++){
-   const a=i*2.4,r=27+random()*54;
-   oval([cos(a)*r,-2,sin(a)*r],[9,6+random()*21,10],[.64,.85,1],6,12,.36);
-  }
+  glacier();
   relay(0,-14,4.3);
   for(const [x,z] of heaters)heatTower(x,z);
  }
