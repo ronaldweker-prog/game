@@ -125,7 +125,7 @@ void main(){
  if(M==3) P.x+=(.075+storm*.17)*sin(time*1.6+P.x*.8+P.z)*max(0.,norm.y);
  if(M==2){
   float swell=sin(P.x*.37+P.z*.24+time*1.8);
-  P.y+=.055*sin(P.x*.7+time)+.035*sin(P.z*1.2-time)+storm*.36*swell*smoothstep(0.,4.,-C.x);
+  P.y+=(.055*sin(P.x*.7+time)+.035*sin(P.z*1.2-time)+storm*.36*swell*smoothstep(0.,4.,-C.x))*(1.-smoothstep(85.,180.,length(P.xz-eye.xz)));
  }
  if(M==7){
   bool snow=zone==3;
@@ -613,8 +613,8 @@ function upload(batch){
 // Group nearby triangles and skip patches outside the viewing frustum.
 function spatialUpload(batch=scenery){
  const tiles=new Map();
- const cell=batch===ocean?30:batch===grass?5:batch===deposits?3:batch===shelters?6:12;
- const pad=batch===ocean?.48:.32;
+ const cell=batch===ocean||batch===frontierSea?30:batch===grass?5:batch===deposits||batch===frontierDeposits?3:batch===shelters?6:12;
+ const pad=batch===ocean||batch===frontierSea?.48:.32;
  for(let offset=0;offset<cursor;offset+=30){
   const key=batch===scenery&&offset===0?'sky':
    floor(vertices[offset]/cell)*1024+floor(vertices[offset+2]/cell);
@@ -764,6 +764,8 @@ function viewingVolume(cam){
  plane(forward,1,0);
  plane(right,h,1);plane(right,h,-1);
  plane(up,v,1);plane(up,v,-1);
+ const x=-forward[0],y=-forward[1],z=-forward[2];
+ planes.push({x,y,z,w:375.2-(eye[0]*x+eye[1]*y+eye[2]*z),ax:abs(x),ay:abs(y),az:abs(z),length:1});
  return planes;
 }
 // Reject only when even the nearest corner to the visible half-space
@@ -974,7 +976,17 @@ function palm(x,z,h){
   }
  }
 }
-const islands=[[0,0,21,4.2],[37,-28,14,5],[-45,-33,23,16],[58,32,18,11],[-55,32,26,18],[6,-86,28,24],[82,-77,32,19]];
+// The original seven islands and their coordinates are unchanged.
+const worldRadius=240,frontierStep=54;
+const frontierIslands=[
+ {name:'Ilha das Agulhas',x:-166,z:-42,r:26,h:18},
+ {name:'Refúgio das Chuvas',x:5,z:173,r:29,h:17},
+ {name:'Ponta do Farol',x:172,z:15,r:28,h:22},
+ {name:'Arco do Silêncio',x:151,z:-146,r:20,h:12},
+ {name:'Baía das Cinzas',x:-130,z:145,r:21,h:14}
+].map((o,i)=>({...o,campX:o.x-cos(.43+i*1.29)*o.r*.34,campZ:o.z-sin(.43+i*1.29)*o.r*.34}));
+const islands=[[0,0,21,4.2],[37,-28,14,5],[-45,-33,23,16],[58,32,18,11],[-55,32,26,18],[6,-86,28,24],[82,-77,32,19],
+ ...frontierIslands.map(({x,z,r,h})=>[x,z,r,h])];
 function height(x,z){
  if(state.zone===1)return .35*sin(x*.5)*cos(z*.36)*smoothPart((hypot(x,z+17)-5)/2.5);
  if(state.zone===2)return .08;
@@ -983,12 +995,29 @@ function height(x,z){
   return 1+hills*smoothPart((hypot(x,z+14)-6.2)/3.2);
  }
  let y=-10+sin(x*.35)*cos(z*.24);
- for(const [a,b,r,h] of islands){
+ for(let i=0;i<7;i++){
+  const [a,b,r,h]=islands[i];
   let d=hypot(x-a,z-b)/r;
   if(d<1.85){
    d+=.037*sin(x*.53)+.042*cos(z*.5)+.043*sin((x+z)*.32);
    y=max(y,h*(1-d*d)+.14*sin(x*1.4)*cos(z*.84));
   }
+ }
+ // New islands use asymmetric coves, gradual beaches and rolling
+ // slopes. Keep their influence well clear of the legacy play area.
+ for(let i=0;i<frontierIslands.length;i++){
+  const {x:a,z:b,r,h,campX,campZ}=frontierIslands[i],dx=x-a,dz=z-b;
+  let d=hypot(dx,dz)/r;
+  if(d>=1.85)continue;
+  const angle=atan2(dz,dx);
+  d=d/(1+.10*sin(3*angle+i)+.07*cos(5*angle-i))+.019*sin(x*.53)+.023*cos(z*.5);
+  const rise=clamp(1-d,0,1);
+  const hill=h*(.23*rise+.77*smoothPart(rise));
+  const ridge=sin(PI*rise)*(.72*sin(dx*.25+dz*.13+i)+.45*cos(dz*.33-i));
+  let surface=d<=1?hill+ridge:-(d-1)*17;
+  const clearing=smoothPart((11-hypot(x-campX,z-campZ))/5);
+  surface+=clearing*(h*.72-surface);
+  y=max(y,surface);
  }
  return y;
 }
@@ -1013,12 +1042,21 @@ function floorAt(x,z){
  if(u>v)return low*(1-u)+high*v+terrainCorner(i+1,j,step)*(u-v);
  return low*(1-v)+high*u+terrainCorner(i,j+1,step)*(v-u);
 }
+function coordinates(a,b,step){
+ const values=[];for(let x=a;x<=b;x+=step)values.push(x);return values;
+}
 function grid(size,step,sea=false){
+ const axis=coordinates(-size,size,step);
+ gridRegion(axis,axis,sea,!sea&&size===108&&step===1.5&&state.zone===0);
+}
+function gridRegion(xs,zs,sea=false,record=false){
  let prev=[];
- for(let z=-size;z<=size;z+=step){
-  let row=[];
-  for(let x=-size;x<=size;x+=step){
-   const h=height(x,z),n=sea?[0,1,0]:unit([height(x-.4,z)-height(x+.4,z),.8,height(x,z-.4)-height(x,z+.4)]);
+ for(let j=0;j<zs.length;j++){
+  const z=zs[j];let row=[];
+  for(const x of xs){
+   const h=height(x,z);
+   if(sea){row.push([[x,0,z],[0,1,0],[h,0,0]]);continue}
+   const n=unit([height(x-.4,z)-height(x+.4,z),.8,height(x,z-.4)-height(x,z+.4)]);
    let c=mix([.93,.81,.6],[.19,.46,.16],clamp((h-1.35)*1.6+sin(x*2+z)*.2,0,1));
    if(h>5)c=mix(c,basalt,clamp((h-5)*.23,0,1));
    if(h<-.4)c=mix(c,[.11,.48,.49],min(1,-h*.21));
@@ -1028,14 +1066,141 @@ function grid(size,step,sea=false){
     const contact=min(hypot(x+4,z-10)/3.6,hypot(x-6,z+3)/4);
     c=mul(c,clamp(contact,.3,1));
    }
-   row.push([[x,sea?0:h,z],n,sea?[h,0,0]:c]);
+   row.push([[x,h,z],n,c]);
   }
-  if(!sea&&size===108&&step===1.5&&state.zone===0)buildRelief(row,(z+size)/step);
+  if(record)buildRelief(row,j);
   if(prev.length)for(let i=1;i<row.length;i++){
    for(const v of [prev[i-1],row[i-1],row[i],row[i],prev[i],prev[i-1]])point(...v,sea?2:1);
   }
   prev=row;
  }
+}
+// Peripheral land stays resident so islands remain visible from a distance.
+// Deep seabed tiles use a bounded reusable cache; keep a 27 m hysteresis
+// around possible camera travel, including the third-person boom.
+// None of the collision or simulation queries depends on this cache.
+const frontierSea=buffer(),frontierScenery=buffer(),frontierTiles=[],frontierPool=[];
+let frontierSector='',frontierQueue=[];
+function clearFrontier(){
+ for(const tile of frontierTiles)if(tile.batch)frontierPool.push(tile.batch);
+ frontierTiles.length=0;frontierQueue=[];frontierSector='';frontierSea.count=0;frontierScenery.count=0;
+ if(state.zone!==0){
+  for(const b of frontierPool)gl.deleteBuffer(b.id);
+  frontierPool.length=0;
+  for(const b of [frontierSea,frontierScenery]){
+   gl.bindBuffer(gl.ARRAY_BUFFER,b.id);
+   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
+  }
+ }
+}
+function generateFrontier(){
+ for(let z=-270;z<270;z+=frontierStep)for(let x=-270;x<270;x+=frontierStep){
+  if(x>=-108&&x<108&&z>=-108&&z<108)continue;
+  const land=islands.some(([a,b,r])=>hypot(a-clamp(a,x,x+54),b-clamp(b,z,z+54))<r*1.24+2);
+  frontierTiles.push({x:x+27,z:z+27,land});
+ }
+ // The original water sheet ends at 150 m. The new ring shares every
+ // edge vertex with it. Beyond playable waters, use gradually wider
+ // spacing to reach the camera's far clip without an expensive ocean grid.
+ const wing=[...coordinates(150,270,3),...coordinates(276,306,6),...coordinates(318,354,12),...coordinates(378,642,24)];
+ const west=wing.map(x=>-x).reverse(),mid=coordinates(-150,150,3);
+ const full=[...west.slice(0,-1),...mid,...wing.slice(1)];
+ gridRegion(west,full,true);gridRegion(wing,full,true);
+ gridRegion(mid,west,true);gridRegion(mid,wing,true);
+ spatialUpload(frontierSea);
+ streamFrontier(true);
+}
+function streamFrontier(force=false){
+ if(state.zone!==0)return;
+ const sx=floor(state.x/27),sz=floor(state.z/27),key=sx+':'+sz;
+ if(force||key!==frontierSector){
+  frontierSector=key;
+  const distance=tile=>hypot(max(0,abs(tile.x-(sx+.5)*27)-27),max(0,abs(tile.z-(sz+.5)*27)-27));
+  for(const tile of frontierTiles)if(tile.batch&&!tile.land&&distance(tile)>94){
+   frontierPool.push(tile.batch);tile.batch=null;
+  }
+  frontierQueue=frontierTiles.filter(tile=>!tile.batch&&(tile.land||distance(tile)<67)).sort((a,b)=>distance(a)-distance(b));
+ }
+ // Prepare further tiles ahead of travel in separate animation frames.
+ // A zone load (including a saved position) fills its entire working set.
+ while(frontierQueue.length){
+  const tile=frontierQueue.shift();
+  tile.batch=frontierPool.pop()||buffer();
+  gridRegion(coordinates(tile.x-27,tile.x+27,1.5),coordinates(tile.z-27,tile.z+27,1.5));
+  upload(tile.batch);
+  if(!force)break;
+ }
+}
+function drawFrontier(planes){
+ if(state.zone!==0)return;
+ for(const tile of frontierTiles)if(tile.batch&&inView(planes,tile.x,7,tile.z,.03,27,20,27))draw(tile.batch);
+}
+// Distinct silhouettes and wreck fragments mark the outer islands. The
+// placement seed is isolated from the original island and saved systems.
+function frontierLandmarks(){
+ const before=seed;
+ for(const [i,o] of frontierIslands.entries()){
+  seed=5811+i*997;
+  for(let j=0;j<12;j++){
+   const a=j*2.39996,r=o.r*(.34+random()*.43),x=o.x+cos(a)*r,z=o.z+sin(a)*r;
+   if(floorAt(x,z)>1.2&&hypot(x-o.campX,z-o.campZ)>8)palm(x,z,4.6+random()*3.5);
+   const u=a+.58,k=r*.9,px=o.x+cos(u)*k,pz=o.z+sin(u)*k,py=floorAt(px,pz);
+   const w=.8+random()*.95;
+   if(hypot(px-o.campX,pz-o.campZ)<8)continue;
+   block(px,pz,w*.72,py-w*.4,py+w*.55);
+   oval([px,py-.18,pz],[w,w*.76,w*1.18],basalt,6,9,.35);
+   if(py>.6)for(let k=0;k<19;k++){
+    const u=k*2.4,dx=px+cos(u)*w*.72,dz=pz+sin(u)*w*.72;
+    islandBlade(dx,floorAt(dx,dz),dz,u,.22+random()*.58,[.15+random()*.13,.3+random()*.18,.08]);
+   }
+  }
+  const x=o.x,z=o.z,y=floorAt(x,z),h=3.4+i*.38;
+  // Weathered survey mast with an amber orientation light.
+  rod([x,y-.45,z],[x,y+.3,z],1.15,.8,basalt,6,12);
+  rod([x,y,z],[x,y+h,z],.3,.15,metal,0,9);
+  for(let j=0;j<3;j++){
+   const a=j*TAU/3;
+   rod([x+.72*cos(a),y-.35,z+.72*sin(a)],[x,y+1.55,z],.095,.085,metal,0,7);
+  }
+  rod([x,y+h-.18,z],[x,y+h+.17,z],.51,.51,porcelain,0,12);
+  hoop(x,y+h+.18,z,.42,.065,amber,4,false);
+  rod([x,y+h,z],[x,y+h+1.07,z],.06,.024,metal,0,7);
+  block(x,z,.78,y-.35,y+1.6);
+  // Remnants of five small scientific outposts, distinct from the
+  // working entrepostos. Ground each footing on the actual surface.
+  const angle=.43+i*1.29;
+  const center=[x+cos(angle)*7,z+sin(angle)*7];
+  const at=(u,v,h=0)=>{
+   const px=center[0]+u*cos(angle)-v*sin(angle),pz=center[1]+u*sin(angle)+v*cos(angle);
+   return [px,floorAt(px,pz)+h,pz];
+  };
+  if(i%2===0){
+   // Open skeletal frame, with broken copper braces and a weathered
+   // canopy fragment. Collision only for the remaining solid posts.
+   const high=2.45+i*.15;
+   for(const u of [-2,2])for(const v of [-1.5,1.5]){
+    const base=at(u,v),top=at(u,v,high);
+    rod(add(base,[0,-.16,0]),add(base,[0,.15,0]),.25,.23,basalt,6,8);
+    rod(base,top,.12,.10,metal,0,8);
+    block(base[0],base[2],.13,base[1]-.2,top[1]);
+   }
+   for(const v of [-1.5,1.5])rod(at(-2,v,high),at(2,v,high),.095,.095,metal);
+   rod(at(-2,-1.5,high),at(-2,1.5,high),.1,.1,metal);
+   rod(at(-2,-1.5,.25),at(-2,1.5,high),.055,.055,[.39,.19,.09]);
+   quad(at(-2,-1.5,high),at(.3,-1.5,high),at(.1,1.5,high),at(-2,1.5,high),[.41,.49,.45],8);
+  }else{
+   // Abandoned array of perforated instrument cylinders and conduits.
+   for(const u of [-1.3,1.3]){
+    const p=at(u,0),top=add(p,[0,1.85,0]);
+    rod(add(p,[0,-.25,0]),top,.63,.63,[.31,.43,.43],8,14);
+    for(const h of [.27,1.25,1.75])hoop(p[0],p[1]+h,p[2],.65,.045,metal,0,false);
+    rod(top,add(top,[0,.31,0]),.63,.31,basalt,6,14);
+    block(p[0],p[2],.65,p[1]-.25,top[1]+.3);
+   }
+   rod(at(-1.3,0,1.37),at(1.3,0,1.37),.16,.16,[.37,.24,.14],8,8);
+  }
+ }
+ seed=before;
 }
 // Match the polygon and taper of the raised terminal, including the rim.
 // The rest of the scene still uses the triangulated floor underneath.
@@ -1172,7 +1337,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
- obstacles.length=0;tufts=null;platform=null;
+ obstacles.length=0;tufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -1280,10 +1445,12 @@ function makeWorld(){
  placeLia();
  spatialUpload();
  if(zone===0){
+  frontierLandmarks();spatialUpload(frontierScenery);
   for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
   grid(150,3,true);
  }
  spatialUpload(ocean);
+ if(zone===0)generateFrontier();
  rebuildShelters();trimGrass();
 }
 
@@ -1315,7 +1482,12 @@ const endings=[
  ['Faróis acesos','Você envia as memórias aos vivos. Na ilha, uma menina constrói o barco que seu avô só chegou a desenhar. Lia aprende a navegar com ela. O Observador enfim adormece.'],
  ['O mar se lembra','Você devolve o coro às criaturas. As antenas se apagam. Na primeira noite sem rede, o oceano inteiro se acende e conduz os barcos perdidos de volta à praia.']
 ];
-const resources=[[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-7,1,0],[8,1,1],[0,-2,0],[-2,-5,0],[8,-6,1]];
+const resources=[[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-7,1,0],[8,1,1],[0,-2,0],[-2,-5,0],[8,-6,1],
+ ...frontierIslands.flatMap(({x,z,r},i)=>Array.from({length:6},(_,j)=>{
+  const a=j*TAU/6+i*.43,d=r*.58;
+  return [x+d*cos(a),z+d*sin(a),j%2];
+ }))
+];
 const spawns=[[0,18],[0,16],[0,16],[0,17]];
 const fresh=()=>({calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:18,yaw:0,pitch:-.1,stage:0,loot:[],fiber:0,alloy:0,cold:0,oxygen:100,hp:100,stamina:100,third:false,builds:[],ending:-1,clock:0});
 function read(key,fallback){
@@ -1523,40 +1695,50 @@ function portGoal(){
  return {area:p.name,task:contract?'Entregue '+contract.cargo:'Chegue ao entreposto',label:'Negociar',id,x:p.x,z:p.z,y,dist,ready:dist<4.6};
 }
 // Surface chart uses the collision terrain, sampled once while the PAC is open.
-let coast='';
-function coastMap(){
- if(coast)return coast;
+const coastTiles=new Map();
+let chartLocal=false;
+function coastMap(cx=0,cz=0,radius=worldRadius,step=4){
+ const key=[cx,cz,radius,step].join(':');
+ if(coastTiles.has(key))return coastTiles.get(key);
  const rows=['','','',''];
- for(let z=-89;z<90;z+=2)for(let x=-89;x<90;x+=2){
-  if(hypot(x,z)>90)continue;
+ for(let z=cz-radius+step/2;z<cz+radius;z+=step)for(let x=cx-radius+step/2;x<cx+radius;x+=step){
+  if(hypot(x,z)>worldRadius||hypot(x-cx,z-cz)>radius)continue;
   const y=floorAt(x,z);
-  if(y>-7)rows[y< -2?0:y<0?1:y<4?2:3]+='M'+(x-1)+' '+(z-1)+'h2v2h-2Z';
+  if(y>-7)rows[y< -2?0:y<0?1:y<4?2:3]+='M'+(x-step/2)+' '+(z-step/2)+'h'+step+'v'+step+'h-'+step+'Z';
  }
- coast=rows.map((d,i)=>'<path fill="'+['#104967','#187484','#547e59','#96ac72'][i]+'" d="'+d+'"/>').join('');
- return coast;
+ const coast=rows.map((d,i)=>'<path fill="'+['#104967','#187484','#547e59','#96ac72'][i]+'" d="'+d+'"/>').join('');
+ if(coastTiles.size>=8)coastTiles.delete(coastTiles.keys().next().value);
+ coastTiles.set(key,coast);return coast;
 }
 function chart(){
  if(state.zone!==0)return;
- const s=state,g=target();
- const dot=(p,color,r)=>'<circle cx="'+p.x+'" cy="'+p.z+'" r="'+r+'" stroke="#05202d" stroke-width=".7" fill="'+color+'"/>';
- let map='<svg id="chart" viewBox="-96 -96 192 192" style="display:block;margin:auto;width:min(100%,48dvh);cursor:crosshair" aria-label="Mapa do arquipélago"><circle r="90" fill="#082e48"/>'+coastMap();
- for(let k=-60;k<=60;k+=20){
-  const v=Math.sqrt(8100-k*k);
-  map+='<path stroke="#c0fff63b" stroke-width=".35" d="M'+k+' '+(-v)+'V'+v+'M'+(-v)+' '+k+'H'+v+'"/>';
+ const s=state,g=target(),radius=chartLocal?90:worldRadius;
+ const cx=chartLocal?Math.round(s.x/20)*20:0,cz=chartLocal?Math.round(s.z/20)*20:0;
+ const pad=radius/15,extent=2*(radius+pad),factor=radius/90;
+ const shown=p=>hypot(p.x-cx,p.z-cz)<radius+2;
+ const dot=(p,color,r)=>shown(p)?'<circle cx="'+p.x+'" cy="'+p.z+'" r="'+(r*factor)+'" stroke="#05202d" stroke-width="'+(.7*factor)+'" fill="'+color+'"/>':'';
+ let map='<svg id="chart" viewBox="'+(cx-radius-pad)+' '+(cz-radius-pad)+' '+extent+' '+extent+'" style="display:block;margin:auto;width:min(100%,48dvh);cursor:crosshair" aria-label="Mapa do arquipélago"><circle cx="'+cx+'" cy="'+cz+'" r="'+radius+'" fill="#082e48"/>'+coastMap(cx,cz,radius,chartLocal?2:4);
+ const spacing=chartLocal?20:60;
+ for(let k=-radius+spacing;k<radius;k+=spacing){
+  const v=sqrt(radius*radius-k*k);
+  map+='<path stroke="#c0fff63b" stroke-width="'+(.35*factor)+'" d="M'+(cx+k)+' '+(cz-v)+'V'+(cz+v)+'M'+(cx-v)+' '+(cz+k)+'H'+(cx+v)+'"/>';
  }
- map+='<text y="-90" text-anchor="middle" fill="white" font-size="6">N</text>';
+ map+='<text x="'+cx+'" y="'+(cz-radius)+'" text-anchor="middle" fill="white" font-size="'+(6*factor)+'">N</text>';
+ for(const o of frontierIslands)if(shown(o))map+='<text x="'+o.x+'" y="'+(o.z+o.r+4)+'" text-anchor="middle" fill="#cbdedb" font-size="'+(chartLocal?4:6)+'">'+o.name+'</text>';
  if(s.free)ports.forEach(p=>map+=dot(p,'#e9fff3',2));
  s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
  map+=dot(g,'#fae56b',2.7);
- if(s.pin)map+='<path stroke="#ff88bc" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
- map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
- panel('PAC • Arquipélago',map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos. Grade de 20 m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
+ if(s.pin&&shown(s.pin))map+='<path stroke="#ff88bc" stroke-width="'+factor+'" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
+ map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+') scale('+factor+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
+ panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
  const el=$('chart');
  el.onclick=e=>{
   const r=el.getBoundingClientRect();
-  const x=Math.round((e.clientX-r.left)*192/r.width-96),z=Math.round((e.clientY-r.top)*192/r.height-96);
-  if(hypot(x,z)<90){s.pin={x,z};save();play()}
+  const size=min(r.width,r.height||r.width);
+  const x=Math.round(cx+(e.clientX-r.left-(r.width-size)/2)*extent/size-extent/2),z=Math.round(cz+(e.clientY-r.top-((r.height||size)-size)/2)*extent/size-extent/2);
+  if(hypot(x,z)<worldRadius&&hypot(x-cx,z-cz)<radius){s.pin={x,z};save();play()}
  };
+ button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
  if(s.pin)button('Remover marca',()=>{delete s.pin;save();chart()});
  button('Continuar',play,true);
  if(s.free)button('Rotas e contratos',logbook);
@@ -1788,7 +1970,7 @@ function target(){
  if(state.stage===1){
   let distance=Infinity;
   resources.forEach(([a,b,type],i)=>{
-   if(state.loot.includes(i)||(type===0?state.fiber>=3:state.alloy>=2))return;
+   if(i>=12||state.loot.includes(i)||(type===0?state.fiber>=3:state.alloy>=2))return;
    let d=hypot(a-state.x,b-state.z);
    if(d<distance){distance=d;id=i;x=a;z=b}
   });
@@ -2529,7 +2711,7 @@ function locateSite(){
  let low=Infinity,high=-Infinity,reason='';
  for(const u of [-w,0,w])for(const v of [-l,0,l]){
   const p=sitePoint(b,u,v),h=floorAt(...p);
-  if(hypot(...p)>=89.8)reason='Fora do arquipélago';
+  if(hypot(...p)>=worldRadius-.2)reason='Fora do arquipélago';
   low=min(low,h);high=max(high,h);
  }
  if(land&&low<.15)reason='Procure terra firme';
@@ -3194,7 +3376,7 @@ function landingPoint(boat){
   const a=yaw+(side?side*PI/2:PI);
   const x=boat.x+sin(a)*distance,z=boat.z-cos(a)*distance;
   const level=floorAt(x,z);
-  if(hypot(x,z)>=89.8||level>1.2)continue;
+  if(hypot(x,z)>=worldRadius-.2||level>1.2)continue;
   const [safeX,safeZ]=resolveObstacles(x,z,false);
   if(hypot(x-safeX,z-safeZ)>.01)continue;
   if(state.builds.some(b=>b!==boat&&b.kind==='Jangada'&&overlapHull(x,z,0,.27,.27,b)>0))continue;
@@ -3786,7 +3968,7 @@ function update(dt){
   motion.vx*=ratio;motion.vz*=ratio;motion.vertical*=ratio;
  }else motion.flowX=motion.flowZ=0;
  let x=state.x+(motion.vx+motion.flowX)*dt,z=state.z+(motion.vz+motion.flowZ)*dt;
- const allowed=[hypot(x,z)<90,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
+ const allowed=[hypot(x,z)<worldRadius,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
  [x,z]=resolveObstacles(x,z,true,dt);
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
@@ -5694,7 +5876,7 @@ function salvageCell(base,size,spin,held=false){
 }
 // Only rebuild the static batch when a pickup appears, disappears or
 // changes height. Wind animation stays on the GPU. IDs remain save indices.
-const deposits=buffer(),depositHeights=[],depositWalls=[];
+const deposits=buffer(),frontierDeposits=buffer(),depositHeights=[],depositWalls=[];
 function fiberBarrier(x,z){
  let wall=null;
  for(const {b,c,s} of cabins){
@@ -5708,12 +5890,16 @@ function fiberBarrier(x,z){
  return wall;
 }
 function updateDeposits(reseat=false){
- if(state.zone!==0){deposits.count=0;deposits.mask=null;return}
- let mask=0;
- for(const i of state.loot)if(i>=0&&i<resources.length)mask|=1<<i;
- let dirty=mask!==deposits.mask;
- if(reseat||deposits.mask==null){
-  for(let i=0;i<resources.length;i++){
+ updateDepositBatch(deposits,0,12,reseat);
+ updateDepositBatch(frontierDeposits,12,resources.length,reseat);
+}
+function updateDepositBatch(batch,start,end,reseat){
+ if(state.zone!==0){batch.count=0;batch.mask=null;return}
+ const taken=new Set(state.loot.filter(i=>Number.isInteger(i)&&i>=start&&i<end));
+ const mask=[...taken].sort((a,b)=>a-b).join(',');
+ let dirty=mask!==batch.mask;
+ if(reseat||batch.mask==null){
+  for(let i=start;i<end;i++){
    const [x,z,type]=resources[i],h=supportAt(x,z);
    const wall=type?null:fiberBarrier(x,z),old=depositWalls[i];
    if(h!==depositHeights[i]||wall?.gap!==old?.gap||wall?.x!==old?.x||wall?.z!==old?.z)dirty=true;
@@ -5722,13 +5908,13 @@ function updateDeposits(reseat=false){
   }
  }
  if(!dirty)return;
- for(let i=0;i<resources.length;i++){
-  if(mask&(1<<i))continue;
+ for(let i=start;i<end;i++){
+  if(taken.has(i))continue;
   const [x,z,type]=resources[i],base=[x,depositHeights[i],z];
   if(type)salvageCell(base,1,i*2.4);
   else fiberWhorl(base,1+.08*sin(i*4),i*2.4,false,depositWalls[i]);
  }
- spatialUpload(deposits);deposits.mask=mask;
+ spatialUpload(batch);batch.mask=mask;
 }
 // Evaluate paths directly at the saved simulation time. No per-fish
 // position array or catch-up steps are needed when the camera returns.
@@ -6062,14 +6248,17 @@ function frame(now){
   }
   nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
  }
+ streamFrontier();
  updateDeposits();
- draw(scenery,planes);
+ draw(scenery,planes);drawFrontier(planes);
+ if(frontierScenery.count)draw(frontierScenery,planes);
  if(deposits.count)draw(deposits,planes);
+ if(frontierDeposits.count)draw(frontierDeposits,planes);
  if(grass.count)draw(grass,planes);
  if(shelters.count)draw(shelters,planes);
  if(lia?.distant)draw(liaBatch);
  draw(moving);
- if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);gl.disable(gl.BLEND)}
+ if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);draw(frontierSea,planes);gl.disable(gl.BLEND)}
  drawBreath(planes);
  if(storm>.04&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
