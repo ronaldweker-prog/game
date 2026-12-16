@@ -129,5 +129,57 @@ for(const part of ['horta','cozinha']){
 }
 const fitted=read('renascer.coral1').builds[0];
 assert.ok(fitted.bed&&fitted.kitchen&&fitted.foundation);
+state.fiber=1;inventory();buttonFor('Instalar purificador').onclick();play();
+const shelter=state.builds[0];
+shelter.purifier.clean=2;shelter.bed.growth=90;rebuildShelters();
+function aimAt(part,u,v){
+ stand(u,v);
+ const item=stations.filter(q=>q.part===part)[part==='bed'?2:0];
+ const [x,y,z]=sub(item.point,[state.x,state.y,state.z]);
+ state.yaw=atan2(x,-z);state.pitch=atan2(y,hypot(x,z));update(.05);hud();
+ assert.equal(stationTarget()?.part,part);
+ assert.equal($('act').hidden,false);
+ assert.ok($('act').textContent.endsWith(item.label));
+ return item;
+}
+function checkHands(){
+ cursor=0;firstPersonHands();
+ assert.ok(cursor>0&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
+}
+const plot=.67*shelter.bed.side;
+aimAt('bed',plot,.02);$('act').onclick();update(.17);
+assert.ok(motion.task&&!motion.task.done);state.yaw+=PI;update(.05);
+assert.equal(motion.task,null);assert.equal(state.fruit||0,0);assert.equal(shelter.bed.growth,90);
+state.collector=true;
+aimAt('bed',plot,.02);$('act').onclick();update(.22);checkHands();
+assert.equal(motion.task.side,-1);
+rebuildShelters();interact();update(.17);
+assert.ok(motion.task.done);checkHands();update(.7);
+assert.equal(state.fruit,2);assert.equal(state.fiber,1);
+assert.equal(shelter.bed.growth,0);assert.equal(stationTarget(),null);
+state.collector=false;
+kitchenPanel(shelter);buttonFor('Preparar ração').onclick();
+assert.equal(state.fruit,0);assert.equal(cookingStatus(shelter.kitchen),'Preparando');
+assert.ok(!stations.some(i=>i.part==='kitchen'));
+state.calendar=shelter.kitchen.readyAt;rebuildShelters();
+const tray=aimAt('kitchen',.72*shelter.kitchen.side,.415);
+window.onkeydown({code:'KeyE'});update(.25);checkHands();
+assert.equal(state.rations||0,0);
+// A different obstacle appearing between eye and tray still blocks pickup.
+const barrier=mix(camera().eye,tray.point,.79);
+block(barrier[0],barrier[2],.025,barrier[1]-.1,barrier[1]+.1,false);
+update(.15);assert.equal(motion.task,null);assert.equal(stationTarget(),null);
+obstacles.pop();window.onkeydown({code:'KeyE'});update(.4);checkHands();
+assert.ok(motion.task.done);assert.equal(cookingStatus(shelter.kitchen),'Livre');
+update(.7);assert.equal(state.rations,1);
+aimAt('purifier',.25,-.48);interact();update(.51);checkHands();
+assert.equal(shelter.purifier.clean,2);inventory();assert.equal(motion.task,null);play();
+aimAt('purifier',.25,-.48);interact();update(.75);assert.equal(state.flasks||0,0);
+update(.1);interact();update(.6);assert.equal(state.flasks,1);
+state=read('renascer.coral1');makeWorld();
+assert.equal(state.flasks,1);assert.equal(state.builds[0].purifier.clean,1);
+assert.equal(state.rations,1);assert.equal(state.builds[0].bed.growth,0);
+assert.ok(!stations.some(i=>i.part!=='purifier'));
+assert.ok(!('task' in state));aimAt('purifier',.25,-.48);
 `,ctx);
-console.log('Abrigo, escadas, câmera, controles, áudio e persistência OK');
+console.log('Abrigo, escadas, bancadas, câmera, controles, áudio e persistência OK');

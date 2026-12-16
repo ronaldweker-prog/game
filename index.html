@@ -432,8 +432,8 @@ function hoop(x,y,z,r,thickness,color,mat=0,vertical=true){
 }
 // Compact physical proxies shared by the player and the camera boom.
 const obstacles=[];
-function block(x,z,radius,low,high,solid=true){
- obstacles.push({x,z,radius,low,high,solid});
+function block(x,z,radius,low,high,solid=true,bench=null){
+ obstacles.push({x,z,radius,low,high,solid,bench});
 }
 function resolveObstacles(x,z,slide=true){
  const head=state.y+.12-motion.crouch*.395;
@@ -818,6 +818,7 @@ function release(){
  $('nub').style.transform='';$('stick').style.left='';$('stick').style.top='';
 }
 function screen(next){
+ if(next!=='game')motion.task=null;
  studio=null;
  if(next!=='game')draft=null;
  mode=next;release();
@@ -1262,8 +1263,10 @@ function interact(){
  if(mode!=='game')return;
  if(draft)return finishSite(true);
  let goal=target();
- if(motion.transfer)return;
+ if(motion.transfer||motion.task)return;
  if(!goal.ready){
+  const direct=stationTarget();
+  if(direct)return beginTask(direct);
   const tap=facingPurifier();
   if(tap)return waterPanel(tap);
   const home=facingGarden();
@@ -1338,7 +1341,7 @@ function moduleSupports(home,part){
  const b=localBed(home,part.side);
  for(const v of [-.9,-.45,0,.45,.9]){
   const [x,z]=sitePoint(b,0,v),y=floorAt(x,z);
-  block(x,z,.3,y-.15,y+1.86);
+  block(x,z,.3,y-.15,y+1.86,true,part);
  }
 }
 function bedStage(g){
@@ -1378,6 +1381,138 @@ function waterTick(p){
  p.tick=now;
  return old!==p.clean||status!==p.source;
 }
+// Interaction anchors come from the same pass that builds the shelter. A
+// crop or water tick may rebuild them while a hand is already in motion.
+const stations=[];
+function station(home,part,point,label){
+ stations.push({home,part,point,label});
+}
+function stationReady({home,part}){
+ if(part==='bed')return home.bed?.growth>=90;
+ if(part==='purifier')return home.purifier?.clean>0;
+ return !!home.kitchen&&cookingStatus(home.kitchen)==='Pronta';
+}
+function stationView(cam,point){
+ const d=sub(point,cam.eye);
+ return [cam.right,cam.up,cam.forward].map(v=>v[0]*d[0]+v[1]*d[1]+v[2]*d[2]);
+}
+function stationTarget(){
+ if(!stations.length||state.zone!==0||state.third||state.sailing||motion.transfer||swimming||draft||
+    motion.meal||motion.reach||motion.air>.18||motion.task)return null;
+ let best=null,score=Infinity;
+ const cam=camera();
+ for(const item of stations){
+  const {home,part,point}=item;
+  if(!underRoof(home)||!stationReady(item))continue;
+  const [x,y,z]=stationView(cam,point);
+  if(z<.16||z>.97||hypot(x,y)>.42*z)continue;
+  const side=state.collector?-1:x<-.05?-1:1;
+  const reach=stationReach(point,side);
+  if(reach>.755)continue;
+  const cost=hypot(x,y)/z+.15*reach;
+  if(cost>=score)continue;
+  // The broad collision volume of the selected bench extends above its tray.
+  if(cameraLimit(cam.eye,sub(point,cam.eye),home[part])<.99)continue;
+  best={...item,side};score=cost;
+ }
+ return best;
+}
+function stationReach(point,side){
+ const a=state.yaw;
+ return hypot(point[0]-state.x-side*.204*cos(a),point[2]-state.z-side*.204*sin(a),
+              point[1]-state.y+.27+.395*motion.crouch);
+}
+function beginTask(item){
+ const fill=item.part==='purifier';
+ motion.task={...item,time:0,contact:fill ? .81 : .37,done:false,source:item.home[item.part]};
+ motion.hold=null;motion.grasp=0;nextAnimation=0;hud();
+}
+function claimStation(home,part){
+ if(!waterAccess(home)||!stationReady({home,part}))return false;
+ if(part==='bed'){
+  state.fruit=(state.fruit||0)+2;state.fiber++;
+  home.bed.growth=0;home.bed.tick=floor(state.calendar);
+ }else if(part==='kitchen'){
+  delete home.kitchen.readyAt;state.rations=(state.rations||0)+1;
+ }else{
+  home.purifier.clean--;state.flasks=(state.flasks||0)+1;
+ }
+ save();rebuildShelters();return true;
+}
+function advanceTask(dt,grounded){
+ const job=motion.task;
+ if(!job)return;
+ job.time+=dt;
+ const {point,side,home,part}=job;
+ if(!job.done){
+  const cam=camera(),[x,y,z]=stationView(cam,point);
+  if(!grounded||!waterAccess(home)||home[part]!==job.source||!stationReady(job)||
+     stationReach(point,side)>.795||z<.1||hypot(x,y)>z*.79||draft||
+     cameraLimit(cam.eye,sub(point,cam.eye),job.source)<.99){
+   motion.task=null;nextAnimation=0;toast('Ação interrompida');return;
+  }
+  if(job.time>=job.contact){
+   if(!claimStation(home,part)){motion.task=null;return}
+   job.done=true;
+   toast(part==='bed'?'Colheita • 2 frutos e 1 fibra':part==='kitchen'?'Ração guardada':'Cantil cheio');
+   chime(part==='purifier'?690:510,.16,.03);
+   nextAnimation=0;
+  }
+ }
+ if(job.time>job.contact+.59){motion.task=null;nextAnimation=0}
+}
+function smoothPart(v){
+ const p=clamp(v,0,1);
+ return p*p*(3-2*p);
+}
+function handheldItem(part,center,up,side){
+ const at=h=>add(center,mul(up,h));
+ if(part==='bed'){
+  oval(center,[.065,.075,.063],[.98,.26,.06],0,12);
+  rod(at(.06),add(at(.09),[side*.009,0,0]),.006,.004,wood,6,6);
+  oval(add(at(.082),[side*.019,0,0]),[.024,.008,.014],[.18,.5,.11],3,6);
+ }else if(part==='kitchen'){
+  rod(at(-.078),at(.078),.045,.044,metal,8,10);
+  for(const h of [-.082,.065])rod(at(h),at(h+.018),.047,.047,ceramic,8,10);
+  rod(at(-.014),at(.014),.047,.047,amber,4,10);
+ }else{
+  rod(at(-.096),at(.079),.041,.041,metal,0,14);
+  rod(at(.079),at(.105),.041,.018,ceramic,8,14);
+  rod(at(.105),at(.135),.018,.014,rubber,8,10);
+  for(const h of [-.083,.058])rod(at(h),at(h+.011),.042,.042,aqua,4,14);
+ }
+}
+function useStationHand(cam,wrist,direction,job){
+ const {part,point,time,side,contact}=job;
+ const water=part==='purifier';
+ const approach=smoothPart(time/.34),away=smoothPart((time-contact)/.39);
+ const weight=approach*(1-away);
+ const anchor=stationView(cam,point);
+ const carry=[side*.152,-.152,.37];
+ const center=mix(carry,anchor,weight);
+ center[1]+=.052*sin(PI*weight)-.41*smoothPart((time-contact-.34)/.25);
+ const hand=add(center,[side*.061,.022,-.088]);
+ const enter=smoothPart(time/.14)*(1-smoothPart((time-contact-.46)/.13));
+ wrist.splice(0,3,...mix(wrist,hand,enter));
+ const axis=mix(direction,[-side*.35,.065,1],enter);
+ const worldUp=[cam.right[1],cam.up[1],cam.forward[1]];
+ if(water||job.done){
+  if(water&&time<.14)center[1]-=.41*(1-enter);
+  handheldItem(part,center,unit(mix([0,1,0],worldUp,weight)),side);
+ }
+ if(water&&time>.34&&time<contact){
+  const flow=smoothPart((time-.34)/.055)*smoothPart((contact-time)/.045);
+  const mouth=add(anchor,mul(worldUp,.125));
+  const spout=add(anchor,mul(worldUp,.243));
+  rod(spout,mouth,.006*flow,.008*flow,[.27,.82,.96],4,7);
+  for(let i=0;i<4;i++){
+   const p=add(mouth,[.014*sin(i*13+time*31),.021*abs(sin(i+time*19)),.01*cos(i+time*31)]);
+   oval(p,[.002,.003,.002],aqua,4,4);
+  }
+ }
+ const close=water?1:smoothPart((time-.23)/.14);
+ return [axis,[1,0,0],.24+.91*close*enter];
+}
 function facingPurifier(){
  if(state.zone!==0||state.sailing||motion.transfer)return null;
  for(const b of state.builds){
@@ -1414,7 +1549,7 @@ function waterPanel(home){
  const valid=()=>waterAccess(home)&&home.purifier===p;
  button('Encher cantil • 1 porção',()=>{
   if(!valid()||p.clean<1)return;
-  p.clean--;state.flasks=(state.flasks||0)+1;save();rebuildShelters();waterPanel(home);
+  if(claimStation(home,'purifier'))waterPanel(home);
  },true).disabled=p.clean<1;
  button('Adicionar água do mar ('+(state.brine||0)+')',()=>{
   if(!valid()||!(state.brine>0)||p.salt>=4)return;
@@ -1456,6 +1591,16 @@ function drawPurifier(home,eave){
  }
  tube(at(1.44,base+.06,-1.83),at(1.44,base+.06,-1.61),.027,metal);
  tube(at(1.44,base+.09,-1.61),at(1.44,base-.02,-1.61),.028,p.source?amber:ceramic,p.source?4:0);
+ // Bring a second outlet inside the staircase, reachable from the landing.
+ const level=supportAt(...sitePoint(home,.78,-1.03));
+ const outlet=at(.63,level+1.15,-.878);
+ tube(at(1.44,base+.59,-1.88),at(.793,level+1.56,-1.12),.027,metal);
+ tube(at(.793,level+1.56,-1.12),at(.793,level+.91,-1.12),.034,metal);
+ if(!home.foundation)tube(at(.793,level+.91,-1.12),at(.793,level-.13,-1.12),.039,metal);
+ tube(at(.793,level+1.43,-1.12),at(.63,level+1.43,-.878),.037,ceramic);
+ tube(at(.63,level+1.46,-.878),at(.63,level+1.393,-.878),.025,rubber);
+ tube(at(.63,level+1.413,-.878),at(.63,level+1.403,-.878),.026,p.clean?aqua:amber,4);
+ station(home,'purifier',outlet,'Encher');
 }
 
 function tendAll(previous=floor(state.calendar)-1){
@@ -1483,10 +1628,8 @@ function gardenPanel(home){
  const ready=g.growth>=90;
  panel('Horta de chuva','<p>Reservatório · '+Math.round(g.water/60*100)+'%<br>Cultivo · '+floor(g.growth/90*100)+'%</p><p>'+(ready?'Frutos maduros. Colha para iniciar outro ciclo.':g.water>0?'A calha recolhe chuva e irriga as raízes.':'Cultivo pausado até a próxima chuva.')+'</p>');
  if(ready)button('Colher 2 frutos e 1 fibra',()=>{
-  if(g.growth<90||!underRoof(home)||state.zone!==0)return;
-  state.fruit=(state.fruit||0)+2;state.fiber++;
-  g.growth=0;g.tick=floor(state.calendar);
-  rebuildShelters();save();play();toast('Colheita guardada na mochila');
+  if(home.bed!==g||!claimStation(home,'bed'))return;
+  play();toast('Colheita guardada na mochila');
  },true);
  button('Voltar',inventory);
 }
@@ -1519,8 +1662,7 @@ function kitchenPanel(home){
  },true).disabled=!(state.fruit>=2);
  if(status==='Pronta')button('Recolher ração',()=>{
   if(!accessible()||cookingStatus(k)!=='Pronta')return;
-  delete k.readyAt;state.rations=(state.rations||0)+1;
-  save();rebuildShelters();play();toast('Ração guardada na mochila');
+  if(claimStation(home,'kitchen')){play();toast('Ração guardada na mochila')}
  },true);
  button('Voltar à mochila',inventory);
 }
@@ -1553,6 +1695,13 @@ function drawKitchen(home){
  }
  quad(at(-.27,y,-1.05),at(-.27,y,1.05),at(.27,y,1.05),at(.27,y,-1.05),metal,0,[0,1,0]);
  const lamp=status==='Pronta'?aqua:status==='Livre'?rubber:amber;
+ const tray=at(-.187,y+.128,.415);
+ link(at(-.187,y,.415),at(-.187,y+.04,.415),.078,rubber);
+ link(at(-.187,y+.032,.415),at(-.187,y+.046,.415),.073,lamp,4);
+ if(status==='Pronta'){
+  handheldItem('kitchen',tray,[0,1,0],1);
+  station(home,'kitchen',tray,'Pegar ração');
+ }
  link(at(-.314,y-.023,-.19),at(-.314,y-.023,.19),.018,lamp,4);
  link(at(0,y,0),at(0,y+.054,0),.229,rubber);
  link(at(0,y+.055,0),at(0,y+.073,0),.209,lamp,4);
@@ -1606,7 +1755,10 @@ function drawGarden(home,eave){
     quad(at(0,y,v),edge,tip,mid,[.12+.16*f,.37+.24*f,.14],3,[0,1,0]);
    }
   }
-  if(stage===4)for(const sign of [-1,1])oval(at(sign*.063,top+h-.068,v),[.065,.085,.059],[.98,.26,.06],0,8);
+  if(stage===4){
+   for(const sign of [-1,1])oval(at(sign*.063,top+h-.068,v),[.065,.085,.059],[.98,.26,.06],0,8);
+   station(home,'bed',at(-s*.063,top+h-.068,v),'Colher');
+  }
  }
 }
 
@@ -1649,7 +1801,7 @@ function finishSite(confirm){
    state.fiber--;state.alloy--;
    if(b.kind==='Horta')draft.home.bed={side:b.side,water:0,growth:0,tick:floor(state.calendar)};
    else draft.home.kitchen={side:b.side};
-   moduleSupports(draft.home,b);rebuildShelters();
+   moduleSupports(draft.home,b.kind==='Horta'?draft.home.bed:draft.home.kitchen);rebuildShelters();
   }else{
    state.fiber-=2;state.alloy--;state.builds.push(b);
   }
@@ -1804,7 +1956,7 @@ function registerRails(home){
 function railContact(dt,grounded){
  const m=motion;
  let next=null;
- if(grounded&&state.zone===0&&m.crouch<.48&&!m.transfer&&!draft){
+ if(grounded&&!m.task&&state.zone===0&&m.crouch<.48&&!m.transfer&&!draft){
   for(const {b,c,s,rails} of cabins){
    if(!rails)continue;
    const dx=state.x-b.x,dz=state.z-b.z;
@@ -1922,7 +2074,7 @@ function registerPosts(b){
 }
 // Rebuild only when placing a shelter or loading a zone, never in the actor loop.
 function rebuildShelters(){
- cabins.length=0;
+ cabins.length=0;stations.length=0;
  if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo'){
   const layout=planCabin(b);
   if(b.foundation)layout.rails=stairRails(layout);
@@ -2307,7 +2459,7 @@ const pulse=()=>((state.clock%6)/6)*32;
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{stepOffset:0,stairs:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{task:null,stepOffset:0,stairs:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -2452,6 +2604,7 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
  const effort=swimming?clamp(hypot(speed,m.vertical)/3.45,0,1):0;
  m.effort=approach(m.effort,effort,5,dt);
  stepContacts(dx,dz,speed,dt,stepping);
+ advanceTask(dt,stepping);
  railContact(dt,stepping);
  if(swimming)m.stroke=(m.stroke+dt*(1.25+4.55*m.effort))%TAU;
  if(distance>.0001){
@@ -2582,12 +2735,13 @@ function hud(){
  const boat=nearRaft();
  const aboard=state.sailing;
  $('jump').hidden=aboard;
+ const direct=!g.ready&&stationTarget();
  const tap=!g.ready&&facingPurifier();
  const garden=!g.ready&&!tap&&facingGarden();
  const kitchen=!g.ready&&!tap&&!garden&&facingGarden('kitchen');
  const id=!g.ready&&!tap&&!garden&&!boat&&!kitchen?nearbyMaterial():-1;
- $('act').hidden=!!motion.transfer||(!g.ready&&!tap&&!boat&&!garden&&!kitchen&&id<0);
- $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
+ $('act').hidden=!!motion.transfer||!!motion.task||(!direct&&!g.ready&&!tap&&!boat&&!garden&&!kitchen&&id<0);
+ $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -3346,11 +3500,7 @@ function mealProp(wrist,meal,inward=0){
  const at=(x,y,z)=>add(center,[x,y,z]);
  if(meal.packed==='water'){
   const axis=unit([-.08*lift,1,-1.45*lift]);
-  const point=d=>add(at(0,0,0),mul(axis,d));
-  rod(point(-.096),point(.079),.041,.041,metal,0,14);
-  rod(point(.079),point(.105),.041,.018,ceramic,8,14);
-  rod(point(.105),point(.135),.018,.014,rubber,8,10);
-  for(const y of [-.083,.058])rod(point(y),point(y+.011),.042,.042,aqua,4,14);
+  handheldItem('purifier',center,axis,1);
  }else if(meal.packed){
   rod(at(0,-.063,0),at(0,.073*portion,0),.033,.035,metal,8,8);
   rod(at(0,.073*portion,0),at(0,.141*portion,0),.031,.028,[.86,.46,.16],6,8);
@@ -3377,16 +3527,18 @@ function firstPersonHands(){
   wrist[0]+=(m.lagX+m.drift-side*.038*m.run)*free;
   wrist[1]+=(m.lagY-.48*m.land-.012*clamp(velocity,-3,3)+.038*m.air)*free;
   wrist[2]+=(m.drag-.044*m.run+.036*m.air)*free;
+  const working=m.task?.side===side;
   const eating=side>0&&m.meal&&!swimming;
   if(eating)mealPose(wrist,m.meal);
-  else if(side>0)gatherPose(wrist,cam,reach);
+  else if(side>0&&!working)gatherPose(wrist,cam,reach);
   const rest=(.42+.32*m.run)*(1-m.dive)+.09;
   const curl=side>0&&m.pickup?pickupCurl(rest,reach):rest*(1-reach)+.09*reach;
   const gripping=side>0&&state.zone===0&&state.collector&&!swimming;
   const sweep=m.dive*(.12+.33*m.effort);
   let direction=[side*(-.18+sweep*cos(stroke)),.08+.27*reach-sweep*sin(stroke),1];
   let across=[1,0,0],bend=eating?1.08:gripping?1.3:curl;
-  if(m.hold?.side===side&&!(side>0&&(gripping||m.meal||m.reach))){
+  if(working)[direction,across,bend]=useStationHand(cam,wrist,direction,m.task);
+  else if(m.hold?.side===side&&!(side>0&&(gripping||m.meal||m.reach))){
    [direction,across,bend]=restOnRail(cam,wrist,direction,curl);
   }
   const axis=unit(sub(wrist,sleeve));
@@ -3456,11 +3608,12 @@ function actors(){
  upload(moving);
 }
 // Shorten the boom at the first intersection with a cylinder or the terrain.
-function cameraLimit(origin,delta){
+function cameraLimit(origin,delta,bench=null){
  const [x,y,z]=origin,[dx,dy,dz]=delta;
  const horizontal=dx*dx+dz*dz;
  let limit=1;
  for(const o of obstacles){
+  if(bench&&o.bench===bench)continue;
   const ax=x-o.x,az=z-o.z,r=o.radius+.14;
   if(abs(ax)>abs(dx)+r||abs(az)>abs(dz)+r)continue;
   const b=ax*dx+az*dz,c=ax*ax+az*az-r*r;

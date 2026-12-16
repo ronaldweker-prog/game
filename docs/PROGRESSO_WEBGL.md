@@ -105,6 +105,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Dois corrimãos por escada, com colisão e marcação luminosa. Uma mão livre se apoia automaticamente ao passar perto da lateral olhando ao longo da escada. Ao virar ou saltar, solta o apoio. O coletor, a refeição e a coleta têm prioridade na mão direita.
 - Verificados os oito casos de entrada, sentido e mão, a colisão lateral, a liberação e a continuidade ao atualizar a malha do abrigo. A instalação recusa posições sobre o corrimão sem gastar material. Conferidos enquadramentos em OpenGL ES. Falta validar contato quadro a quadro em aparelho real e com ângulos extremos.
 
+### Trabalho manual no abrigo
+
+- Em primeira pessoa, mirar de perto e usar E ou o botão de ação permite colher frutos, retirar a ração da bandeja e encher o cantil na torneira interna. A mão esquerda trabalha quando o coletor ocupa a direita. Os menus do PAC continuam disponíveis. O inventário só muda no contato ou ao concluir o enchimento.
+- `node tests/abrigo.cjs` verifica as três ações, interrupção por giro, obstáculo e menu, duplo comando, reconstrução da horta durante o gesto e recarga do save. Passaram também as simulações locais de campanha, frota, provisões, braços e personalização. Conferidas cenas em OpenGL ES por software. Ainda falta avaliar a precisão dos dedos e o desempenho em aparelhos reais.
+
 ## Próximas lacunas
 
-Priorizar contato manual com as bancadas, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar personagens de outros biomas, colisões nas bordas das construções, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
