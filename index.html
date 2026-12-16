@@ -576,14 +576,25 @@ function height(x,z){
  return y;
 }
 // Interpolate over the same diagonal as the visible triangles (not bilinear).
+// Adjacent sole probes usually share the same three terrain vertices.
+// Cache only static heights. Structures, decks and terminal rims remain live.
+const corners=Array.from({length:64},()=>({zone:-1}));
+function terrainCorner(ix,iz,step){
+ const cell=corners[(ix&7)*8+(iz&7)];
+ if(cell.x!==ix||cell.z!==iz||cell.zone!==state.zone){
+  cell.x=ix;cell.z=iz;cell.zone=state.zone;
+  cell.y=height(ix*step,iz*step);
+ }
+ return cell.y;
+}
 function floorAt(x,z){
  if(state.zone===2)return .04;
  const step=state.zone===1?1:1.5;
- const x0=floor(x/step)*step,z0=floor(z/step)*step;
- const u=(x-x0)/step,v=(z-z0)/step;
- const low=height(x0,z0),high=height(x0+step,z0+step);
- if(u>v)return low*(1-u)+high*v+height(x0+step,z0)*(u-v);
- return low*(1-v)+high*u+height(x0,z0+step)*(v-u);
+ const i=floor(x/step),j=floor(z/step);
+ const u=(x-i*step)/step,v=(z-j*step)/step;
+ const low=terrainCorner(i,j,step),high=terrainCorner(i+1,j+1,step);
+ if(u>v)return low*(1-u)+high*v+terrainCorner(i+1,j,step)*(u-v);
+ return low*(1-v)+high*u+terrainCorner(i,j+1,step)*(v-u);
 }
 function grid(size,step,sea=false){
  let prev=[];
@@ -3478,13 +3489,33 @@ function suit(sealed,close=false,look=state.look||basicLook){
  return headStart;
 }
 // Sample heel and toe in world space, then rotate the boot around its ankle.
-function solePitch(x,z,yaw,weight){
- if(weight<=.001)return 0;
- const dx=sin(yaw),dz=-cos(yaw);
- if(deckAt(x,z)>-Infinity)return 0;
- const heel=supportAt(x-.102*dx,z-.102*dz);
- const toe=supportAt(x+.186*dx,z+.186*dz);
- return clamp(atan2(toe-heel,.288),-.48,.48)*weight;
+// Project the outsole onto the same triangles used by the world. When
+// the ankle reaches its angular limit, let the uphill edge bear the load.
+// A raised foot only receives the correction its swing has not cleared.
+function solePose(x,z,yaw,weight,side,lift,level=false){
+ if(level||deckAt(x,z)>-Infinity)return {slope:0,roll:0,offset:.103};
+ let slope=0,roll=0;
+ if(weight>.001){
+  const a=sin(yaw),b=cos(yaw);
+  const heel=supportAt(x-.091*a,z+.091*b),toe=supportAt(x+.162*a,z-.162*b);
+  const left=supportAt(x-.061*b,z-.061*a),right=supportAt(x+.061*b,z+.061*a);
+  slope=clamp(atan2(toe-heel,.253),-.48,.48)*weight;
+  roll=clamp(atan2((right-left)*cos(slope),.122),-.34,.34)*weight;
+ }
+ const m=bootFrame(slope,roll,yaw),center=supportAt(x,z);
+ let offset=.103/m[4];
+ for(const [fore,width,y,,inset] of bootSections){
+  for(let i=-2;i<=2;i++){
+   const edge=abs(i)===2;
+   const lateral=i?Math.sign(i)*width*(edge?1:.81)-side*inset:0;
+   const h=edge?y+.012:y;
+   const px=x+m[0]*lateral+m[3]*h+m[6]*fore;
+   const pz=z-m[2]*lateral-m[5]*h-m[8]*fore;
+   const rise=supportAt(px,pz)-center;
+   offset=max(offset,rise-m[1]*lateral-m[4]*h-m[7]*fore+.001-lift);
+  }
+ }
+ return {slope,roll,offset};
 }
 function tiltMesh(start,pivot,pitch){
  if(abs(pitch)<.001)return;
@@ -3543,7 +3574,93 @@ function trouser(hip,knee,side,trim){
   previous=row;
  }
 }
-function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0){
+// Each cross section runs from the sole to the instep. The ball is
+// offset toward the big toe and the outer edge sweeps back at the tip.
+// [distance forward, half width, bottom, top, medial offset]
+const bootSections=[
+ [-.106,.033,-.086,.005,0],[-.094,.052,-.102,.029,0],
+ [-.052,.061,-.102,.063,0],[0,.062,-.102,.074,0],
+ [.04,.058,-.102,.054,.003],[.055,.058,-.102,.038,.004],
+ [.072,.061,-.102,.022,.004],[.086,.066,-.102,.012,.004],
+ [.101,.068,-.102,.006,.004],[.115,.069,-.102,.002,.003],
+ [.14,.066,-.102,-.001,.004],[.168,.055,-.099,-.007,.009],
+ [.187,.038,-.091,-.018,.016],[.197,.021,-.078,-.032,.02]
+];
+const bootCache=[null,null,null,null];
+function buildBoot(side,trim,close){
+ const start=cursor;
+ let last;
+ for(let j=0;j<bootSections.length;j++){
+  const [z,w,y,h,inset]=bootSections[j],x=-side*inset;
+  const ring=[
+   [0,y,z],[x+.81*w,y,z],[x+w,y+.012,z],[x+w,y+.026,z],
+   [x+.94*w,h-(h-y)*.29,z],[x+.67*w,h-.009,z],[x,h,z],
+   [x-.67*w,h-.009,z],[x-.94*w,h-(h-y)*.29,z],
+   [x-w,y+.026,z],[x-w,y+.012,z],[x-.81*w,y,z]
+  ];
+  if(last){
+   for(let k=0;k<12;k++){
+    const n=(k+1)%12;
+    const tread=k<2||k>=10,welt=k===2||k===9;
+    const strap=(j===5||j===7||j===9);
+    let color=tread?rubber:welt?metal:j>=11||j<=2?metal:neoprene;
+    if(close&&!tread){
+     if(welt&&(j===2||j===11))color=trim;
+     if(!welt&&strap)color=k===4||k===7?ceramic:rubber;
+     if(j===12&&(k===5||k===6))color=trim;
+    }
+    quad(last[k],last[n],ring[n],ring[k],color,8);
+   }
+  }
+  if(!j||j===bootSections.length-1){
+   const p=[x,(h+y)*.5,z];
+   for(let k=0;k<12;k++){
+    const a=ring[k],b=ring[(k+1)%12];
+    tri(p,j?a:b,j?b:a,rubber,8);
+   }
+  }
+  last=ring;
+ }
+ rod([0,.03,0],[0,.086,0],.066,.063,rubber,8,10);
+ if(close){
+  rod([0,.063,0],[0,.073,0],.067,.067,trim,8,10,false);
+  for(const j of [5,7,9]){
+   const [z,w,y,h,inset]=bootSections[j],x=-side*inset;
+   const a=[x-w*.7,h-.004,z],b=[x,h+.007,z],c=[x+w*.7,h-.004,z];
+   rod(a,b,.006,.006,metal,8,5,false);
+   rod(b,c,.006,.006,metal,8,5,false);
+  }
+ }
+ const mesh=vertices.slice(start,cursor);
+ cursor=start;
+ return {trim,mesh};
+}
+// Columns of the orthonormal boot frame. Rotate the sole about the
+// long axis first, then pitch it, then turn the toe relative to the hip.
+function bootFrame(pitch,roll,turn){
+ const c=cos(pitch),s=sin(pitch),r=cos(roll),q=sin(roll),u=cos(turn),v=sin(turn);
+ return [r*u-q*s*v,q*c,-r*v-q*s*u,
+         -q*u-r*s*v,r*c,q*v-r*s*u,
+         c*v,s,c*u];
+}
+function drawBoot(ankle,side,trim,close,pitch,roll,turn){
+ const id=(close?2:0)+(side>0?1:0);
+ if(bootCache[id]?.trim!==trim)bootCache[id]=buildBoot(side,trim,close);
+ const mesh=bootCache[id].mesh,m=bootFrame(pitch,roll,turn);
+ if(cursor+mesh.length>vertices.length){
+  const bigger=new Float32Array(vertices.length*2);
+  bigger.set(vertices);vertices=bigger;
+ }
+ vertices.set(mesh,cursor);
+ for(let i=0;i<mesh.length;i+=10)for(let k=i;k<=i+3;k+=3){
+  const x=mesh[k],y=mesh[k+1],z=mesh[k+2];
+  vertices[cursor+k]=m[0]*x+m[3]*y+m[6]*z+(k===i?ankle[0]:0);
+  vertices[cursor+k+1]=m[1]*x+m[4]*y+m[7]*z+(k===i?ankle[1]:0);
+  vertices[cursor+k+2]=m[2]*x+m[5]*y+m[8]*z+(k===i?ankle[2]:0);
+ }
+ cursor+=mesh.length;
+}
+function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0,roll=0){
   const side=hip[0]<0?-1:1;
   const knee=kneeJoint(hip,ankle,side*(.12+.19*clamp(.85-hip[1]+ankle[1],0,.6)));
   if(close)trouser(hip,knee,side,copper);
@@ -3564,23 +3681,7 @@ function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0){
    a[0]+=side*.084;b[0]+=side*.08;
    rod(a,b,.034,.033,metal,8,8);
   }
-  const bootStart=cursor;
-  oval(add(ankle,[0,-.034,.05]),[.069,.063,.143],rubber,8,10);
-  oval(add(ankle,[0,-.08,.04]),[.072,.022,.146],neoprene,8,8);
-  rod(add(ankle,[0,-.027,0]),add(ankle,[0,.062,0]),.065,.061,neoprene,8,10);
-  if(close){
-   oval(add(ankle,[0,-.045,.127]),[.067,.045,.072],metal,8,12);
-   for(const d of [0,.028])rod(add(ankle,[-.061,d,.043]),add(ankle,[.061,d,.043]),.01,.01,rubber,8,6);
-  }
-  tiltMesh(bootStart,ankle,pitch);
-  if(abs(toeAngle)>.001){
-   const c=cos(toeAngle),s=sin(toeAngle);
-   for(let i=bootStart;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
-    const x=k===i?ankle[0]:0,z=k===i?ankle[2]:0;
-    const u=vertices[k]-x,v=vertices[k+2]-z;
-    vertices[k]=x+u*c+v*s;vertices[k+2]=z+v*c-u*s;
-   }
-  }
+  drawBoot(ankle,side,copper,close,pitch,roll,toeAngle);
   if(swim>.45)oval(add(ankle,[0,-.127,-.065]),[.093,.153,.038],copper,8,8);
 }
 // Solve a two-link arm in local space. Keep a little bend even at full
@@ -3645,9 +3746,9 @@ function diver(){
    ankle[2]+=swim*side*.23*sin(m.stroke*2);
   }
   const planted=s.sailing||m.transfer?0:(1-swim)*(1-m.air)*clamp(1-(foot.lift||0)*8,0,1);
-  const pitch=solePitch(fx,fz,yaw,planted);
-  ankle[1]+=.102*(1/cos(pitch)-1);
-  drawLeg(hip,ankle,pitch,copper,swim);
+  const {slope,roll,offset}=solePose(fx,fz,yaw,planted,side,foot.lift||0,!planted);
+  ankle[1]+=offset-.103;
+  drawLeg(hip,ankle,slope,copper,swim,false,0,roll);
  }
  const upperStart=cursor;
  wearSuit(!!(swimming||m.dive>.08||s.zone===3||s.look?.sealed),m.headPitch);
@@ -3948,14 +4049,14 @@ function legPose(){
   const lift=f.lift||0;
   const contact=(1-m.air)*clamp(1-lift*8,0,1);
   const toeAngle=bootTurn(f,side);
-  const slope=f.boot?.level?0:solePitch(x,z,s.yaw+toeAngle,contact);
+  const {slope,roll,offset}=solePose(x,z,s.yaw+toeAngle,contact,side,lift,f.boot?.level);
   const surface=f.boot?max(-.245,f.boot.y-root):
-   clamp(supportAt(x,z)-root,-.245,.245)*(1-m.air)+lift+m.air*(side>0?.29:.12);
-  const h=surface+.103/cos(slope);
+   max(-.245,supportAt(x,z)-root)*(1-m.air)+lift+m.air*(side>0?.29:.12);
+  const h=surface+offset;
   const hip=side*.098+shift;
   const reach=sqrt(max(0,.873**2-(hip-u)**2-(v+lean)**2));
   hipY=min(hipY,h+reach);
-  legs.push({hip,ankle:[u,h,v],slope,toeAngle});
+  legs.push({hip,ankle:[u,h,v],slope,roll,toeAngle});
  }
  return {root,hipY,shift,lean,legs};
 }
@@ -3966,13 +4067,12 @@ const shoeShadows=[
  {center:[0,-500,0],axis:[0,0,0]}
 ];
 function shoeShadow(shadow,leg,root,cy,sy){
- const {ankle:[u,h,v],slope,toeAngle}=leg,{center,axis}=shadow;
- const yaw=state.yaw+toeAngle,c=cos(slope),s=sin(slope);
- const fore=.04*c+.102*s;
- center[0]=state.x+u*cy+v*sy+fore*sin(yaw);
- center[1]=root+h-.102*c+.04*s;
- center[2]=state.z+u*sy-v*cy-fore*cos(yaw);
- axis[0]=sin(yaw)*c;axis[1]=s;axis[2]=-cos(yaw)*c;
+ const {ankle:[u,h,v],slope,roll,toeAngle}=leg,{center,axis}=shadow;
+ const m=bootFrame(slope,roll,state.yaw+toeAngle);
+ center[0]=state.x+u*cy+v*sy-.102*m[3]+.04*m[6];
+ center[1]=root+h-.102*m[4]+.04*m[7];
+ center[2]=state.z+u*sy-v*cy+.102*m[5]-.04*m[8];
+ axis[0]=m[6];axis[1]=m[7];axis[2]=-m[8];
 }
 function firstPersonLegs(){
  shoeShadows[0].center[1]=-500;
@@ -3984,9 +4084,9 @@ function firstPersonLegs(){
  const start=cursor,trim=suitColors[(state.look||basicLook).trim];
  const cy=cos(state.yaw),sy=sin(state.yaw);
  for(let i=0;i<2;i++){
-  const {hip,ankle,slope,toeAngle}=legs[i];
+  const {hip,ankle,slope,roll,toeAngle}=legs[i];
   shoeShadow(shoeShadows[i],legs[i],root,cy,sy);
-  drawLeg([hip,hipY,-lean],ankle,slope,trim,0,true,toeAngle);
+  drawLeg([hip,hipY,-lean],ankle,slope,trim,0,true,toeAngle,roll);
  }
  const waist=cursor;
  profile([
@@ -4231,11 +4331,11 @@ function guidePose(g){
  for(const side of [-1,1]){
   const foot=g.feet[(side+1)/2],dx=foot.x-g.x,dz=foot.z-g.z;
   const u=cy*dx+sy*dz,v=sy*dx-cy*dz+g.air*side*.09;
-  const slope=solePitch(foot.x,foot.z,g.yaw,clamp(1-foot.lift*8-g.air,0,1));
-  const ankle=supportAt(foot.x,foot.z)-g.y+.103/cos(slope)+foot.lift+g.air*(side>0?1.23:1.1);
+  const {slope,roll,offset}=solePose(foot.x,foot.z,g.yaw,clamp(1-foot.lift*8-g.air,0,1),side,foot.lift);
+  const ankle=supportAt(foot.x,foot.z)-g.y+offset+foot.lift+g.air*(side>0?1.23:1.1);
   const hip=side*.098+shift;
   bob=min(bob,ankle+sqrt(max(0,.873**2-(hip-u)**2-v*v))-.967);
-  legs.push({hip,ankle:[u,ankle,v],slope});
+  legs.push({hip,ankle:[u,ankle,v],slope,roll});
  }
  return {legs,bob,shift};
 }
@@ -4256,7 +4356,7 @@ function drawLia(cam=camera()){
  const offer=rescue?smoothPart((filmTime-4.1)/1.45)*(1-smoothPart((filmTime-7.6)/1.4)):0;
  const pitch=rescue?-.4*(1-smoothPart(filmTime/1.1))-.51*check-.12*offer:lia.pitch-.19*check;
  const turn=rescue?atan2(-ray[2]*sy-ray[0]*cy,ray[2]*cy-ray[0]*sy)*(1-check)-.16*check:lia.turn;
- for(const {hip,ankle,slope} of legs)drawLeg([hip,.967+bob,0],ankle,slope,trim,0);
+ for(const {hip,ankle,slope,roll} of legs)drawLeg([hip,.967+bob,0],ankle,slope,trim,0,false,0,roll);
  const upper=cursor;
  if(!lia.torso||upper+lia.torso.length>vertices.length){
   lia.head=suit(sealed,false,liaLook)-upper;

@@ -1,6 +1,22 @@
 // node tests/passos.cjs
 require('./jogo.cjs')(`
 state=fresh();state.stage=4;respawn();play();
+// Distance from actual vertices of the rendered boot to the ground.
+// Covers the cap, heel, both sidewalls and changes between terrain cells.
+function bootGap(pose,j){
+ const l=pose.legs[j],{x,z,yaw}=state;
+ const cy=cos(yaw),sy=sin(yaw);
+ cursor=0;
+ drawBoot(l.ankle,j*2-1,amber,true,l.slope,l.roll,l.toeAngle);
+ let gap=Infinity;
+ for(let k=0;k<cursor;k+=10){
+  const a=vertices[k],b=vertices[k+1],c=vertices[k+2];
+  const fx=x+a*cy+c*sy,fz=z+a*sy-c*cy;
+  gap=min(gap,pose.root+b-supportAt(fx,fz));
+ }
+ cursor=0;
+ return gap;
+}
 const boot=()=>{
  const p=legPose();
  assert.equal(p.legs.length,2);
@@ -16,7 +32,10 @@ const boot=()=>{
    const z=state.z+sin(state.yaw)*a[0]-cos(state.yaw)*a[2];
    assert.ok(hypot(f.x-x,f.z-z)<.0001);
    const floorY=supportAt(x,z);
-   if(abs(floorY-p.root)<.245)assert.ok(abs(p.root+a[1]-.103/cos(leg.slope)-floorY)<.0002);
+   if(abs(floorY-p.root)<.245){
+    const gap=bootGap(p,i);
+    assert.ok(gap>=-.003&&gap<.008,[i,gap]);
+   }
   }
  }
  return p;
@@ -41,6 +60,31 @@ function geometry(visible){
  for(let i=9;i<cursor;i+=10)assert.ok(vertices[i]<16);
  cursor=0;
 }
+// Measure actual transformed vertices, independently of the contact
+// calculation. This also exercises negative grid indices and zone changes.
+const slopes=[[0,0,18],[0,-1.5,17.4],[0,9,8],[0,13,0],[0,-11,-11],
+ [0,36,-17],[0,-30,-28],[0,-56,-19],[0,-57,51],[0,47,28],[0,55,18],
+ [0,7,-71],[1,3.4,2],[1,-1.6,5],[3,14,6],[3,9,4],[3,-2.8,-7]];
+let banked=0;
+for(const [zone,x,z] of slopes){
+ state.zone=zone;
+ for(let i=0;i<12;i++){
+  resetMotion();
+  const yaw=i*PI/6;
+  Object.assign(state,{x,z,yaw,pitch:-1.38,y:supportAt(x,z)+1.68});
+  stepContacts(0,0,0,.02,true);
+  const pose=legPose();
+  for(const [j,l] of pose.legs.entries()){
+   if(abs(l.roll)>.12)banked++;
+   assert.ok(abs(l.roll)<=.34);
+   const gap=bootGap(pose,j);
+   assert.ok(gap>=-.003&&gap<.008,[zone,x,z,i,j,gap]);
+   cursor=0;
+  }
+ }
+}
+assert.ok(banked>50);
+state=fresh();state.stage=4;respawn();play();
 update(.12);geometry(false);boot();
 turn(0,420);geometry(true);
 const heightIdle=boot().hipY;

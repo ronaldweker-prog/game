@@ -161,6 +161,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - A pose de salto agora entra no cálculo de contato antes de posicionar os pés contra os degraus. A correção acompanha a velocidade vertical e permanece ativa durante a aterrissagem.
 - `node tests/abrigo.cjs` inclui 48 saltos nos oito degraus, em três orientações, parados ou em movimento. Na escada inclinada simulada a 60 Hz, as interseções superiores a 3 mm caíram de 117 para zero em 6.912 amostras de pés por quadro. Passaram passos, Lia e simulações de campanha, frota, braços e editor. Aterrissagem conferida em OpenGL ES por software. Faltam as demais superfícies e o desempenho real.
 
+### Botas e apoio em terreno irregular
+
+- Botas assimétricas com biqueira, sola, tiras e detalhes do traje. O tornozelo acompanha a inclinação nos dois eixos, limitando o giro e ajustando a altura ao contorno da sola. As sombras acompanham a rotação. O jogador e Lia usam o mesmo cálculo. O jogo reaproveita as malhas e 64 alturas de vértices do terreno, mantendo as construções dinâmicas.
+- `node tests/passos.cjs` mede os vértices em 204 poses nas ilhas, caverna e Ártico. Na comparação local, as poses com penetração superior a 3 mm caíram de 118 para zero. Passaram abrigo, Lia e simulações de campanha, frota, braços e editor. Malha e encostas conferidas em OpenGL ES por software. Há perda de apoio em movimento em ladeiras íngremes. Falta medir no POCO real.
+
 ## Próximas lacunas
 
-Priorizar contato em solo irregular, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar passada em encostas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
