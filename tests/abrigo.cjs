@@ -222,7 +222,7 @@ state.collector=false;
 kitchenPanel(shelter);buttonFor('Preparar ração').onclick();
 assert.equal(state.fruit,0);assert.equal(cookingStatus(shelter.kitchen),'Preparando');
 assert.ok(!stations.some(i=>i.part==='kitchen'));
-state.calendar=shelter.kitchen.readyAt;rebuildShelters();
+state.calendar+=30;tendAll();rebuildShelters();
 const tray=aimAt('kitchen',.72*shelter.kitchen.side,.415);
 window.onkeydown({code:'KeyE'});update(.25);checkHands();
 assert.equal(state.rations||0,0);

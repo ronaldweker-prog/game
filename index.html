@@ -112,7 +112,7 @@ void main(){
   gl_Position=vec4(pos.x*zoom/aspect,pos.y*zoom,pos.z*1.00032-.12002,pos.z);
   return;
  }
- if(M==10)P+=(right*norm.x+up*norm.y)*norm.z;
+ if(M==10||M==35)P+=(right*norm.x+up*norm.y)*norm.z;
  if(M==32){
   float wind=sin(time*1.84+pos.x*.77+pos.z*.49)+.37*sin(4.2*time+pos.z*1.8);
   P.xz+=vec2(.95,.31)*(.052+.13*storm)*wind*norm.y*norm.y;
@@ -360,6 +360,15 @@ void main(){
   float glint=1.-smoothstep(.04,.27,length(N.xy-vec2(-.32,.54)));
   float opacity=(.055+.46*rim+.65*glint)*(1.-smoothstep(.86,1.,r));
   color=vec4(mix(vec3(.19,.61,.72),vec3(.95,1.,1.),glint+.38*rim)*(.4+.6*light),opacity*C.x);
+  return;
+ }
+ if(M==35){
+  float r=length(N.xy);
+  if(r>=1.||dist<.08||wet)discard;
+  float grain=.62+.38*fb(P.xz*8.+vec2(P.y*11.,time*.32));
+  float fade=pow(max(0.,1.-r*r),1.8)*C.x*grain;
+  float warm=cabinFade*cabinLamp*(1.-smoothstep(.3,2.7,length(P-cabinOrigin)));
+  color=vec4(mix(vec3(.73,.83,.86),vec3(.97,.79,.57),warm)*(.16+.68*light+.42*warm),fade);
   return;
  }
  if(M==7){
@@ -1497,7 +1506,7 @@ function weatherPanel(){
   button('Descansar até as 7h',()=>{
    const dawn=secondsPerDay*7/24;
    state.calendar+=((dawn-state.calendar%secondsPerDay+secondsPerDay)%secondsPerDay)||secondsPerDay;
-   tendAll(at);state.hp=100;state.stamina=100;save();play();
+   tendAll(at);if(movingShutters.length)advanceShutters(state.calendar-at);state.hp=100;state.stamina=100;save();play();
   });
  }
  button('Voltar',inventory);
@@ -2049,7 +2058,7 @@ function claimStation(home,part){
   state.fruit=(state.fruit||0)+2;state.fiber++;
   home.bed.growth=0;home.bed.tick=floor(state.calendar);
  }else if(part==='kitchen'){
-  delete home.kitchen.readyAt;state.rations=(state.rations||0)+1;
+  delete home.kitchen.readyAt;delete home.kitchen.remaining;delete home.kitchen.paused;state.rations=(state.rations||0)+1;
  }else{
   home.purifier.clean--;state.flasks=(state.flasks||0)+1;
  }
@@ -2243,7 +2252,7 @@ function drawPurifier(home,eave){
 
 // Circuitos locais. Os segundos de jogo representam horas do calendário;
 // a carga é guardada em Wh, independentemente da zona e da câmera.
-const shelterCapacity=72,roofWatts=24,lampWatts=7;
+const shelterCapacity=72,roofWatts=24,lampWatts=7,kitchenWatts=18,kitchenReserve=6,recipeSeconds=30,shutterWh=1.1;
 function shelterPower(home){
  if(!home.power||typeof home.power!=='object'||!Number.isFinite(home.power.charge)){
   home.power={charge:54,mode:'auto',tick:floor(state.calendar),cut:false};
@@ -2269,28 +2278,44 @@ function actualLamp(home,at=state.calendar){
  return requestedLamp(p,solarReading(floor(at)+.5))*smoothPart(p.charge/1.5);
 }
 function advanceShelterPower(home){
- const p=shelterPower(home),now=floor(state.calendar);
+ const p=shelterPower(home),now=floor(state.calendar),k=home.kitchen;
+ const prior=k&&cookingStatus(k);
  if(!Number.isFinite(p.tick)||p.tick>now)p.tick=now;
  // Integrate across sleep and scripted time jumps as well as regular play.
  // Each integer second is billed once, including when the roof is off-screen.
  for(let j=p.tick;j<now;j++){
   const reading=solarReading(j+.5);
   const demand=p.cut?0:lampWatts*requestedLamp(p,reading)*smoothPart(p.charge/1.5);
-  p.charge=clamp(p.charge+(reading.generation-demand)*24/secondsPerDay,0,shelterCapacity);
+  const hours=24/secondsPerDay;
+  let available=max(0,p.charge+(reading.generation-demand)*hours);
+  // Lighting and the small safety reserve take precedence over cooking.
+  // Legacy jobs with readyAt were already paid for by their old rules.
+  if(k?.remaining>0){
+   const cost=kitchenWatts*hours;
+   if(!p.cut&&available+1e-9>=kitchenReserve+cost+(k.paused?1.2:0)){
+    available-=cost;k.remaining=max(0,k.remaining-1);k.paused=false;
+   }else k.paused=true;
+  }
+  p.charge=clamp(available,0,shelterCapacity);
   if(p.charge<.08&&demand>0){p.charge=0;p.cut=true}
   else if(p.cut&&p.charge>=3)p.cut=false;
  }
  p.tick=now;
+ return !!k&&cookingStatus(k)!==prior;
 }
 function shelterPowerMenu(home){
  const p=shelterPower(home);advanceShelterPower(home);
  const reading=solarReading(state.calendar);
  const pct=Math.round(100*p.charge/shelterCapacity),modeLabel={auto:'Automática',on:'Ligada',off:'Desligada'};
  const output=actualLamp(home);
+ const kitchen=home.kitchen?cookingStatus(home.kitchen):'Não instalada';
+ const motion=home.shutters?.phase!=null?(home.shutters.manual?'Recolhimento por mola':'Motor acionado'):'Em repouso';
  panel('Energia do abrigo','<p>'+pct+'% · '+p.charge.toFixed(1)+' / '+shelterCapacity+' Wh</p>'+
   '<progress aria-label="Carga da bateria" max="100" value="'+pct+'" style="width:100%;height:12px;accent-color:#53ead5"></progress>'+
   '<p>Painéis solares · '+reading.generation.toFixed(1)+' W</p>'+
   '<p>Luminária · '+(lampWatts*output).toFixed(1)+' W · '+modeLabel[p.mode]+'</p>'+
+  '<p>Cozinha · '+kitchen+(kitchen==='Preparando'?' · '+kitchenWatts+' W':'')+'</p>'+
+  '<p>Laterais · '+motion+'</p>'+
   '<small>'+(p.cut?'Proteção ativa. A luminária retorna somente após recuperar 3 Wh.':
     'A reserva carrega durante o dia. Tempestades reduzem a geração. A posição e a carga são salvas.'+(home.foundation?' Use também o controle no corrimão.':''))+'</small>');
  for(const [key,label] of [['auto','Automática'],['on','Ligar luminária'],['off','Desligar luminária']]){
@@ -2307,7 +2332,7 @@ function shelterPowerMenu(home){
 function tendAll(previous=floor(state.calendar)-1){
  let changed=false;
  for(const b of state.builds){
-  if(b.kind==='Abrigo')advanceShelterPower(b);
+  if(b.kind==='Abrigo'&&advanceShelterPower(b))changed=true;
   if(b.bed&&tend(b.bed))changed=true;
   if(b.purifier&&waterTick(b.purifier))changed=true;
   const end=b.kitchen?.readyAt;
@@ -2347,6 +2372,7 @@ function gardenMenu(home){
  }).disabled=state.fiber<1||state.alloy<1||!!motion.transfer;
 }
 function cookingStatus(k){
+ if(k.remaining!=null)return k.remaining<=0?'Pronta':k.paused?'Sem energia':'Preparando';
  if(k.readyAt==null)return 'Livre';
  return state.calendar>=k.readyAt?'Pronta':'Preparando';
 }
@@ -2354,14 +2380,23 @@ function kitchenPanel(home){
  const k=home.kitchen;
  const accessible=()=>state.zone===0&&!state.sailing&&underRoof(home)&&home.kitchen===k;
  if(!k||!accessible())return play();
- const status=cookingStatus(k);
- const message=status==='Livre'?'Use dois frutos para preparar uma ração em 30 segundos de jogo.':status==='Pronta'?'A ração está pronta para levar.':'Faltam '+Math.ceil(k.readyAt-state.calendar)+' s. Volte ao jogo para continuar o preparo.';
+ if(advanceShelterPower(home))rebuildShelters();
+ const status=cookingStatus(k),remaining=k.remaining??max(0,k.readyAt-state.calendar);
+ const message=status==='Livre'?'Use dois frutos e energia elétrica para preparar uma ração em 30 segundos de jogo.':status==='Pronta'?'A ração está pronta para levar.':status==='Sem energia'?'Preparo pausado. Faltam '+Math.ceil(remaining)+' s de aquecimento. Retoma após recarregar.':'Faltam '+Math.ceil(remaining)+' s de aquecimento. Volte ao jogo para continuar o preparo.';
  panel('Cozinha de campo','<p>'+message+'</p><p>Uma ração recupera 30 de vida e 60 de fôlego e reduz pela metade o esforço da corrida por 90 segundos. O efeito não se acumula.</p>');
  if(status==='Livre')button('Preparar ração • 2 frutos',()=>{
-  if(!accessible()||k.readyAt!=null||!(state.fruit>=2))return;
-  state.fruit-=2;k.readyAt=state.calendar+30;
-  save();rebuildShelters();play();toast('Cozinha ligada • 30 s');
+  if(!accessible()||cookingStatus(k)!=='Livre'||!(state.fruit>=2))return;
+  advanceShelterPower(home);
+  const p=shelterPower(home);
+  state.fruit-=2;k.remaining=recipeSeconds;
+  k.paused=p.cut||p.charge<kitchenReserve+kitchenWatts*24/secondsPerDay;
+  save();rebuildShelters();play();toast(k.paused?'Preparo reservado • aguardando energia':'Cozinha ligada • 30 s de aquecimento');
  },true).disabled=!(state.fruit>=2);
+ if(k.remaining===recipeSeconds)button('Cancelar preparo • recuperar 2 frutos',()=>{
+  if(!accessible()||k.remaining!==recipeSeconds)return;
+  delete k.remaining;delete k.paused;state.fruit=(state.fruit||0)+2;
+  save();rebuildShelters();play();toast('Ingredientes devolvidos');
+ });
  if(status==='Pronta')button('Recolher ração',()=>{
   if(!accessible()||cookingStatus(k)!=='Pronta')return;
   if(claimStation(home,'kitchen')){play();toast('Ração guardada na mochila')}
@@ -2379,13 +2414,14 @@ function kitchenMenu(home){
   play();
  }).disabled=state.fiber<1||state.alloy<1||!!motion.transfer;
 }
-function drawKitchen(home){
+function drawKitchen(home,layout){
  const k=home.kitchen,s=k.side,b=localBed(home,s),status=cookingStatus(k);
  const at=(u,y,v)=>{const p=sitePoint(b,u*s,v);return [p[0],y,p[1]]};
  const link=(a,d,r,col,m=0)=>rod(a,d,r,r,col,m,9);
  let high=-Infinity;
  for(const u of [-.31,0,.31])for(const v of [-1.13,0,1.13])high=max(high,floorAt(...sitePoint(b,u,v)));
  const y=max(high,deckAt(b.x,b.z))+.79;
+ if(layout)layout.steam=at(0,y+.44,-.088);
  for(const sign of [-1,1]){
   for(const end of [-1,1]){
    const u=sign*.24,v=end*.94;
@@ -2396,7 +2432,9 @@ function drawKitchen(home){
   link(at(-.27,y-.03,sign*1.05),at(.27,y-.03,sign*1.05),.055,ceramic);
  }
  quad(at(-.27,y,-1.05),at(-.27,y,1.05),at(.27,y,1.05),at(.27,y,-1.05),metal,0,[0,1,0]);
- const lamp=status==='Pronta'?aqua:status==='Livre'?rubber:amber;
+ const lamp=status==='Pronta'?aqua:status==='Livre'?rubber:status==='Sem energia'?[.60,.15,.09]:amber;
+ // Heating, standby and fault lamps are tied to the actual circuit.
+ const heating=status==='Preparando';
  const tray=at(-.187,y+.128,.415);
  link(at(-.187,y,.415),at(-.187,y+.04,.415),.078,rubber);
  link(at(-.187,y+.032,.415),at(-.187,y+.046,.415),.073,lamp,4);
@@ -2405,14 +2443,31 @@ function drawKitchen(home){
   station(home,'kitchen',tray,'Pegar ração');
  }
  link(at(-.314,y-.023,-.19),at(-.314,y-.023,.19),.018,lamp,4);
- link(at(0,y,0),at(0,y+.054,0),.229,rubber);
- link(at(0,y+.055,0),at(0,y+.073,0),.209,lamp,4);
- rod(at(0,y+.074,0),at(0,y+.34,0),.172,.208,ceramic,0,16);
- link(at(0,y+.34,0),at(0,y+.354,0),.221,metal);
- oval(at(0,y+.354,0),[.208,.055,.208],metal,0,12);
- link(at(0,y+.396,0),at(0,y+.437,0),.055,rubber);
- for(const sign of [-1,1]){
-  link(at(0,y+.29,.18*sign),at(0,y+.29,.292*sign),.028,rubber);
+ // Induction ring, brushed vessel, rolled lip and pressure valve.
+ const shell=[.35,.41,.43],rim=[.55,.62,.64],dark=[.075,.105,.112];
+ rod(at(0,y,0),at(0,y+.037,0),.237,.225,rubber,8,24);
+ rod(at(0,y+.037,0),at(0,y+.058,0),.223,.211,metal,0,24);
+ rod(at(0,y+.058,0),at(0,y+.071,0),.208,.208,heating?amber:dark,heating?4:8,28);
+ rod(at(0,y+.071,0),at(0,y+.077,0),.177,.181,dark,0,24);
+ rod(at(0,y+.078,0),at(0,y+.114,0),.162,.19,rim,0,28);
+ rod(at(0,y+.114,0),at(0,y+.29,0),.19,.203,shell,0,28);
+ rod(at(0,y+.29,0),at(0,y+.337,0),.203,.212,shell,0,28);
+ for(const h of [.122,.278,.327])rod(at(0,y+h,0),at(0,y+h+.006,0),h>.3?.214:.198,h>.3?.214:.198,rim,0,28);
+ rod(at(0,y+.337,0),at(0,y+.352,0),.217,.217,dark,8,28);
+ rod(at(0,y+.352,0),at(0,y+.373,0),.216,.187,rim,0,28);
+ rod(at(0,y+.373,0),at(0,y+.396,0),.187,.12,shell,0,28);
+ rod(at(0,y+.396,0),at(0,y+.401,0),.12,.098,shell,0,24);
+ rod(at(0,y+.4,.02),at(0,y+.425,.02),.035,.046,dark,8,14);
+ rod(at(0,y+.425,.02),at(0,y+.439,.02),.05,.048,rubber,8,14);
+ rod(at(0,y+.39,-.088),at(0,y+.436,-.088),.024,.019,rim,0,12);
+ rod(at(0,y+.43,-.088),at(0,y+.442,-.088),.019,.017,metal,0,12);
+  for(const sign of [-1,1]){
+  const v=sign*.206;
+  for(const u of [-.055,.055]){
+   rod(at(u,y+.28,v),at(u,y+.28,v+sign*.052),.014,.014,rim,0,8);
+   rod(at(u,y+.28,v+sign*.052),at(u*.88,y+.297,v+sign*.091),.017,.019,rubber,8,10);
+  }
+  rod(at(-.048,y+.297,v+sign*.091),at(.048,y+.297,v+sign*.091),.022,.022,rubber,8,12);
   link(at(0,y,.72*sign),at(0,y+.208,.72*sign),.112,ceramic);
   link(at(0,y+.208,.72*sign),at(0,y+.24,.72*sign),.115,sign>0?aqua:amber,8);
  }
@@ -2549,7 +2604,7 @@ function previewSite(){
 }
 // Terrain stays independent of construction. Only the upgrade flag is saved.
 // Rebuild the same local surfaces for graphics, movement and camera queries.
-const cabins=[],movingShutters=[];
+const cabins=[],movingShutters=[],steamingCabins=[];
 const landing=1.08,tread=.26,stairWidth=.85;
 function planCabin(b){
  const c=cos(b.heading||0),s=sin(b.heading||0);
@@ -2619,11 +2674,20 @@ function switchShutters(home){
  if(!motor.closed&&abs(dx*cos(a)+dz*sin(a))>1.65-bodyRadius-.05){
   toast('Afaste-se da lateral antes de fechar os painéis');return false;
  }
- motor.phase??=motor.closed?1:0;
- motor.closed=!motor.closed;
+ const phase=motor.phase??(motor.closed?1:0),closing=!motor.closed;
+ advanceShelterPower(home);
+ const p=shelterPower(home),cost=shutterWh*abs(Number(closing)-phase);
+ const available=!p.cut&&p.charge>=cost;
+ if(closing&&!available){toast('Sem carga para fechar as laterais. Recarregue a bateria.');return false}
+ motor.phase=phase;motor.closed=closing;
+ if(available){
+  p.charge=max(0,p.charge-cost);
+  if(p.charge<.08){p.charge=0;p.cut=true}
+  delete motor.manual;
+ }else motor.manual=true;
  rebuildShelters();nextAnimation=0;save();
  chime(motor.closed?328:492,.18,.024);
- toast(motor.closed?'Fechando as laterais • use as escadas':'Recolhendo as laterais');
+ toast(motor.closed?'Fechando as laterais • use as escadas':motor.manual?'Destravando por mola • sem motor':'Recolhendo as laterais');
  return true;
 }
 function advanceShutters(dt){
@@ -2631,19 +2695,22 @@ function advanceShutters(dt){
  for(const {b,c,s,top,eave} of movingShutters){
   const motor=b.shutters;
   const dx=state.x-b.x,dz=state.z-b.z;
-  const u=abs(dx*c+dz*s),v=abs(dz*c-dx*s);
-  const head=state.y+.12-.395*motion.crouch;
-  // Sliding along a sheet after it blocks passage is not an obstruction.
-  if(motor.closed&&abs(u-1.65)<shutterClearance-.0001&&v<1.94&&
-     head>top&&shutterEdge(b,top,eave)<head+.22){
-   motor.closed=false;save();
-   toast('Passagem ocupada • reabrindo as laterais');
-   chime(193,.25,.028);
+  if(state.zone===0&&Number.isFinite(top)&&motor.closed){
+   const u=abs(dx*c+dz*s),v=abs(dz*c-dx*s);
+   const head=state.y+.12-.395*motion.crouch;
+   // The next edge must also be clear when the clock jumps during rest.
+   const next=clamp(motor.phase+dt/shutterSeconds,0,1);
+   const nextEdge=eave-(eave-top)*smoothPart(next);
+   if(abs(u-1.65)<shutterClearance-.0001&&v<1.94&&head>top&&nextEdge<head+.22){
+    motor.closed=false;save();
+    toast('Passagem ocupada • reabrindo as laterais');
+    chime(193,.25,.028);
+   }
   }
-  motor.phase=clamp(motor.phase+(motor.closed?dt:-dt)/shutterSeconds,0,1);
+  motor.phase=clamp(motor.phase+(motor.closed?dt:-dt)/(motor.manual?2.3:shutterSeconds),0,1);
   if(motor.phase===Number(motor.closed)){
-   delete motor.phase;settled=true;
-   if(dx*dx+dz*dz<25)chime(motor.closed?221:392,.12,.019);
+   delete motor.phase;delete motor.manual;settled=true;
+   if(state.zone===0&&dx*dx+dz*dz<25)chime(motor.closed?221:392,.12,.019);
   }
  }
  // Only the moving slats use the actor buffer during travel.
@@ -2667,7 +2734,7 @@ function shutterMenu(home){
   }
   play();
  }).disabled=!installed&&(state.fiber<2||state.alloy<1);
- if(installed)$('panel').insertAdjacentHTML('beforeend','<small>Também dá para acionar as laterais pelo botão luminoso no alto de cada escada.</small>');
+ if(installed)$('panel').insertAdjacentHTML('beforeend','<small>Motor de 1,1 Wh por percurso completo. Abertura de emergência por mola, mesmo sem carga. As escadas permanecem livres. Também há botões nos corrimãos.</small>');
 }
 function shutterSlats({b,c,s,top,eave},at){
  const edge=shutterEdge(b,top,eave);
@@ -2696,7 +2763,7 @@ function drawShutters(layout,at){
   for(const edge of [-1,1]){
    const v=edge*1.77;
    rod(at(u,top,v),at(u,eave,v),.031,.031,rubber,8,6);
-   rod(at(u,top+1.22,v),at(u,top+1.47,v),.034,.034,light,4,6);
+   rod(at(u,top+1.22,v),at(u,top+1.47,v),.034,.034,mul(light,.21),8,6);
   }
   // A recessed switch on each inner handrail, facing the landing.
   const post=layout.rails.find(r=>r.sign===sign&&r.edge===sign);
@@ -2705,10 +2772,27 @@ function drawShutters(layout,at){
   rod(pad(1.115),pad(.965),.048,.092,metal,0,12);
   rod(pad(.965),pad(.93),.095,.093,ceramic,8,12);
   rod(pad(.93),pad(.918),.076,.076,rubber,8,12);
-  rod(pad(.918),pad(.895),.057,.052,light,4,12);
+  rod(pad(.918),pad(.895),.057,.052,mul(light,.21),8,12);
   station(b,'shutters',pad(.895),b.shutters.closed?'Abrir laterais':'Fechar laterais');
  }
  if(b.shutters.phase==null)shutterSlats(layout,at);
+}
+function shutterSignals(layout,planes){
+ const {b,top,eave}=layout,p=shelterPower(b);
+ if(p.cut||p.charge<.08)return;
+ const light=b.shutters.closed?amber:aqua;
+ const at=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]};
+ for(const sign of [-1,1]){
+  const pad=v=>at(sign*.793,top+1.31,sign*v);
+  if(inView(planes,...pad(.895),.12))
+   rod(pad(.894),pad(.889),.046,.044,light,4,10);
+  const u=sign*1.65;
+  for(const side of [-1,1]){
+   const v=side*1.77;
+   if(inView(planes,...at(u,top+1.345,v),.2))
+    rod(at(u,top+1.242,v),at(u,top+1.448,v),.035,.035,light,4,6);
+  }
+ }
 }
 function foundationMenu(home){
  if(home.foundation)return;
@@ -2886,13 +2970,15 @@ function registerPosts(b){
 }
 // Rebuild only when placing a shelter or loading a zone, never in the actor loop.
 function rebuildShelters(){
- cabins.length=0;stations.length=0;movingShutters.length=0;
+ cabins.length=0;stations.length=0;movingShutters.length=0;steamingCabins.length=0;
  if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo'){
   const layout=planCabin(b);
   if(b.foundation)layout.rails=stairRails(layout);
   if(b.foundation&&b.shutters?.phase!=null)movingShutters.push(layout);
   cabins.push(layout);fieldShelter(b,layout);
+  if(layout.steam&&cookingStatus(b.kitchen)==='Preparando')steamingCabins.push(layout);
  }
+ if(state.zone!==0)for(const b of state.builds)if(b.kind==='Abrigo'&&b.shutters?.phase!=null)movingShutters.push({b});
  spatialUpload(shelters);updateDeposits(true);
 }
 // Two photovoltaic glass laminates follow the pitch of the roof. Cell
@@ -2962,7 +3048,7 @@ function fieldShelter(b,layout){
  if(b.foundation){drawFoundation(layout,at);drawPowerPad(layout)}
  if(b.foundation&&b.shutters)drawShutters(layout,at);
  if(b.bed)drawGarden(b,eave);
- if(b.kitchen)drawKitchen(b);
+ if(b.kitchen)drawKitchen(b,layout);
  if(b.purifier)drawPurifier(b,eave);
  const pipe=(a,c,r,col,mat=0)=>rod(a,c,r,r,col,mat,7);
  for(const s of [-1,1]){
@@ -3205,6 +3291,7 @@ function align(){
 function choice(){
  panel('O último sinal','<p>Lia aguarda sua decisão. Para onde vão as memórias?</p>');
  ['Transmitir às colônias','Devolver ao oceano'].forEach((label,i)=>button(label,()=>{
+  if(movingShutters.length)advanceShutters(secondsPerDay);
   state.ending=i;state.zone=0;state.clock=i?195:0;state.calendar=secondsPerDay*(floor(state.calendar/secondsPerDay)+1)+(i?420:150);tendAll(0);state.sailing=false;respawn();makeWorld();save();
   scene(...endings[i],finale);
  },i===0));
@@ -3579,13 +3666,28 @@ function exhale(dt,storm){
  }
 }
 function drawBreath(planes){
- if(mode!=='game'||!motion.bubbles.length)return;
+ if(mode!=='game')return;
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
  for(const b of motion.bubbles){
   if(b.age<=0||!inView(planes,b.x,b.y,b.z,.035))continue;
   const size=(.005+.009*(.5+.5*sin(b.x*25+b.z*12)))*(1+.28*b.age);
   const fade=clamp(min(b.age*13,(1.55-b.age)*3),0,1);
   for(const [u,v] of corners)point([b.x,b.y,b.z],[u,v,size],[fade,0,0],10);
+ }
+ // Small translucent vapor sprites only for visible, actively heated pots.
+ if(state.zone===0)for(const {b,steam} of steamingCabins){
+  if(cookingStatus(b.kitchen)!=='Preparando')continue;
+  const [x,y,z]=steam;
+  if(!inView(planes,x,y+.34,z,.75))continue;
+  const d2=(x-state.x)**2+(y-state.y)**2+(z-state.z)**2;
+  if(d2>100)continue;
+  for(let i=0;i<7;i++){
+   const phase=(t*.53+i/7)%1;
+   const lift=.64*phase,spread=.018+.082*phase;
+   const center=[x+spread*sin(i*5.3+phase*5),y+lift,z+spread*cos(i*7+phase*4)];
+   const size=.038+.125*phase,opacity=.29*sin(PI*phase)*(1-smoothPart((d2-36)/64));
+   for(const [u,v] of corners)point(center,[u,v,size],[opacity,0,0],35);
+  }
  }
  if(!cursor)return;
  upload(breathBatch);
@@ -3656,7 +3758,7 @@ function update(dt){
   state.economy.regen+=dt;
   if(state.economy.regen%75<dt&&state.loot.length)state.loot.shift();
  }
- if(state.zone===0&&movingShutters.length)advanceShutters(dt);
+ if(movingShutters.length)advanceShutters(dt);
  if(state.call)rendezvous(dt,weather);
  if(state.pin&&state.zone===0&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2){
   delete state.pin;save();toast('PAC • Ponto alcançado');
@@ -5721,6 +5823,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
    const {b,eave}=layout;
    if(inView(planes,b.x,eave+.22,b.z,.18))drawShelterLamp(layout);
    if(b.foundation&&inView(planes,...powerPadPoint(layout),.16))drawPowerPadLights(layout);
+   if(b.foundation&&b.shutters)shutterSignals(layout,planes);
   }
   for(const layout of movingShutters){
    const {b,eave}=layout;

@@ -102,3 +102,89 @@ for(const [w,h] of [[390,844],[960,540]]){
 assert.equal(read('renascer.coral1').builds[0].power.mode,p.mode);
 `);
 console.log('Energia dos abrigos, geração, bateria, iluminação, modos, descanso e persistência OK');
+
+// Power distribution, protected reserve, and emergency release.
+require('./jogo.cjs')(`
+state=fresh();state.stage=4;respawn();state.calendar=0;
+state.builds=[{kind:'Abrigo',x:0,z:14,heading:.63,foundation:true,kitchen:{side:1},shutters:{closed:true}}];
+makeWorld();play();
+let home=state.builds[0],p=home.power,k=home.kitchen;
+function at(time,charge,cut=false){
+ state.calendar=time;
+ Object.assign(p,{tick:time,charge,mode:'off',cut});
+}
+function elapsed(seconds){state.calendar+=seconds;tendAll()}
+function stand(){
+ [state.x,state.z]=sitePoint(home,0,0);
+ state.y=supportAt(state.x,state.z)+1.68;state.yaw=home.heading;state.pitch=0;
+}
+function action(label){return buttons.findLast(b=>b.textContent.startsWith(label))}
+stand();at(0,10.5);state.fruit=4;
+kitchenPanel(home);const startRecipe=action('Preparar ração');
+startRecipe.onclick();startRecipe.onclick();
+assert.equal(state.fruit,2);assert.equal(k.remaining,30);
+const captureSteam=gl.bufferData;
+let steamVertices=0;
+gl.bufferData=(target,data,...args)=>{
+ for(let i=9;i<data.length;i+=10)if(data[i]===35)steamVertices++;
+ captureSteam(target,data,...args);
+};
+const vent=cabins[0].steam;
+const delta=sub(vent,[state.x,state.y,state.z]);
+state.yaw=atan2(delta[0],-delta[2]);state.pitch=atan2(delta[1],hypot(delta[0],delta[2]));
+drawBreath(viewingVolume(camera()));assert.ok(steamVertices>0);
+elapsed(15);
+assert.equal(k.remaining,25);
+assert.equal(cookingStatus(k),'Sem energia');
+steamVertices=0;drawBreath(viewingVolume(camera()));assert.equal(steamVertices,0);
+assert.ok(abs(p.charge-kitchenReserve)<1e-8);
+assert.ok(!stations.some(q=>q.part==='kitchen'));
+save();state=read('renascer.coral1');home=state.builds[0];p=home.power;k=home.kitchen;makeWorld();stand();
+assert.equal(k.remaining,25);assert.equal(state.fruit,2);
+// A sunny interval charges the battery and resumes the same batch.
+at(220,6);
+elapsed(100);
+assert.equal(k.remaining,0);assert.equal(cookingStatus(k),'Pronta');
+assert.ok(stations.some(q=>q.part==='kitchen'));
+kitchenPanel(home);const collect=action('Recolher ração');collect.onclick();collect.onclick();
+assert.equal(state.rations,1);assert.equal(cookingStatus(k),'Livre');assert.equal(state.fruit,2);
+// A batch that has never heated can be cancelled with the ingredients returned.
+at(0,0,true);stand();kitchenPanel(home);action('Preparar ração').onclick();
+assert.equal(cookingStatus(k),'Sem energia');assert.equal(state.fruit,0);
+kitchenPanel(home);const cancel=action('Cancelar preparo');cancel.onclick();cancel.onclick();
+assert.equal(state.fruit,2);assert.equal(cookingStatus(k),'Livre');
+// Old saves retain their already scheduled completion.
+k.readyAt=state.calendar+3;elapsed(3);
+assert.equal(cookingStatus(k),'Pronta');
+assert.ok(claimStation(home,'kitchen'));assert.equal(state.rations,2);
+assert.equal(p.charge,0);
+// Mechanical opening works without battery or electronic motor.
+stand();assert.ok(switchShutters(home));assert.ok(home.shutters.manual);
+update(1.12);assert.ok(home.shutters.phase>.45&&home.shutters.phase<.6);
+save();state=read('renascer.coral1');home=state.builds[0];p=home.power;makeWorld();
+assert.ok(home.shutters.manual);
+state.zone=1;makeWorld();assert.equal(movingShutters.length,1);
+update(1.4);assert.deepEqual(home.shutters,{closed:false});
+assert.equal(movingShutters.length,0);
+state.zone=0;makeWorld();stand();assert.ok(!switchShutters(home));assert.equal(p.charge,0);
+assert.deepEqual(home.shutters,{closed:false});
+// Once charged the motor consumes the correct fraction of energy.
+at(0,10);
+assert.ok(switchShutters(home));assert.ok(abs(p.charge-(10-shutterWh))<1e-8);
+update(.56);
+const fraction=home.shutters.phase,before=p.charge;
+assert.ok(switchShutters(home));
+assert.ok(abs(p.charge-(before-shutterWh*fraction))<1e-8);
+update(.7);assert.deepEqual(home.shutters,{closed:false});
+// Sleeping settles a prepaid motion even though no frame was rendered.
+stand();assert.ok(switchShutters(home));
+weatherPanel();action('Descansar até as 7h').onclick();
+assert.deepEqual(home.shutters,{closed:true});assert.equal(movingShutters.length,0);
+// Last motor joules cut the circuit; opening still works without drawing more.
+at(0,shutterWh);
+stand();assert.ok(switchShutters(home));assert.ok(p.cut&&p.charge===0);
+assert.ok(!home.shutters.manual);update(1.2);
+assert.deepEqual(home.shutters,{closed:false});
+assert.ok(!switchShutters(home));
+`);
+console.log('Distribuição de energia, pausa da cozinha, recuperação e abertura mecânica OK');
