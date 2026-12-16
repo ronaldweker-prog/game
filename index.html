@@ -203,7 +203,7 @@ void main(){
   alpha=clamp(.32+.55*fres+.43*smoothstep(.4,5.,-C.x)+foam,.3,1.);
   if(wet){c=vec3(.35,.95,1.);alpha=.64;}
  }else{
-  vec3 n=normalize(N);
+  vec3 n=M==13?vec3(0.,1.,0.):normalize(N);
   float diffuse=max(.0,dot(n,sun))*(1.-storm*.73);
   vec2 uv=P.xz+P.y*vec2(.53,.91);
   float grain=fb(uv*3.)-.5;
@@ -212,12 +212,22 @@ void main(){
    float shade=fb(uv*.34+time*.016);
    albedo*=.72+.42*shade;
   }
+  if(M==13){
+   // Plank tangent and transverse coordinate ride in the normal slot.
+   vec2 t=vec2(dot(P.xz,N.xy),N.z);
+   float warp=noise(t*vec2(.82,5.))-.5;
+   float streak=noise(vec2(t.x*1.85,t.y*93.+warp*2.6));
+   float band=sin(t.y*157.+warp*6.+1.6*streak);
+   float detail=1.-smoothstep(3.,10.,dist);
+   albedo*=.82+detail*(.24*(streak-.5)+.095*band)+.12*grain;
+   diffuse*=.67;
+  }
   if(M==1 || M==6){
    albedo*=.77+.42*fb(uv*.53)+grain*.52+.19*(noise(uv*55.)-.5);
    if(M==1 && zone==0 && P.y<.42)albedo*=.74+.26*smoothstep(.05,.42,P.y);
   }
   c=albedo*(vec3(.29,.41,.53)+.12*n.y+vec3(1.,.89,.68)*diffuse*.78);
-  if(M==1&&abs(P.y-foot.y)<1.6){
+  if((M==1||M==13)&&abs(P.y-foot.y)<1.6){
    vec2 shift=P.xz-foot.xz;
    vec2 shadow=-sun.xz*(.9+1.7*(1.-max(0.,sun.y)));
    float u=clamp(dot(shift,shadow)/max(.001,dot(shadow,shadow)),0.,1.);
@@ -441,6 +451,24 @@ function resolveObstacles(x,z,slide=true){
   const normalSpeed=min(0,motion.vx*nx+motion.vz*nz);
   motion.vx-=nx*normalSpeed;motion.vz-=nz*normalSpeed;
  }
+ if(slide&&!state.sailing&&state.zone===0&&cabins.length){
+  // Walk up one riser at a time. High sides require a jump. Project
+  // the remaining travel onto the local edge rather than freezing.
+  const reachable=state.y-1.68+.228;
+  if(deckAt(x,z)>reachable){
+   for(const {b,c,s} of cabins){
+    if(!b.foundation||abs(b.x-x)>3||abs(b.z-z)>3)continue;
+    const dx=x-state.x,dz=z-state.z;
+    const du=dx*c+dz*s,dv=dz*c-dx*s;
+    const ax=state.x+c*du,az=state.z+s*du;
+    const bx=state.x-s*dv,bz=state.z+c*dv;
+    if(deckAt(ax,az)<=reachable){x=ax;z=az}
+    else if(deckAt(bx,bz)<=reachable){x=bx;z=bz}
+    else{x=state.x;z=state.z}
+    break;
+   }
+  }
+ }
  return [x,z];
 }
 function palm(x,z,h){
@@ -554,9 +582,27 @@ function capsule(x,z){
   rod([x+d*.83,y+1.65,z],[x+d*.9,y+3.6,z],.06,.028,metal);
  }
 }
+// Retain only the small ground-cover batch. Building a shelter clears
+// intersecting tufts without re-seeding or rebuilding the whole island.
+const grass=buffer();
+let tufts=null;
+function trimGrass(){
+ if(!tufts||state.zone!==0){grass.count=0;return}
+ const floats=7*6*10;
+ for(let i=0;i<tufts.length;i+=floats){
+  const x=tufts[i],z=tufts[i+2];
+  let clear=false;
+  for(const {b,c,s} of cabins){
+   const dx=x-b.x,dz=z-b.z;
+   if(abs(dx*c+dz*s)<2.18&&abs(dz*c-dx*s)<2.64){clear=true;break}
+  }
+  if(!clear){vertices.set(tufts.subarray(i,i+floats),cursor);cursor+=floats}
+ }
+ spatialUpload(grass);
+}
 let palms=[];
 function makeWorld(){
- obstacles.length=0;
+ obstacles.length=0;tufts=null;
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -579,6 +625,7 @@ function makeWorld(){
     oval(tip,[.075,.085,.075],aqua,4,6);
    }
   }
+  const leavesStart=cursor;
   for(let i=0;i<870;i++){
    const x=random()*32-16,z=random()*32-16,y=height(x,z);
    if(y<1.67||abs(x)<2)continue;
@@ -592,6 +639,7 @@ function makeWorld(){
     tri(tip,add(mid,offset),sub(mid,offset),leaf,3,[sin(a),.75,cos(a)]);
    }
   }
+  tufts=vertices.slice(leavesStart,cursor);cursor=leavesStart;
   for(const port of ports){
    if(port.x===-4||state.ending>=0)capsule(port.x,port.z);
   }
@@ -650,7 +698,7 @@ function makeWorld(){
   grid(150,3,true);
  }
  upload(ocean);
- rebuildShelters();
+ rebuildShelters();trimGrass();
 }
 
 const ports=[
@@ -719,6 +767,49 @@ function beginAudio(){
   waves.buffer=sound;waves.loop=true;waves.connect(audio.destination);waves.start();
  }
  if(settings.sound)audio.resume();else audio.suspend();
+}
+// Synthesize short boot impacts once per surface. A local noise stream
+// keeps sound preferences independent of terrain and story randomness.
+const impacts=new Map();
+function impactBuffer(surface){
+ if(impacts.has(surface))return impacts.get(surface);
+ const rate=audio.sampleRate;
+ const [tone,decay,rough,ring]={
+  timber:[119,21,.16,318],sand:[73,35,.34,0],soil:[86,30,.27,0],
+  ice:[142,33,.32,1270],stone:[96,32,.16,469],metal:[127,23,.11,653],
+  shallows:[69,24,.47,0]
+ }[surface];
+ const clip=audio.createBuffer(1,Math.ceil(rate*.28),rate),out=clip.getChannelData(0);
+ let low=0,prev=0,local=tone;
+ for(let i=0;i<out.length;i++){
+  const x=i/rate;
+  local=(1664525*local+1013904223)>>>0;
+  const noise=local/2147483648-1;
+  low+=.135*(noise-low);
+  const strike=sin(TAU*tone*x*(1+.15*exp(-47*x)))*.41*exp(-decay*x);
+  const tail=.095*sin(TAU*ring*x)*exp(-18*x);
+  const scuff=surface==='ice'?noise-prev:surface==='shallows'?low*2.8:low+noise*.19;
+  const drag=rough*scuff*(exp(-24*x)+.61*exp(-35*abs(x-.063)));
+  out[i]=clamp((strike+drag+tail)*min(1,x*460,(.28-x)*50),-.94,.94);
+  prev=noise;
+ }
+ impacts.set(surface,clip);return clip;
+}
+function footSound(x,z,weight,side){
+ if(!settings.sound||!audio||audio.state==='suspended'||mode!=='game'||motion.quiet>0)return;
+ const terrain=floorAt(x,z);
+ const surface=deckAt(x,z)>=terrain?'timber':state.zone===1?'stone':state.zone===2?'metal':
+  state.zone===3?'ice':terrain<.04?'shallows':terrain<1.4?'sand':'soil';
+ const hit=audio.createBufferSource(),level=audio.createGain();
+ hit.buffer=impactBuffer(surface);
+ hit.playbackRate.value=1+.026*side+.039*sin(state.clock*13.7);
+ level.gain.value=.135*weight*(1-.65*motion.crouch);
+ hit.connect(level);
+ if(audio.createStereoPanner){
+  const pan=audio.createStereoPanner();
+  pan.pan.value=.14*side;level.connect(pan);pan.connect(audio.destination);
+ }else level.connect(audio.destination);
+ hit.start();motion.quiet=.115;
 }
 const keys=new Set();
 let stick=null,look=null,axisX=0,axisY=0;
@@ -1061,7 +1152,7 @@ function respawn(){
  delete state.call;
  centerView();resetMotion();
  [state.x,state.z]=spawns[state.zone];
- state.y=floorAt(state.x,state.z)+1.68;
+ state.y=supportAt(state.x,state.z)+1.68;
  state.yaw=0;state.pitch=-.14;state.oxygen=state.hp=100;
  velocity=0;swimming=false;
 }
@@ -1102,14 +1193,14 @@ function nearbyMaterial(){
   if(state.loot.includes(i))continue;
   const [x,z]=resources[i],dx=x-state.x,dz=z-state.z;
   if(abs(dx)>range||abs(dz)>range)continue;
-  const distance=hypot(dx,dz,state.y-floorAt(x,z)-.55);
+  const distance=hypot(dx,dz,state.y-supportAt(x,z)-.55);
   if(distance>range)continue;
   const aligned=(dx*sin(state.yaw)-dz*cos(state.yaw))/max(.01,hypot(dx,dz));
   if(distance>2&&aligned<.2)continue;
   const cost=distance-.9*aligned;
   if(cost>=score)continue;
   const eye=[state.x,state.y-.395*motion.crouch,state.z];
-  if(cameraLimit(eye,[dx,floorAt(x,z)+.55-eye[1],dz])<.98)continue;
+  if(cameraLimit(eye,[dx,supportAt(x,z)+.55-eye[1],dz])<.98)continue;
   best=i;score=cost;
  }
  return best;
@@ -1121,7 +1212,7 @@ function collectMaterial(id){
  state.loot.push(id);
  if(type)state.alloy++;else state.fiber++;
  motion.meal=null;
- motion.pickup={type,origin:[x,floorAt(x,z)+.55,z]};
+ motion.pickup={type,origin:[x,supportAt(x,z)+.55,z]};
  motion.reach=.42;
  chime(type?665:510,.22);save();
  toast(type?'Liga +1':'Fibra +1');
@@ -1241,7 +1332,7 @@ function moduleSite(){
    for(const o of obstacles)if(o.solid&&hypot(x-o.x,z-o.z)<o.radius+.36)reason='Encaixe ocupado';
   }
  }
- return {b,w,l,high,reason};
+ return {b,w,l,high:max(high,deckAt(b.x,b.z)),reason};
 }
 function moduleSupports(home,part){
  const b=localBed(home,part.side);
@@ -1450,7 +1541,7 @@ function drawKitchen(home){
  const link=(a,d,r,col,m=0)=>rod(a,d,r,r,col,m,9);
  let high=-Infinity;
  for(const u of [-.31,0,.31])for(const v of [-1.13,0,1.13])high=max(high,floorAt(...sitePoint(b,u,v)));
- const y=high+.79;
+ const y=max(high,deckAt(b.x,b.z))+.79;
  for(const sign of [-1,1]){
   for(const end of [-1,1]){
    const u=sign*.24,v=end*.94;
@@ -1481,7 +1572,7 @@ function drawGarden(home,eave){
  const at=(x,y,z)=>{const p=sitePoint(b,x,z);return [p[0],y,p[1]]};
  let high=-Infinity;
  for(const u of [-.31,0,.31])for(const v of [-1.13,0,1.13])high=max(high,floorAt(...sitePoint(b,u,v)));
- const top=high+.79;
+ const top=max(high,deckAt(b.x,b.z))+.79;
  const link=(a,d,r,col,m=0)=>rod(a,d,r,r,col,m,7);
  for(const u of [-.24,.24]){
   for(const v of [-.94,.94]){
@@ -1562,7 +1653,7 @@ function finishSite(confirm){
   }else{
    state.fiber-=2;state.alloy--;state.builds.push(b);
   }
-  if(b.kind==='Abrigo'){registerPosts(b);rebuildShelters()}
+  if(b.kind==='Abrigo'){registerPosts(b);rebuildShelters();trimGrass()}
   save();chime(390);toast(b.kind==='Abrigo'?'Abrigo construído':b.kind+' instalada');
  }
  draft=null;nextAnimation=0;hud();
@@ -1602,6 +1693,132 @@ function previewSite(){
  if(land)line(0,-l,2.65,0,l,2.65);
  else if(!garden)line(0,-.6,0,0,-.48,1.15);
 }
+// Terrain stays independent of construction. Only the upgrade flag is saved.
+// Rebuild the same local surfaces for graphics, movement and camera queries.
+const cabins=[];
+const landing=1.08,tread=.26,stairWidth=.85;
+function planCabin(b){
+ const c=cos(b.heading||0),s=sin(b.heading||0);
+ const sample=(u,v)=>floorAt(...sitePoint(b,u,v));
+ let high=-Infinity;
+ for(let i=-4;i<=4;i++)for(let j=-3;j<=3;j++)high=max(high,sample(.415*i,.36*j));
+ const ends=[];
+ for(const sign of [-1,1]){
+  let low=Infinity;
+  for(let i=-4;i<=4;i++)low=min(low,sample(i*.2125,sign*2.12));
+  ends.push(low);
+ }
+ // Lower the framing on slopes, keeping the boards clear of the soil.
+ const top=max(high+.125,min(high+.23,min(...ends)+.97));
+ const steps=ends.map(low=>max(.055,(top-low)/5));
+ const valid=max(...steps)<=.195;
+ let eave=high+2.16;
+ for(const u of [-1.86,0,1.86])for(const v of [-2.12,0,2.12])eave=max(eave,sample(u,v)+2.16);
+ if(b.foundation)eave=max(eave,top+2.24);
+ return {b,c,s,top,steps,valid,eave};
+}
+function deckAt(x,z,stairsOnly=false){
+ if(state.zone!==0)return -Infinity;
+ for(const {b,c,s,top,steps} of cabins){
+  if(!b.foundation)continue;
+  const dx=x-b.x,dz=z-b.z;
+  if(abs(dx)>2.8||abs(dz)>2.8)continue;
+  const u=abs(c*dx+s*dz),v=c*dz-s*dx;
+  if(u<=1.66&&abs(v)<=landing)return stairsOnly?-Infinity:top;
+  if(u<=stairWidth&&abs(v)<=2.12){
+   const n=clamp(1+floor((abs(v)-landing)/tread),1,4);
+   return top-n*steps[v<0?0:1];
+  }
+ }
+ return -Infinity;
+}
+function supportAt(x,z){return max(floorAt(x,z),deckAt(x,z))}
+function ceilingAt(x,z){
+ if(state.zone!==0)return Infinity;
+ let limit=Infinity;
+ for(const {b,c,s,eave} of cabins){
+  const dx=x-b.x,dz=z-b.z;
+  if(abs(dx)>3||abs(dz)>3)continue;
+  const u=abs(c*dx+s*dz),v=abs(c*dz-s*dx);
+  if(u>1.96||v>2.22)continue;
+  const roof=eave+.55*max(0,1-(u+.1)/1.86)-.055;
+  limit=min(limit,u<.22&&v<.22?eave+.14:roof);
+ }
+ return limit;
+}
+function foundationMenu(home){
+ if(home.foundation)return;
+ const {valid}=planCabin(home);
+ const build=button(valid?'Piso com escadas • 1 fibra + 1 liga':'Piso indisponível • desnível excessivo',()=>{
+  if(!waterAccess(home)||home.foundation||state.fiber<1||state.alloy<1||!planCabin(home).valid)return;
+  home.foundation=true;state.fiber--;state.alloy--;
+  rebuildShelters();
+  state.y=max(state.y,supportAt(state.x,state.z)+1.68);
+  resetMotion();velocity=0;nextAnimation=0;save();play();
+  toast('Piso instalado • entre pelas faixas luminosas');
+ });
+ build.disabled=!valid||state.fiber<1||state.alloy<1||!!motion.transfer;
+}
+function drawFoundation(layout,at){
+ const {top,steps,b,c,s}=layout;
+ const up=[0,1,0],side=[c,0,s],forward=[-s,0,c];
+ const plank=(u,v,w,d,y,h,col)=>{
+  const a=at(u-w,y,v-d),p=at(u-w,y,v+d),q=at(u+w,y,v+d),r=at(u+w,y,v-d);
+  const lower=point=>[point[0],y-h,point[2]];
+  const A=lower(a),P=lower(p),Q=lower(q),R=lower(r);
+  if(col===amber||col===metal)quad(a,p,q,r,col,0,up);
+  else{
+   const vert=(pos,t)=>point(pos,[c,s,t],col,13);
+   vert(a,v-d);vert(p,v+d);vert(q,v+d);
+   vert(a,v-d);vert(q,v+d);vert(r,v-d);
+  }
+  quad(p,P,Q,q,metal,0,forward);quad(a,r,R,A,metal,0,mul(forward,-1));
+  quad(q,Q,R,r,metal,0,side);quad(p,a,A,P,metal,0,mul(side,-1));
+  quad(A,R,Q,P,rubber,8,[0,-1,0]);
+ };
+ const post=(u,v,y)=>{
+  const base=floorAt(...sitePoint(b,u,v));
+  if(base>=y-.045)return;
+  rod(at(u,base-.13,v),at(u,y-.04,v),.075,.065,metal,0,7);
+  rod(at(u,base-.03,v),at(u,base+.065,v),.117,.097,ceramic,8,7);
+ };
+ for(let j=0;j<12;j++){
+  const v=(j-5.5)*.18;
+  plank(0,v,1.66,.089,top,.11,mul(wood,.91+.13*sin(j*37)));
+ }
+ for(const sign of [-1,1]){
+  const rise=steps[sign<0?0:1];
+  for(const u of [-1.54,0,1.54])post(u,sign*.96,top);
+  plank(0,sign*(landing-.033),1.66,.032,top+.004,max(.14,rise+.02),metal);
+  for(const edge of [-1,1]){
+   const u=edge*1.54,v=sign*.96;
+   const base=max(floorAt(...sitePoint(b,u,v)),top-.57);
+   rod(at(u,base,v),at(edge*1.04,top-.08,v),.037,.037,metal,0,6);
+   plank(edge*.76,sign*(landing-.033),.085,.034,top+.008,.019,amber);
+  }
+  plank(sign*1.6,0,.04,landing,top+.005,.13,metal);
+  for(let j=1;j<=4;j++){
+   const v=sign*(landing+(j-.5)*tread),y=top-j*rise;
+   plank(0,v,stairWidth,tread/2,y,rise+.045,mul(wood,1+.07*j));
+   for(const k of [-1,1]){
+    const u=k*.76;
+    const front=at(u,y-.057,v+sign*tread*.5);
+    rod(front,add(front,mul(forward,.008*sign)),.023,.023,aqua,4,7);
+   }
+   plank(0,v+sign*.108,stairWidth,.02,y+.003,.038,amber);
+   for(const edge of [-1,1]){
+    const u=edge*.744;
+    const light=at(u,y+.006,v);
+    rod(light,add(light,[0,.005,0]),.03,.027,aqua,4,7);
+    if(j===1||j===4)post(u,v,y);
+   }
+  }
+  for(const edge of [-1,1]){
+   const u=edge*.755;
+   rod(at(u,top-.105,sign*landing),at(u,top-4*rise-.105,sign*2.12),.064,.064,metal,0,6);
+  }
+ }
+}
 function registerPosts(b){
  if(b.bed)moduleSupports(b,b.bed);
  if(b.kitchen)moduleSupports(b,b.kitchen);
@@ -1612,14 +1829,17 @@ function registerPosts(b){
 }
 // Rebuild only when placing a shelter or loading a zone, never in the actor loop.
 function rebuildShelters(){
- if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo')fieldShelter(b);
+ cabins.length=0;
+ if(state.zone===0)for(const b of state.builds)if(b.kind==='Abrigo'){
+  const layout=planCabin(b);
+  cabins.push(layout);fieldShelter(b,layout);
+ }
  spatialUpload(shelters);
 }
-function fieldShelter(b){
+function fieldShelter(b,layout){
  const at=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]};
- let high=-Infinity;
- for(const u of [-1.86,0,1.86])for(const v of [-2.12,0,2.12])high=max(high,floorAt(...sitePoint(b,u,v)));
- const eave=high+2.16,ridge=eave+.55;
+ const eave=layout.eave,ridge=eave+.55;
+ if(b.foundation)drawFoundation(layout,at);
  if(b.bed)drawGarden(b,eave);
  if(b.kitchen)drawKitchen(b);
  if(b.purifier)drawPurifier(b,eave);
@@ -1670,7 +1890,7 @@ function inventory(){
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
-  if(home&&!state.sailing){gardenMenu(home);kitchenMenu(home);waterMenu(home)}
+  if(home&&!state.sailing){foundationMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)}
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -1993,7 +2213,7 @@ const pulse=()=>((state.clock%6)/6)*32;
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{stepOffset:0,stairs:0,quiet:0,headPitch:0,bubbles:[],breath:.26,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -2001,7 +2221,7 @@ function approach(value,goal,rate,dt){
 }
 function steer(strafe,ahead,intensity,running,dt){
  const s=state,m=motion;
- const ground=floorAt(s.x,s.z)+1.68;
+ const ground=supportAt(s.x,s.z)+1.68;
  const unsupported=s.y>ground+.08&&!swimming;
 
  const walkSpeed=running?5.65:2.18-1.07*m.crouch;
@@ -2009,8 +2229,9 @@ function steer(strafe,ahead,intensity,running,dt){
  if(!swimming&&intensity>.05){
   const x=s.x+.45*(sin(s.yaw)*ahead+cos(s.yaw)*strafe)/intensity;
   const z=s.z+.45*(sin(s.yaw)*strafe-cos(s.yaw)*ahead)/intensity;
-  const rise=floorAt(x,z)+1.68-ground;
+  const rise=supportAt(x,z)+1.68-ground;
   speed/=1+clamp(rise*1.36,0,1.7);
+  if(m.stairs>.01)speed=min(speed,walkSpeed*(1-m.stairs)+m.stairs*(running?2.08:1.28-.43*m.crouch));
  }
  const dx=(sin(s.yaw)*ahead+cos(s.yaw)*strafe)*speed;
  const dz=(sin(s.yaw)*strafe-cos(s.yaw)*ahead)*speed;
@@ -2025,8 +2246,10 @@ function stepContacts(dx,dz,speed,dt,grounded){
  const m=motion,s=state;
  const cy=cos(s.yaw),sy=sin(s.yaw);
  const distance=hypot(dx,dz);
- const stride=(1.48+1.16*m.run)*(1-.32*m.crouch);
- if(grounded)m.phase=(m.phase+TAU*distance/stride)%TAU;
+ const flat=(1.48+1.16*m.run)*(1-.32*m.crouch);
+ const stride=flat+(.65+.14*m.run-flat)*m.stairs;
+ const advance=grounded?distance/stride:0;
+ if(grounded)m.phase=(m.phase+TAU*advance)%TAU;
  for(let i=0;i<2;i++){
   const foot=m.feet[i],side=i*2-1;
   const width=side*(.118+.04*m.crouch);
@@ -2036,7 +2259,8 @@ function stepContacts(dx,dz,speed,dt,grounded){
    continue;
   }
   const phase=(m.phase/TAU+.25+.5*i)%1;
-  const support=.445-.23*m.run;
+  const support=.445-.23*m.run*(1-m.stairs);
+  if(phase<advance&&speed>.16)footSound(foot.x,foot.z,.54+.42*m.run+.16*m.stairs,side);
   const error=hypot(foot.x-restX,foot.z-restZ);
   if(speed<.075){
    const settle=1-exp(-13*dt);
@@ -2054,7 +2278,7 @@ function stepContacts(dx,dz,speed,dt,grounded){
    const blend=1-exp(-dt*(20+18*m.run));
    foot.x+=(restX+dx/distance*forward-foot.x)*blend;
    foot.z+=(restZ+dz/distance*forward-foot.z)*blend;
-   foot.lift=sin(PI*progress)*(.135+.17*m.run)*m.pace;
+   foot.lift=sin(PI*progress)*((.135+.17*m.run)*m.pace+.155*m.stairs);
    foot.locked=false;
   }
   const wx=foot.x-s.x,wz=foot.z-s.z;
@@ -2190,9 +2414,16 @@ function update(dt){
  }else if(raft){
   if(allowed[state.zone])damageHull(raft,abs(motion.throttle));
   motion.throttle=0;motion.vx=motion.vz=0}
- const ground=floorAt(state.x,state.z)+1.68;
- const previousGround=floorAt(oldX,oldZ)+1.68;
+ const ground=supportAt(state.x,state.z)+1.68;
+ const previousGround=supportAt(oldX,oldZ)+1.68;
+ const step=ground-previousGround;
+ const onSteps=state.zone===0&&!raft&&!swimming&&cabins.length&&
+   (deckAt(state.x,state.z,true)>-Infinity||deckAt(oldX,oldZ,true)>-Infinity);
+ motion.stairs=approach(motion.stairs,onSteps?1:0,15,dt);
+ motion.quiet=max(0,motion.quiet-dt);
+ motion.stepOffset=approach(motion.stepOffset,0,17,dt);
  if(!swimming&&!raft&&state.y<=previousGround+.015&&velocity<=0&&abs(ground-previousGround)<.24){
+  if(onSteps)motion.stepOffset=clamp(motion.stepOffset-step,-.28,.28);
   state.y=ground;
  }
  // Finish the airborne arc before changing to buoyancy.
@@ -2212,8 +2443,13 @@ function update(dt){
   if(!deep&&key('Space')&&!motion.jumpHeld&&state.y<=ground+.05&&velocity<=0)velocity=4.25;
   velocity-=dt*10.8;
   state.y=max(ground,state.y+velocity*dt);
+  const ceiling=ceilingAt(state.x,state.z)-.155;
+  if(state.y>ceiling){state.y=max(ground,ceiling);velocity=min(0,velocity)}
   if(state.y<=ground){
-   if(velocity< -2.2)motion.land=min(.14,-velocity*.025);
+   if(velocity< -2.2){
+    motion.land=min(.14,-velocity*.025);
+    footSound(state.x,state.z,.8+motion.land*3,0);
+   }
    velocity=0;
   }
  }
@@ -2715,6 +2951,7 @@ function suit(sealed,close=false){
 function solePitch(x,z,yaw,weight){
  if(weight<=.001)return 0;
  const dx=sin(yaw),dz=-cos(yaw);
+ if(deckAt(x,z)>-Infinity)return 0;
  const heel=floorAt(x-.102*dx,z-.102*dz);
  const toe=floorAt(x+.186*dx,z+.186*dz);
  return clamp(atan2(toe-heel,.288),-.48,.48)*weight;
@@ -2809,7 +3046,7 @@ function diver(){
  const s=state,m=motion;
  const start=cursor;
  const swing=sin(m.phase),drive=m.pace*(1-m.air);
- const bounce=.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
+ const bounce=m.stepOffset*.57+.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
  const yaw=s.yaw,swim=m.dive;
  const lean=swim*(1.28-s.pitch*.46);
  const bend=(drive*m.front*(.06+.14*m.run)+.36*m.crouch)*(1-swim);
@@ -2825,7 +3062,7 @@ function diver(){
   const fx=foot.x??rx,fz=foot.z??rz;
   const lateral=(fx-root[0])*cos(yaw)+(fz-root[2])*sin(yaw);
   const fore=(fx-root[0])*sin(yaw)-(fz-root[2])*cos(yaw)+side*.13*m.air;
-  const surface=s.sailing||m.transfer ? root[1] : floorAt(fx,fz);
+  const surface=s.sailing||m.transfer ? root[1] : supportAt(fx,fz);
   const base=.103+clamp(surface-root[1],-.16,.23+.395*m.crouch)*(1-m.air);
   const ankle=[lateral*(1-swim)+swim*side*.13,base+(foot.lift||0)+m.air*(side===1?.32:.12),fore];
   if(swim){
@@ -3035,7 +3272,7 @@ function firstPersonHands(){
  for(const side of [-1,1]){
   const stroke=m.stroke+(side>0?PI:0);
   const reach=side>0?sin(PI*m.reach/.42):0;
-  const sway=m.pace*sin(m.phase)*side*(1-m.air);
+  const sway=m.pace*sin(m.phase)*side*(1-m.air)*(1-.55*m.stairs);
   const sleeve=[side*.29,-.32,.16];
   const wrist=mix([side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach],
     [side*(.257+(.037+.089*m.effort)*sin(stroke)),
@@ -3069,7 +3306,7 @@ function actors(){
  if(s.zone===0){
   for(let i=0;i<resources.length;i++){
    if(s.loot.includes(i))continue;
-   let [x,z,type]=resources[i],y=floorAt(x,z);
+   let [x,z,type]=resources[i],y=supportAt(x,z);
    if(type){
     rod([x,y,z],[x+.25,y+.68,z],.28,.23,metal);
     rod([x+.18,y+.5,z],[x+.21,y+.57,z],.26,.26,amber,4);
@@ -3143,7 +3380,9 @@ function cameraLimit(origin,delta){
  for(let i=1;i<=samples;i++){
   const u=i/samples;
   if(u>limit)break;
-  if(y+dy*u<floorAt(x+dx*u,z+dz*u)+.18){
+  const px=x+dx*u,pz=z+dz*u,py=y+dy*u;
+  const roof=ceilingAt(px,pz);
+  if(py<supportAt(px,pz)+.18||(py>=roof-.1&&py<=roof+.32)){
    limit=(i-1)/samples;break;
   }
  }
@@ -3152,7 +3391,7 @@ function cameraLimit(origin,delta){
 function camera(dt=0){
  const s=state;
  let eye=bodyOrigin(),forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
- if(mode==='game')eye[1]-=.395*motion.crouch;
+ if(mode==='game')eye[1]+=motion.stepOffset-.395*motion.crouch;
  if(mode==='home'||mode==='film'){
   let target,angle=filmTime*.21;
   if(mode==='film'&&s.stage===6){
@@ -3190,7 +3429,7 @@ function camera(dt=0){
    const pitch=(tr.pitch??s.pitch)*(1-weight)+s.pitch*weight;
    forward=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
   }
-  const walk=m.pace*(1-m.air)*(1-m.dive);
+  const walk=m.pace*(1-m.air)*(1-m.dive)*(1-.62*m.stairs);
   const lateral=.012*walk*sin(m.phase)*settings.bob;
   eye[0]+=lateral*cos(s.yaw);eye[2]+=lateral*sin(s.yaw);
   eye[1]+=settings.bob*((.016+.009*m.run)*walk*cos(2*m.phase)-m.land*.42+
@@ -3261,6 +3500,7 @@ function frame(now){
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,innerWidth<innerHeight?1.03:1.34);
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
  draw(scenery,cam);
+ if(grass.count)draw(grass,cam);
  if(shelters.count)draw(shelters,cam);
  const pose=mode+(state.third?(motion.closeView?'close':'body'):'hands');
  if(now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){

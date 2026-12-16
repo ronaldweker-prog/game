@@ -92,6 +92,14 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Ajustados antebraços e fechamento da mão na coleta em primeira pessoa. A malha externa também acompanha material, coletor, alimento e cantil. Fora da pilotagem a câmera continua em primeira pessoa. Essas poses externas foram verificadas isoladamente.
 - Simulação local conferiu 8.192 soluções dos braços, 200 pares de poses nas duas câmeras, transições de pilotagem, giro cruzando ±180°, proteção contra coleta duplicada e regressões anteriores. Renderização em OpenGL ES de coleta, consumo e leme. Pendem validação visual contínua em dispositivo, transição para a câmera externa e ajuste fino dos dedos e do contato da boca.
 
+## 16 de dezembro de 2026
+
+### Piso elevado, apoio e áudio
+
+- Dentro de um abrigo, o PAC oferece um piso opcional com duas escadas por 1 fibra e 1 liga. O encaixe verifica o desnível local. Abrigos antigos mantêm o solo original até a instalação. A malha e o apoio usam as mesmas alturas. Horta e cozinha acompanham a plataforma. A construção limpa a vegetação baixa sem regenerar a ilha.
+- Passos mais curtos nos degraus, elevação dos pés, amortecimento vertical da câmera e limite de salto sob o telhado. Impactos de bota sintetizados para sete superfícies, com volume por postura, corrida e pouso.
+- Verificação repetível com `node tests/abrigo.cjs` usando DOM, áudio e WebGL simulados. Inclui travessia de ida e volta por teclado e toque, borda alta, teto, custo único, recarga, troca de zona, módulos e silêncio. Também passaram as simulações locais de campanha, frota, animação e sobrevivência. Renderizações OpenGL ES conferidas com e sem módulos. Pendentes escuta real, desempenho no POCO e avaliação de colisões nos extremos de inclinação.
+
 ## Próximas lacunas
 
-Priorizar apoio em escadas, contato das mãos com estruturas, colisões de estruturas construídas, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
+Priorizar contato das mãos com estruturas, colisões laterais e corrimãos, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
