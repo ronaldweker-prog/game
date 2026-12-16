@@ -206,6 +206,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Luvas de perto com superfícies contínuas nas falanges, palma assimétrica e flexão do polegar. Mangas com costuras e cores do traje na exploração e na pilotagem. PAC com aro e marcações. Transições graduais entre repouso, nado e uso de objetos. Sem mudanças nos saves.
 - `node tests/luvas.cjs` verifica malhas, curvatura, retorno do alcance e limites de vértices em retrato e paisagem. As mãos e braços em repouso passaram de 7.944 para 8.520 vértices em paisagem. Passaram Ártico, mergulho, passos, abrigo, coleta, Lia e campanha local. Comparadas três poses em OpenGL ES por software. Falta medir custo real no POCO e PC e revisar contato dos dedos com objetos em movimento.
 
+### Ilha das Marés
+
+- Trilha de terra, casca das palmeiras, grama baixa e folhas com nervura e vento. As sombras das copas acompanham o sol por projeção aproximada em duas alturas na ilha inicial. Uma textura RGBA de 512 × 512 também guarda a sombra de contato. Removidos triângulos degenerados das copas. Cenário e vegetação juntos passaram de 465.837 para 496.275 vértices antes do descarte por câmera.
+- `node tests/ilha.cjs` verificou posição das raízes, corte ao construir, retorno do Ártico e nenhum novo envio de textura em 120 atualizações. Passaram também luvas, Ártico, mergulho, passos, abrigo, coleta, Lia e campanha local. Conferidos ilha e recife em OpenGL ES por software. Faltam medir o custo da vegetação no POCO e PC e ampliar a cobertura das sombras para as outras ilhas.
+
 ## Próximas lacunas
 
 Priorizar interação física com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

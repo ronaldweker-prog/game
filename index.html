@@ -104,7 +104,7 @@ flat out int M;
 void main(){
  P=pos;N=norm;C=tint;M=int(mat);
  // View-space arms follow the current camera even between animation uploads.
- if(M>=16){
+ if(M>=16 && M<32){
   M-=16;
   mat3 basis=mat3(right,up,forward);
   P=eye+basis*pos;
@@ -113,6 +113,10 @@ void main(){
   return;
  }
  if(M==10)P+=(right*norm.x+up*norm.y)*norm.z;
+ if(M==32){
+  float wind=sin(time*1.84+pos.x*.77+pos.z*.49)+.37*sin(4.2*time+pos.z*1.8);
+  P.xz+=vec2(.95,.31)*(.052+.13*storm)*wind*norm.y*norm.y;
+ }
  if(M==15){
   float bend=clamp(length(N)-1.,0.,1.);
   float wind=(.052+storm*.14)*bend*bend;
@@ -150,7 +154,7 @@ uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform float time,light,storm,lamp,wave;
 uniform int zone;
-uniform sampler2D noiseMap;
+uniform sampler2D noiseMap,shadeMap;
 out vec4 color;
 float noise(vec2 q){return texture(noiseMap,q/256.).r;}
 float fb(vec2 q){return noise(q)*.5+noise(q*2.17)*.27+noise(q*4.74)*.15+noise(q*10.1)*.08;}
@@ -172,6 +176,18 @@ float rockNoise(vec3 p,vec3 weights){
                    textureLod(noiseMap,p.xz,0.).r,
                    textureLod(noiseMap,p.xy,0.).r);
  return dot(samples,weights)-.5;
+}
+float palmShade(){
+ vec2 uv=.5+P.xz/48.;
+ float edge=1.-smoothstep(.42,.5,max(abs(uv.x-.5),abs(uv.y-.5)));
+ if(edge<=0.)return 1.;
+ vec2 ray=sun.xz/(48.*max(.38,sun.y));
+ vec2 breeze=.0016*vec2(sin(time*1.6+P.x*.8+P.z),0.);
+ vec4 local=textureLod(shadeMap,uv,0.);
+ float low=textureLod(shadeMap,uv+ray*5.4-breeze,0.).r;
+ float high=textureLod(shadeMap,uv+ray*8.1-breeze,0.).g;
+ float shade=max(low,high)*smoothstep(.08,.33,sun.y)*(1.-.83*storm);
+ return (1.-edge*shade*.56)*(1.-edge*local.b*.61);
 }
 vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
  vec3 w=n*n;
@@ -200,6 +216,16 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
   float sand=(1.-stone)*(1.-smoothstep(.67,1.56,P.y));
   float ripple=sin(dot(P.xz,vec2(9.,39.))+broad*12.+chips*2.);
   variation=mix(variation,.11*broad+.12*chips+.15*grit+.27*detail+nearby*ripple*.058,sand);
+  if(!boulder){
+   float soil=smoothstep(1.4,2.12,P.y)*(1.-stone);
+   float moss=smoothstep(-.24,.29,broad+.68*chips+.44*grit);
+   vec3 turf=mix(vec3(.303,.313,.145),vec3(.214,.413,.127),moss);
+   base=mix(base,turf,.82*soil);
+   variation=mix(variation,.18*broad+.12*chips+.31*grit+.32*detail,soil);
+   float path=1.-smoothstep(.43,1.64,abs(P.x+.41*sin(P.z*.68))+.35*broad+.28*chips);
+   path*=smoothstep(3.,9.,P.z)*(1.-smoothstep(17.,20.,P.z));
+   base=mix(base,vec3(.51,.385,.227),path*soil*.85);
+  }
   float wetLine=.24+.105*storm+.075*broad+.04*chips;
   float damp=1.-smoothstep(wetLine-.12,wetLine+.18,P.y);
   base*=mix(vec3(1.),vec3(.62,.69,.74),damp);
@@ -307,12 +333,27 @@ void main(){
   alpha=clamp(.32+.55*fres+.43*smoothstep(.4,5.,-C.x)+foam,.3,1.);
   if(wet){c=vec3(.35,.95,1.);alpha=.64;}
  }else{
-  vec3 n=M==13?vec3(0.,1.,0.):normalize(N);
+  vec3 n=(M==13||M==32)?vec3(0.,1.,0.):normalize(N);
   vec2 uv=P.xz+P.y*vec2(.53,.91);
   float grain=(M==3||M==13)?fb(uv*3.)-.5:0.;
   vec3 albedo=C;
   if(M==1||M==6)albedo=groundColor(C,n,dist,M==6);
   float diffuse=max(.0,dot(n,sun))*(1.-storm*.73);
+  if(M==33){
+   float bark=noise(vec2(P.x+P.z,P.y)*vec2(26.,3.));
+   float band=sin(46.*P.y+3.*bark+1.7*sin(P.x*6.+P.z*2.));
+   albedo=C*vec3(1.31,1.54,1.72)*(.82+.43*bark+.16*band);
+   albedo+=.054*smoothstep(.68,1.,band);
+  }
+  if(M==32){
+   float along=N.y,across=abs(N.x);
+   n=normalize(vec3(-cos(N.z)*.38-sin(N.z)*N.x,.8,sin(N.z)*-.38+cos(N.z)*N.x));
+   float line=1.-smoothstep(.015,.12,across);
+   float vein=sin((along-.17*across)*76.);
+   albedo=mix(C*.37,C*vec3(1.54,1.36,1.04),smoothstep(.08,.97,along));
+   albedo+=(1.-smoothstep(2.,7.,dist))*(line*.087+.023*vein)*vec3(.93,1.,.36);
+   diffuse=(.22+.86*abs(dot(n,sun)))*(1.-storm*.73);
+  }
   if(M==13){
    // Plank tangent and transverse coordinate ride in the normal slot.
    vec2 t=vec2(dot(P.xz,N.xy),N.z);
@@ -324,6 +365,10 @@ void main(){
    diffuse*=.67;
   }
   c=albedo*(vec3(.29,.41,.53)+.12*n.y+vec3(1.,.89,.68)*diffuse*.78);
+  if(zone==0 && (M==1||M==32||M==6) && P.y>.2){
+   float shade=palmShade();
+   c*=mix(vec3(.09,.18,.32),vec3(1.),shade);
+  }
   if((M==1||M==13||M==14)&&abs(P.y-foot.y)<1.6){
    vec2 shift=P.xz-foot.xz;
    vec2 shadow=-sun.xz*(.9+1.7*(1.-max(0.,sun.y)));
@@ -651,12 +696,43 @@ function resolveDecks(x,z,dt){
  }
  return [x,z];
 }
+// Local canopy atlas for Ilha das Marés. Two crown heights and a
+// ground-contact channel share one upload, independent of solar time.
+const shadeSize=512,shadeSpan=48;
+const shadeTexture=gl.createTexture();
+let canopy=null;
+function shadeSpot(p,r,channel,strength){
+ const scale=shadeSize/shadeSpan,x=p[0]*scale+shadeSize/2,z=p[2]*scale+shadeSize/2;
+ const radius=max(.85,r*scale),inv=1/(radius*radius);
+ // Transparent outer texels prevent clamped shadows stretching at sunrise.
+ const right=min(shadeSize-2,floor(x+radius)),bottom=min(shadeSize-2,floor(z+radius));
+ for(let j=max(1,floor(z-radius));j<=bottom;j++){
+  const dz=(j-z)*(j-z);
+  for(let i=max(1,floor(x-radius));i<=right;i++){
+   const weight=1-((i-x)*(i-x)+dz)*inv;
+   const offset=4*(j*shadeSize+i)+channel;
+   if(weight>0)canopy[offset]=max(canopy[offset],floor(strength*weight));
+  }
+ }
+}
+function uploadShade(){
+ gl.activeTexture(gl.TEXTURE1);
+ gl.bindTexture(gl.TEXTURE_2D,shadeTexture);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,shadeSize,shadeSize,0,gl.RGBA,gl.UNSIGNED_BYTE,canopy);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.uniform1i(gl.getUniformLocation(program,'shadeMap'),1);
+ gl.activeTexture(gl.TEXTURE0);
+}
 function palm(x,z,h){
  block(x,z,.032*h,height(x,z)-.2,height(x,z)+h*.63);
  const base=[x,height(x,z)-.16,z],bend=random()*TAU;
  const trunk=t=>add(base,[h*.22*t*t*cos(bend),h*t,h*.22*t*t*sin(bend)]);
- for(let i=0;i<13;i++)rod(trunk(i/13),trunk((i+1)/13),h*(.037-.0015*i),h*(.032-.0015*i),mul(wood,.76+.2*random()),6,7);
+ for(let i=0;i<13;i++)rod(trunk(i/13),trunk((i+1)/13),h*(.037-.0015*i),h*(.032-.0015*i),mul(wood,.76+.2*random()),33,7);
  const crown=trunk(1);
+ const local=hypot(x,z)<22;
+ if(local)shadeSpot(base,h*.122,2,233);
  for(let j=0;j<12;j++){
   const a=j*2.4,rad=[cos(a),0,sin(a)],side=[-sin(a),0,cos(a)];
   const reach=h*(.35+random()*.22),lift=.25+random()*.66;
@@ -667,7 +743,13 @@ function palm(x,z,h){
    for(let sign of [-1,1]){
     const s=reach*(.05+.14*sin(PI*t));
     const tip=add(add(q,mul(side,s*sign)),add(mul(rad,s*.63),[0,-s*.77,0]));
-    quad(p,q,tip,mix(tip,p,.21),mul(green,.72+random()*.36),3,unit(add([0,1,0],mul(side,sign*.67))));
+    // One tapered leaflet per side. The old fourth corner lay on
+    // the diagonal, so the second triangle had zero area.
+    tri(p,q,tip,mul(green,.72+random()*.36),3,unit(add([0,1,0],mul(side,sign*.67))));
+    if(local){
+     const mid=mix(p,q,.5);
+     for(let m=0;m<6;m++)shadeSpot(mix(mid,tip,m/6),.24-.019*m,h<6.7?0:1,252);
+    }
    }
   }
  }
@@ -723,13 +805,8 @@ function grid(size,step,sea=false){
    if(state.zone===1)c=[.21,.28,.38];
    if(state.zone===3)c=[.84,.94,1];
    if(!sea && h>.5 && state.zone===0){
-    let shade=1;
-    for(let [px,pz,ph] of palms){
-     const dist=hypot(x-px+ph*.8,z-pz-ph*.62);
-     if(dist<3)shade=min(shade,.53+dist*.15);
-    }
     const contact=min(hypot(x+4,z-10)/3.6,hypot(x-6,z+3)/4);
-    c=mul(c,shade*clamp(contact,.3,1));
+    c=mul(c,clamp(contact,.3,1));
    }
    row.push([[x,sea?0:h,z],n,sea?[h,0,0]:c]);
   }
@@ -797,17 +874,30 @@ function capsule(x,z){
 }
 // Retain only the small ground-cover batch. Building a shelter clears
 // intersecting tufts without re-seeding or rebuilding the whole island.
+// Four triangles per blade. The normal slot carries signed edge distance,
+// root-to-tip weight and the azimuth of the central rib.
+function islandBlade(x,y,z,a,l,tint){
+ const u=cos(a),v=sin(a),w=.104*l+.009;
+ const foot=[x,y-.038,z],tip=[x+u*l,y+l*.52,z+v*l];
+ const rib=[x+u*l*.43,y+l*.66,z+v*l*.43];
+ const put=(p,edge,t)=>point(p,[edge,t,a],tint,32);
+ for(const sign of [-1,1]){
+  const edge=[rib[0]-sign*v*w,rib[1]-.54*w,rib[2]+sign*u*w];
+  put(foot,0,0);put(edge,sign,.52);put(rib,0,.52);
+  put(rib,0,.52);put(edge,sign,.52);put(tip,0,1);
+ }
+}
 const grass=buffer();
 let tufts=null;
 function trimGrass(){
  if(!tufts||state.zone!==0){grass.count=0;return}
- const floats=7*6*10;
+ const floats=7*12*10;
  for(let i=0;i<tufts.length;i+=floats){
-  const x=tufts[i],z=tufts[i+2];
+  const x=tufts[i],z=tufts[i+2],margin=tufts[i+3]===-1?1.05:.52;
   let clear=false;
   for(const {b,c,s} of cabins){
    const dx=x-b.x,dz=z-b.z;
-   if(abs(dx*c+dz*s)<2.18&&abs(dz*c-dx*s)<2.64){clear=true;break}
+   if(abs(dx*c+dz*s)<2.18+margin&&abs(dz*c-dx*s)<2.64+margin){clear=true;break}
   }
   if(!clear){vertices.set(tufts.subarray(i,i+floats),cursor);cursor+=floats}
  }
@@ -866,6 +956,8 @@ function makeWorld(){
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
  if(zone===0){
+  canopy??=new Uint8Array(shadeSize*shadeSize*4);
+  canopy.fill(0);
   palms=[[7,10,8],[-10,11,7],[12,4,9],[-14,3,6],[2,-10,9]];
   for(let i=0;i<33;i++){
    let [x,z,r]=islands[i%4],a=random()*TAU,d=r*(.2+random()*.52);
@@ -888,16 +980,31 @@ function makeWorld(){
   for(let i=0;i<870;i++){
    const x=random()*32-16,z=random()*32-16,y=height(x,z);
    if(y<1.67||abs(x)<2)continue;
+   const ground=floorAt(x,z);
+   shadeSpot([x,ground,z],.45,2,174);
    for(let j=0;j<7;j++){
-    const a=random()*TAU,l=.1+random()*.48;
-    const bottom=[x,y-.12,z],tip=[x+cos(a)*l,y+l*.8,z+sin(a)*l];
-    const mid=mix(bottom,tip,.59);mid[1]+=.13;
-    const leaf=[.09+random()*.15,.22+random()*.25,.072];
-    const offset=[sin(a)*.066,0,-cos(a)*.066];
-    tri(bottom,sub(mid,offset),add(mid,offset),mul(leaf,.67),3,[cos(a),.63,sin(a)]);
-    tri(tip,add(mid,offset),sub(mid,offset),leaf,3,[sin(a),.75,cos(a)]);
+    const a=random()*TAU,l=.16+random()*.5;
+    islandBlade(x,ground,z,a,l,[.12+random()*.16,.29+random()*.24,.071]);
    }
   }
+  // Keep world generation deterministic even when changing the grass.
+  const grassSeed=seed;
+  for(let i=0;i<470;i++){
+   const x=random()*26-13,z=random()*26-10,y=floorAt(x,z);
+   if(y<1.79||abs(x+.41*sin(z*.68))<1.18)continue;
+   // Same number of vertices as a rosette so construction can clear both.
+   for(let k=0;k<28;k++){
+    const a=random()*TAU,r=.55*random(),u=cos(a),v=sin(a);
+    const px=x+r*u,pz=z+r*v,py=floorAt(px,pz)-.018;
+    const tint=[.23+random()*.09,.41+random()*.13,.105];
+    const tip=[px+u*.055,py+.08+.115*random(),pz+v*.055];
+    point([px-.019*v,py,pz+.019*u],[-1,0,a],tint,32);
+    point([px+.019*v,py,pz-.019*u],[1,0,a],tint,32);
+    point(tip,[0,.76,a],tint,32);
+   }
+  }
+  seed=grassSeed;
+  uploadShade();
   tufts=vertices.slice(leavesStart,cursor);cursor=leavesStart;
   for(const port of ports){
    if(port.x===-4||state.ending>=0)capsule(port.x,port.z);
