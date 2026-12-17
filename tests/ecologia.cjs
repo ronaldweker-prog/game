@@ -18,6 +18,12 @@ for(const [i,j] of [[0,0],[1,1],[8,0]]){
  cursor=0;duneRunner(p,true);assert.ok(cursor>70000&&cursor<200000&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
  const b=birdPose(i,j);tideBird(b,true);assert.ok(cursor>10000&&cursor<80000&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
 }
+const poseBase=landPose(0,0);
+const stanceA=animalFoot({...poseBase,distance:8.18},1,1);
+const stanceB=animalFoot({...poseBase,distance:8.39},1,1);
+assert.ok(hypot(...sub(stanceA.world,stanceB.world))<1e-9&&stanceA.lift===0&&stanceB.lift===0);
+const swing=animalFoot({...poseBase,distance:8.79},1,1);
+assert.ok(swing.lift>.03&&hypot(...sub(swing.world,stanceA.world))>.02);
 assert.equal(JSON.stringify(e),baseline);
 const m=ecoRecord(true,0);const food=m.food,fish=m.fish;
 ecoHarvest(true,0);assert.ok(m.food<food&&m.stress>0);

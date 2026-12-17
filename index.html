@@ -7615,7 +7615,7 @@ function landPose(i,j,clock=state.calendar){
  const a=distance/route.r,phase=localClock%35;
  const x=route.x+route.r*cos(a),z=route.z+route.r*sin(a),y=floorAt(x,z);
  const speed=(phase<1?phase:phase<26?1:phase<27?27-phase:0)*.86+fear*1.65;
- return {x,y,z,fx:-sin(a),fz:cos(a),distance,speed,fear,graze:smoothPart((phase-27)/1.2)*(1-smoothPart((phase-33.7)/1.3))*(1-fear),i,j};
+ return {x,y,z,fx:-sin(a),fz:cos(a),route,distance,speed,fear,graze:smoothPart((phase-27)/1.2)*(1-smoothPart((phase-33.7)/1.3))*(1-fear),i,j};
 }
 function tickWildlife(dt){
  if(state.zone!==0||state.stage<3||swimming||state.sailing||activeSub()||subMotion.transfer)return;
@@ -7651,23 +7651,32 @@ function transformAnimal(start,p){
 }
 // Quadruped: a continuous stride with diagonal pairs, terrain-sampled
 // hooves, independently bent hocks and knees, a mobile neck and ears.
+// Sample the contact point at the middle of the support interval.
+// This anchors each sole in world space while the animal follows a curve;
+// a returning foot moves to the next contact rather than sliding.
+function animalFoot(p,front,side){
+ const stride=.81,stance=.68,offset=front===side?0:.5;
+ const phase=((p.distance/stride+offset)%1+1)%1;
+ const d=p.distance-phase*stride+stance*.5*stride+front*.40;
+ const anchor=travel=>{
+  const a=travel/p.route.r,r=p.route.r+side*.166;
+  return [p.route.x+r*cos(a),p.route.z+r*sin(a)];
+ };
+ let world=anchor(d),lift=0;
+ if(phase>=stance){
+  const q=(phase-stance)/(1-stance);
+  world=mix(world,anchor(d+stride),smoothPart(q));lift=sin(PI*q)*(.11+.11*p.fear);
+ }
+ const dx=world[0]-p.x,dz=world[1]-p.z,ground=floorAt(...world);
+ return {world,ground,lift,local:[dx*p.fz-dz*p.fx,ground-p.y+.042+lift,dx*p.fx+dz*p.fz]};
+}
 function duneRunner(p,detail){
  const start=cursor,segments=detail?14:8,fur=[.50,.32,.19],dark=[.25,.15,.092],cream=[.79,.65,.43],hoof=[.11,.085,.075];
- const stride=.81,stance=.68,legs=[];
+ const stride=.81,legs=[];
  let ground=0;
  for(const front of [-1,1])for(const side of [-1,1]){
-  const phase=((p.distance/stride+(front===side?0:.5))%1+1)%1;
-  let travel,lift=0;
-  if(phase<stance)travel=stride*(stance*.5-phase);
-  else{
-   const q=(phase-stance)/(1-stance);
-   travel=stride*(-stance*.5+stance*smoothPart(q));
-   lift=sin(PI*q)*(.11+.11*p.fear);
-  }
-  const u=side*.166,v=front*.40+travel;
-  const x=p.x+p.fz*u+p.fx*v,z=p.z-p.fx*u+p.fz*v;
-  const y=floorAt(x,z)-p.y;
-  ground+=y/4;legs.push({side,front,foot:[u,y+.042+lift,v]});
+  const foot=animalFoot(p,front,side);
+  ground+=(foot.ground-p.y)/4;legs.push({side,front,foot:foot.local});
  }
  const body=ground+.77+.025*sin(TAU*2*p.distance/stride)*smoothPart(p.speed/.8);
  const sections=[[-.63,.026,.055,.055],[-.52,.166,.186,.022],[-.35,.228,.259,.02],[-.13,.222,.271,0],[.14,.199,.245,-.011],[.34,.224,.271,.003],[.49,.15,.203,.023],[.59,.026,.044,.043]];
@@ -7733,7 +7742,9 @@ function tideBird(p,detail){
  rod([0,.045,.33],[0,.022,.49],.041,.003,[.83,.57,.22],0,7);
  if(detail)for(const side of [-1,1])oval([side*.075,.085,.29],[.018,.017,.02],dark,0,6);
  const stroke=sin(p.clock*(4.5+2*p.weather)+p.j*2);
- const flap=(.24+.34*p.weather+.24*smoothPart((sin(p.a*2)-.05)/.38))*stroke;
+ const phase=((p.clock*.26+p.j*.31)%1);
+ const flight=smoothPart(phase/.12)*smoothPart((.74-phase)/.13);
+ const flap=.07+(.83*flight+.09*p.weather)*stroke;
  for(const side of [-1,1]){
   const root=[side*.08,.018,.10],joint=[side*.40,.16*flap,.02],wrist=[side*.72,.37*flap,-.15],tip=[side*.99,.50*flap,-.30];
   const trailing=[side*.35,.115*flap,-.23],outer=[side*.73,.33*flap,-.39];
@@ -7747,6 +7758,13 @@ function tideBird(p,detail){
   }
   tri([side*.045,0,-.21],[side*.153,-.04,-.49],[0,0,-.4],dark);
   tri([side*.045,0,-.21],[0,0,-.4],[side*.153,-.04,-.49],grey);
+ }
+ // Bank into the curved flight path. Folded legs stay beneath the torso.
+ for(const side of [-1,1])rod([side*.042,-.074,-.07],[side*.051,-.105,-.21],.012,.009,[.39,.31,.20],0,6);
+ const bank=.18+.07*sin(p.a*1.5),c=cos(bank),s=sin(bank);
+ for(let k=start;k<cursor;k+=10)for(let n=0;n<=3;n+=3){
+  const x=vertices[k+n],y=vertices[k+n+1];
+  vertices[k+n]=x*c-y*s;vertices[k+n+1]=x*s+y*c;
  }
  transformAnimal(start,p);
 }
