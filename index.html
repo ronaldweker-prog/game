@@ -4575,7 +4575,7 @@ function update(dt){
   if(subMotion.transfer.elapsed>=subTransferDuration){subMotion.transfer=null;release();save();hud()}
   return;
  }
- if(airMotion.transfer){airMotion.transfer.elapsed+=dt;if(airMotion.transfer.elapsed>=1.55){airMotion.transfer=null;release();save();hud()}return}
+ if(airMotion.transfer){airMotion.transfer.elapsed+=dt;if(airMotion.transfer.elapsed>=airTransferDuration){airMotion.transfer=null;release();save();hud()}return}
  if(state.pin&&(state.pin.zone??0)===state.zone&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2&&(!activeAir()||activeAir().y-airGround(state.x,state.z)<3)){
   delete state.pin;save();toast('PAC • Ponto alcançado');
  }
@@ -6819,7 +6819,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
   if(inView(planes,x,7,-16,7))manta(x,7,-16,2,s.calendar);
  }
  for(const p of airPads())if(p.zone===s.zone&&inView(planes,p.x,p.y+(p.hangar?2.5:0),p.z,7)){drawAirPad(p,cam);drawHangar(p,cam)}
- const craft=localAircraft();if(craft&&(airVehicle()||inView(planes,craft.x,craft.y,craft.z,3)))drawAirframe(craft,cam,mode==='game'&&!!activeAir()&&(!s.third||airMotion.closeView)&&!airMotion.transfer);
+ const craft=localAircraft();if(craft&&(airVehicle()||inView(planes,craft.x,craft.y,craft.z,3)))drawAirframe(craft,cam,mode==='game'&&(airMotion.transfer?airTransferProgress()>.72:!!activeAir()&&(!s.third||airMotion.closeView)));
  if(s.zone===0&&s.ending===1){
   for(let i=0;i<160;i++){
    let x=-26+sin(i*67)*15,z=16+cos(i*41)*14;
@@ -6830,7 +6830,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  if(mode==='game'){
   const g=target();
   if(!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(airMotion.transfer)firstPersonHands();
+  if(airMotion.transfer)airTransferHands(cam);
  else if(activeAir()){}
  else if(habTransfer)habitatTransferHands(cam);
   else if(subMotion.transfer)subTransferHands(cam);
@@ -8578,7 +8578,8 @@ function airPlayerSlide(x,z){
 function airExitPoint(a){
  const pad=airDock(a);
  if(!pad&&!a.grounded)return null;
- for(const side of [1,-1])for(const v of [-.95,1.05]){
+ const sides=activeAir()?[a.accessSide===-1?-1:1,a.accessSide===-1?1:-1]:habLocal(a,state.x,state.z)[0]<0?[-1,1]:[1,-1];
+ for(const side of sides)for(const v of [-1.15,-1.38]){
   const p=subPoint(a,side*2.66,0,v),ground=airGround(p[0],p[2]);
   if(state.zone===0&&ground<.25)continue;
   const y=ground+1.68;
@@ -8590,7 +8591,7 @@ function airExitPoint(a){
 function nearAir(){
  if(!airZone()||activeAir()||activeSub()||activeHabitat()||state.sailing||swimming||airMotion.transfer||motion.transfer||motion.task||draft)return null;
  const a=localAircraft();if(!a||(!airDock(a)&&!a.grounded))return null;
- const e=airExitPoint(a);if(!e||hypot(state.x-e.x,state.y-e.y,state.z-e.z)>2.4)return null;
+ const e=airExitPoint(a);if(!e||hypot(state.x-e.x,state.y-e.y,state.z-e.z)>2.0||!airBoardPath(a,e,[state.x,state.y,state.z]))return null;
  return a;
 }
 function restoreAir(){
@@ -8606,12 +8607,14 @@ function enterExitAir(){
  if(leaving&&!airDock(a)&&!a.grounded){toast('Pouse antes de sair da cabine');return false}
  if(!leaving&&integrity(a)<8){toast('Repare a aeronave antes de pilotar');return false}
  const e=airExitPoint(a);if(!e)return false;
- const eye=[state.x,state.y,state.z],seat=subPoint(a,0,airSeat,.24),outside=[e.x,e.y,e.z];
- const hatch=subPoint(a,e.side*1.05,.36,-.53),path=leaving?[eye,seat,hatch,outside]:[eye,outside,hatch,seat];
+ const outside=[e.x,e.y,e.z],eye=leaving?outside:[state.x,state.y,state.z];
+ const path=airBoardPath(a,e,eye);if(!path){toast('PAC • Acesso obstruído');return false}
+ const face=leaving?unit([sin(a.heading-e.side*PI/2),-.07,-cos(a.heading-e.side*PI/2)]):[sin(state.yaw)*cos(state.pitch),sin(state.pitch),-cos(state.yaw)*cos(state.pitch)];
+ a.accessSide=e.side;
  resetMotion();resetAirMotion();release();centerView();state.third=false;state.pilotThird=false;
  if(leaving){delete state.airPilot;Object.assign(state,{x:e.x,y:e.y,z:e.z,yaw:a.heading+e.side*PI/2,pitch:0})}
  else{state.airPilot=true;Object.assign(state,{x:a.x,y:a.y+airSeat,z:a.z,yaw:a.heading,pitch:0})}
- swimming=false;airMotion.transfer={a,leaving,elapsed:0,path,side:e.side};save();play();return true;
+ swimming=false;airMotion.transfer={a,leaving,elapsed:0,path,side:e.side,face};save();play();return true;
 }
 function airLandingCandidate(a=activeAir()){
  if(!a||airDock(a)||a.grounded)return null;
@@ -8771,12 +8774,19 @@ function airHud(){
 function airCamera(dt){
  const m=airMotion,tr=m.transfer,a=airVehicle();
  if(tr){
-  const phase=clamp(tr.elapsed/1.55,0,1),times=[0,.22,.73,1];
-  let i=0;while(i<2&&phase>times[i+1])i++;
-  const eye=mix(tr.path[i],tr.path[i+1],smoothPart((phase-times[i])/(times[i+1]-times[i])));
-  const yaw=a.heading+(tr.leaving?tr.side*PI/2*smoothPart(phase):tr.side*PI/2*(1-smoothPart(phase)));
-  const forward=[sin(yaw),0,-cos(yaw)],right=[cos(yaw),0,sin(yaw)];
-  return {eye,forward,right,up:[0,1,0]};
+  const p=airTransferProgress(),times=airTransferTimes;
+  let i=0;while(i<3&&p>times[i+1])i++;
+  const f=smoothPart((p-times[i])/(times[i+1]-times[i]));
+  const eye=mix(tr.path[i],tr.path[i+1],f),side=tr.side;
+  const inward=[-side*cos(a.heading),-.07,-side*sin(a.heading)];
+  const toward=unit(sub(tr.path[3],tr.path[1])),ahead=[sin(a.heading)*cos(.23),-sin(.23),-cos(a.heading)*cos(.23)];
+  const dirs=[tr.face,toward,unit(inward),unit(mix(inward,ahead,.58)),ahead];
+  let forward=unit(mix(dirs[i],dirs[i+1],f));
+  if(hypot(...forward)<.05)forward=unit(toward);
+  if(hypot(forward[0],forward[2])<.05)forward=unit(add(forward,mul(ahead,.08)));
+  if(tr.leaving){const turn=smoothPart((.48-p)/.30),outward=[side*cos(a.heading),-.12,side*sin(a.heading)];forward=unit(mix(forward,outward,turn))}
+  const right=unit(cross(forward,[0,1,0]));
+  return {eye,forward,right,up:cross(right,forward)};
  }
  m.closeView=false;
  const yaw=a.heading+(orbit.active?orbit.yaw:m.lookX),pitch=clamp((orbit.active?orbit.pitch:m.lookY)+(state.third?-.16:m.pitch-.23),-1.15,1.05);
@@ -8841,7 +8851,7 @@ function drawAirframe(a,cam,cabin){
  const light=[.70,.73,.68],dark=[.10,.17,.20],glass=[.034,.13,.17],trim=[.94,.53,.12],panelGrey=[.22,.28,.29],mat=cabin?37:39;
  const sections=[[-2.25,.09,.09],[-1.73,.62,.44],[-.97,.94,.69],[-.32,1.01,.83],[.42,.93,.77],[1.12,.72,.60],[1.86,.43,.37],[2.28,.025,.025]];
  const ring=(i,j)=>{const [v,r,h]=sections[i],q=j*TAU/n;return at(r*cos(q),h*sin(q),v)};
- const hatch=airMotion.transfer?.a===a?sin(PI*clamp(airMotion.transfer.elapsed/1.55,0,1)):0;
+ const hatch=airHatchOpen(a);
  for(let i=0;i<sections.length-1;i++)for(let j=0;j<n;j++){
   const q=TAU*(j+.5)/n,v=sections[i][0],w=sections[i+1][0];
   if(cabin&&w>-.32&&sin(q)>-.43||hatch>.12&&i===2&&cos(q)*airMotion.transfer.side>.57&&sin(q)>-.33)continue;
@@ -8885,15 +8895,20 @@ function drawAirframe(a,cam,cabin){
   }
   oval(at(side*2.38,.055,-.08),[.066,.045,.10],a.charge>0?(side<0?[1,.15,.12]:aqua):dark,a.charge>0?4:0,8);
   if(detail){
+   for(const v of [-.94,-.39]){rod(at(side*.88,.12,v),at(side*.97,.20,v),.025,.025,panelGrey,39,6);rod(at(side*.97,.20,v),at(side*.97,.37,v),.032,.032,trim,39,6)}
    for(let j=0;j<5;j++)rod(at(side*.80,.03,-1.1+j*.12),at(side*.89,.10,-1.07+j*.12),.018,.018,dark,39,5);
    rod(at(side*.88,.35,-.96),at(side*.98,.34,-.47),.023,.023,trim,39,6);
   }
  }
  if(hatch>.12){
-  const s=airMotion.transfer.side,angle=hatch*1.18;
+  const s=airMotion.transfer.side,angle=-hatch*1.8;
   const d=(u,h,v)=>at(s*(.63+u*cos(angle)+h*sin(angle)),.72+h*cos(angle)-u*sin(angle),v);
   quad(d(.39,-.46,-.93),d(.39,-.46,-.36),d(.0,0,-.36),d(.0,0,-.93),glass,38);
   rod(d(.39,-.46,-.93),d(.39,-.46,-.36),.035,.035,trim,39,7);
+  // Fold-out tread and hinged brace under the hatch.
+  const end=.91+.56*hatch,k=-.57-.10*hatch;
+  quad(at(s*.85,-.55,-1.10),at(s*end,k,-1.10),at(s*end,k,-.65),at(s*.85,-.55,-.65),panelGrey,39,[0,1,0]);
+  rod(at(s*.81,-.48,-.91),at(s*end,k,-.91),.027,.027,trim,39,6);
  }
  if(!cabin)return;
  const disp=(u,v,l=0)=>at(u,.015+.30*(v-.78)+l,v+.05);
@@ -8913,6 +8928,7 @@ function drawAirframe(a,cam,cabin){
   const handle=[side*.28,.15+side*airMotion.turn*.048,.83];
   rod(at(side*.28,-.20,.85),at(...handle),.035,.035,panelGrey,37,8);
   rod(at(...add(handle,[-.075,0,0])),at(...add(handle,[.075,0,0])),.036,.036,rubber,37,8);
+  if(airMotion.transfer)continue;
   const shoulder=[side*.235,.04,.14],wrist=add(handle,[0,-.005,-.125]),pose=solveArm(side,shoulder,wrist),S=at(...shoulder),E=at(...pose.elbow),W=at(...pose.wrist),first=cursor;
   limb(S,E,.073,.056);fieldSleeve(E,W,side);
   glove(W,unit(sub(at(...handle),W)),side,.91,unit(sub(at(1,0,0),at(0,0,0))),true);
@@ -9154,6 +9170,70 @@ function drawHangarGlass(p,cam){
  }
  faces.sort((a,b)=>b.d-a.d);
  for(const {P} of faces)quad(P(0,1.12),P(1,1.12),P(1,2.72),P(0,2.72),[.72,.9,.96],43);
+}
+
+// Reversible access choreography. The tracked points lie in the true
+// aircraft frame, and the saved state is always the completed endpoint.
+const airTransferDuration=1.78,airTransferTimes=[0,.18,.48,.75,1];
+function airTransferProgress(){
+ const tr=airMotion.transfer;if(!tr)return 0;
+ const p=clamp(tr.elapsed/airTransferDuration,0,1);return tr.leaving?1-p:p;
+}
+function airHatchOpen(a){
+ if(airMotion.transfer?.a!==a)return 0;
+ const p=airTransferProgress();
+ return smoothPart((p-.07)/.22)*(1-smoothPart((p-.79)/.15));
+}
+function airBoardPath(a,e,start){
+ const side=e.side,outside=[e.x,e.y,e.z];
+ const step=subPoint(a,side*1.70,.54,-1.16),sill=subPoint(a,side*.82,.36,-.66),seat=subPoint(a,0,airSeat,.24);
+ const path=[start,outside,step,sill,seat];
+ // The initial walking segment must not approach through a wall, the
+ // aircraft itself, or a closed door. The authored step through the
+ // opened hatch is allowed inside the fuselage but not other geometry.
+ for(let i=1;i<path.length;i++){
+  const from=path[i-1],to=path[i],delta=sub(to,from),count=max(1,Math.ceil(hypot(...delta)/.16));
+  if(cameraLimit(from,delta)<.98)return null;
+  for(let j=1;j<=count;j++){
+   const p=mix(from,to,j/count);
+   if(i===1&&(hangarBodyHit(p[0],p[2],p[1])||airBodyOverlap(a,p[0],p[1],p[2])>.08))return null;
+   if(i>1&&hangarAnySolid(...p,.19))return null;
+  }
+ }
+ return path;
+}
+function airTransferHands(cam){
+ const p=airTransferProgress(),a=airMotion.transfer.a,entry=airMotion.transfer.side,begin=cursor;
+ const project=d=>[cam.right,cam.up,cam.forward].map(v=>d.reduce((sum,x,i)=>sum+x*v[i],0));
+ const local=point=>project(sub(point,cam.eye));
+ for(const side of [-1,1]){
+  let shoulder=[side*.22,-.32,.025];
+  // Each hand targets one of the two fixed handholds flanking the hatch.
+  const railWorld=subPoint(a,entry*.97,.28,side===entry?-.94:-.39);
+  const rail=local(railWorld),d=hypot(...sub(rail,shoulder));
+  const grasp=smoothPart((p-.17)/.18)*(1-smoothPart((p-.73)/.15))*smoothPart((.78-d)/.26)*smoothPart((rail[2]+.04)/.14);
+  const rest=[side*.20,-.23+.028*sin(PI*p),.39];
+  const goal=mix(rest,sub(rail,[0,.024,.073]),grasp);
+  const arm=solveArm(side,shoulder,goal,.06);
+  let direction=unit(sub(mix(add(rest,[0,.02,.15]),rail,grasp),arm.wrist)),across=[1,0,0],curl=.30+.61*grasp;
+  // Match the physical seated endpoints from the cockpit at the cut.
+  const seated=smoothPart((p-.78)/.22);
+  if(seated){
+   const S=[side*.235,.04,.14],H=[side*.28,.15,.83];
+   const pose=solveArm(side,S,add(H,[0,-.005,-.125]));
+   const point=v=>local(subPoint(a,...v));
+   shoulder=mix(shoulder,point(S),seated);
+   arm.elbow=mix(arm.elbow,point(pose.elbow),seated);
+   arm.wrist=mix(arm.wrist,point(pose.wrist),seated);
+   direction=unit(mix(direction,unit(sub(point(H),point(pose.wrist))),seated));
+   across=mix(across,project([cos(a.heading),0,sin(a.heading)]),seated);
+   curl+=(.91-curl)*seated;
+  }
+  limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
+  glove(arm.wrist,direction,side,curl,across,true);
+  if(side<0)wristPAC(arm.elbow,arm.wrist);
+ }
+ for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
 
 resize();precipitation();makeMarineDust();makeWorld();requestAnimationFrame(frame);

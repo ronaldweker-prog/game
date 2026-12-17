@@ -355,6 +355,10 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Teste `node tests/hangar.cjs` cobre instalação via interface e custos reais, fechamento e energia, colisão de vidro/portão/câmera, reversão por presença, desbloqueio manual, trava da cobertura, saída e pouso, salvamento e geometria finita. Shaders de vértice/fragmento compilados e vinculados com OpenGL ES por software; não houve validação em hardware POCO/PC nem certificação gráfica comercial. Mantidos saves, main e arquivos do Godot antigo.
 - Permanecem pendentes conexão seca entre módulos/base e hangar, docas compartilhadas para várias naves, viagens entre regiões, modelos de alta fidelidade e animações corporais de acesso, além de cooperação, simulação de comunidades e demais requisitos do mestre.
 
+### Embarque físico do Vértice
+- Embarque/desembarque reversível, caminho validado contra terreno, casco e paredes do hangar, com seleção do lado acessível; escotilha e degrau articulados conforme a fase. Mãos buscam os apoios e transitam para a pose do cockpit; câmera acompanha o percurso. Lado de embarque preservado ao salvar. Sem atravessar vidro ou porta fechada.
+- Verificação: testes de aviação, hangar e novo `tests/embarque.cjs` aprovados localmente (dois lados, acesso bloqueado, câmera contínua, geometria finita e persistência). Animação procedural, ainda sem captura de movimentos nem validação em aparelho físico.
+
 ## Próximas lacunas
 
 Priorizar expansão e diversidade do mundo, interações físicas com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.
