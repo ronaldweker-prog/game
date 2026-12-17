@@ -166,6 +166,8 @@ uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
 uniform vec3 cabinOrigin,cabinAxis;
 uniform float cabinFade,cabinLamp;
+uniform vec3 hangarOrigin,hangarAxis;
+uniform float hangarFade,hangarLamp;
 uniform vec3 subLampOrigin,subLampDir;
 uniform float subLampPower;
 uniform vec3 habLampA,habLampB,habLampDir;
@@ -804,6 +806,17 @@ void main(){
  }
  if(dryHand&&M!=4)c=c*(.38+.84*habInteriorPower)*vec3(1.14,1.03,.87)+habInteriorPower*.025*vec3(1.,.83,.65);
 
+ if(hangarFade>0.&&M!=5&&M!=2&&M!=4&&M!=43&&(zone==0||zone==2)){
+  vec3 q=P-hangarOrigin;
+  float u=abs(dot(q.xz,hangarAxis.xy)),w=abs(dot(q.xz,vec2(hangarAxis.y,-hangarAxis.x)));
+  float inside=hangarFade*(1.-smoothstep(3.36,3.61,max(u,w)))*(1.-smoothstep(4.92,5.12,u+w))*smoothstep(-.12,.06,q.y)*(1.-smoothstep(3.23,3.58,q.y));
+  float roof=1.-smoothstep(.04,.77,hangarAxis.z);
+  // Occlusion and local warm luminaires, bounded by the actual hangar.
+  vec3 normal=normalize(N);
+  float diffuse=.22+.78*max(.0,normal.y);
+  c*=1.-.58*inside*roof*light;
+  c+=inside*hangarLamp*vec3(.90,.78,.58)*(.07+.28*diffuse*clamp(C,0.,1.))*(.65+.35*roof);
+ }
  color=vec4(pow(max(c,vec3(0.)),vec3(.92)),alpha);
 }`;
 function compile(type,src){
@@ -819,7 +832,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -2129,6 +2142,7 @@ function skyClock(){
  return format(floor(minutes/60))+':'+format(minutes%60);
 }
 function sheltered(){
+ if(hangarShelter())return true;
  if(state.zone===1)return true;
  if(state.zone!==0)return false;
  return state.builds.some(b=>{
@@ -2629,6 +2643,7 @@ function interact(){
  if(mode!=='game'||subMotion.transfer||habTransfer||airMotion.transfer)return;
  if(activeAir()){if(airMotion.job)return abortAir();if(airDock(activeAir())||activeAir().grounded)return enterExitAir();return airPanel()}
  if(nearAir())return enterExitAir();
+ if(nearHangarControl())return airPanel();
  if(nearHabitat())return enterExitHabitat();
  if(activeHabitat())return habitatPanel();
  if(activeSub())return enterExitSub();
@@ -4551,6 +4566,7 @@ function update(dt){
   if(state.economy.regen%75<dt&&state.loot.length)state.loot.shift();
  }
  if(movingShutters.length)advanceShutters(dt);
+ updateHangars(dt);
  if(state.call)rendezvous(dt,weather);
  if(state.sub?.recall&&!activeSub()&&!subMotion.transfer)advanceSubRecall(dt,weather);
  if(habTransfer){habTransfer.elapsed+=dt;if(habTransfer.elapsed>=habitatDuration){habTransfer=null;release();save();hud()}return}
@@ -4597,7 +4613,7 @@ function update(dt){
  else{[x,z]=resolveObstacles(x,z,true,dt);
  if(!raft&&state.zone===0&&state.sub)[x,z]=subPlayerSlide(x,z);
  if(!raft&&habitats().length)[x,z]=habPlayerSlide(x,z);
- if(!raft&&airZone())[x,z]=airPlayerSlide(x,z)}
+ if(!raft&&airZone()){[x,z]=hangarPlayerSlide(x,z);[x,z]=airPlayerSlide(x,z)}}
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}
@@ -4652,7 +4668,7 @@ function update(dt){
  guideStep(dt);
  liaGaze(dt);
  const habitat=activeHabitat(),sheltered=state.zone===0&&state.builds.some(underRoof);
- thermalStep(dt,weather,sheltered||!!habitat);
+ thermalStep(dt,weather,sheltered||!!habitat||hangarShelter());
  if(!habitat){surveyMarine();exhale(dt,weather)}
  state.oxygen=clamp(state.oxygen+dt*(habitat?(habitat.air>5?18:-8):swimming&&state.y<-.12?-oxygenRate(motion.effort,state.y):18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
@@ -4738,6 +4754,7 @@ function hud(){
   $('goal').textContent=subMotion.transfer.entering?'Nimbo · Acesso à cabine':'Nimbo · Saída pela escotilha';
  }
  if(activeAir())airHud();else if(nearAir()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Embarcar na Vértice'}
+ else if(nearHangarControl()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Comandos do hangar'}
  if(airMotion.transfer){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;$('goal').textContent=airMotion.transfer.leaving?'Vértice · Desembarque':'Vértice · Embarque'}
  if(t>toastTimer)$('toast').hidden=true;
 }
@@ -5123,7 +5140,7 @@ function portrait(rebuild=true,blinkOnly=false){
  const values={eye,right,forward,up:cross(right,forward),sun:unit([-.45,.6,.82]),foot:[0,-500,0]};
  for(const [name,v] of Object.entries(values))gl.uniform3fv(loc[name],v);
  gl.uniform1i(loc.zone,0);
- for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0,cabinLamp:0}))gl.uniform1f(loc[name],v);
+ for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0,cabinLamp:0,hangarFade:0,hangarLamp:0}))gl.uniform1f(loc[name],v);
  // Eyelids occupy the last fixed-size vertex range. Rotation needs only
  // new camera uniforms. A blink updates that range, never the whole suit.
  const look=state.look;
@@ -6801,8 +6818,8 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
   const x=15*sin(s.calendar*.42);
   if(inView(planes,x,7,-16,7))manta(x,7,-16,2,s.calendar);
  }
- for(const p of airPads())if(p.zone===s.zone&&inView(planes,p.x,p.y,p.z,7))drawAirPad(p,cam);
- const craft=localAircraft();if(craft&&(airVehicle()||inView(planes,craft.x,craft.y,craft.z,3)))drawAirframe(craft,cam,mode==='game'&&!!activeAir()&&!s.third&&!airMotion.transfer);
+ for(const p of airPads())if(p.zone===s.zone&&inView(planes,p.x,p.y+(p.hangar?2.5:0),p.z,7)){drawAirPad(p,cam);drawHangar(p,cam)}
+ const craft=localAircraft();if(craft&&(airVehicle()||inView(planes,craft.x,craft.y,craft.z,3)))drawAirframe(craft,cam,mode==='game'&&!!activeAir()&&(!s.third||airMotion.closeView)&&!airMotion.transfer);
  if(s.zone===0&&s.ending===1){
   for(let i=0;i<160;i++){
    let x=-26+sin(i*67)*15,z=16+cos(i*41)*14;
@@ -6821,6 +6838,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  }
  upload(moving);
  if(s.zone===0)for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,7))drawHabGlass(h);
+ for(const p of airPads())if(p.zone===s.zone&&p.hangar&&inView(planes,p.x,p.y+2,p.z,7))drawHangarGlass(p,cam);
  upload(habGlass);
 }
 // Shorten the boom at the first intersection with a cylinder or the terrain.
@@ -6865,7 +6883,7 @@ function cameraLimit(origin,delta,bench=null){
   if(u>limit)break;
   const px=x+dx*u,pz=z+dz*u,py=y+dy*u;
   const roof=ceilingAt(px,pz);
-  if(py<supportAt(px,pz)+.18||(py>=roof-.1&&py<=roof+.32)){
+  if(py<supportAt(px,pz)+.18||(py>=roof-.1&&py<=roof+.32)||hangarAnySolid(px,py,pz,.12)){
    limit=(i-1)/samples;break;
   }
  }
@@ -6999,7 +7017,7 @@ function frame(now){
  }
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera(dt);
- lightShelter(cam.eye);
+ lightShelter(cam.eye);lightHangar(cam.eye);
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
  gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
  gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()&&!activeAir()?[state.x,state.y-1.68,state.z]:[0,-500,0]);
@@ -7024,7 +7042,7 @@ function frame(now){
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
  const planes=viewingVolume(cam);
- const pose=mode+(state.third?(motion.closeView?'close':'body'):'hands');
+ const pose=mode+(state.third?((activeAir()?airMotion.closeView:motion.closeView)?'close':'body'):'hands');
  // Snap turns over 30 degrees, camera cuts and resizes reveal actors immediately,
  // even between the normal 30 Hz animation uploads.
  const aspect=canvas.width/canvas.height;
@@ -8455,8 +8473,8 @@ function drawDock(h,cam){
 // Atmospheric VTOL "Vértice" and orbital-style landing platforms.
 // Positions, batteries and anchors persist per region; flight/boarding phases do not.
 const padRadius=3.95,airPadCost={fiber:6,alloy:9},airCost={fiber:8,alloy:15},airSeat=.46,airGear=1.28;
-const airMotion={speed:0,vz:0,turn:0,bank:0,pitch:0,lookX:0,lookY:0,boom:1,job:null,transfer:null,impactAt:-99};
-function resetAirMotion(){Object.assign(airMotion,{speed:0,vz:0,turn:0,bank:0,pitch:0,lookX:0,lookY:0,boom:1,job:null,transfer:null,impactAt:-99})}
+const airMotion={speed:0,vz:0,turn:0,bank:0,pitch:0,lookX:0,lookY:0,boom:1,closeView:false,job:null,transfer:null,impactAt:-99};
+function resetAirMotion(){Object.assign(airMotion,{speed:0,vz:0,turn:0,bank:0,pitch:0,lookX:0,lookY:0,boom:1,closeView:false,job:null,transfer:null,impactAt:-99})}
 const airPads=()=>Array.isArray(state.airPads)?state.airPads:[];
 const airFleet=()=>Array.isArray(state.airFleet)?state.airFleet:[];
 const localAircraft=()=>airFleet().find(a=>a.zone===state.zone)||null;
@@ -8522,9 +8540,9 @@ function airNearbyPad(radius=7){
 function airClear(a,x=a.x,y=a.y,z=a.z,heading=a.heading){
  if(hypot(x,z)>(state.zone===0?worldRadius-3.4:31)||y>78||y<.8)return false;
  const c=cos(heading),s=sin(heading),near=obstacles.filter(o=>o.solid&&abs(o.x-x)<o.radius+3.2&&abs(o.z-z)<o.radius+3.2&&o.low<y+1.3&&o.high>y-1.3);
- for(const [u,k,v,r] of [[0,0,0,.88],[0,.06,1.62,.65],[0,0,-1.42,.62],[-1.84,.04,0,.56],[1.84,.04,0,.56],[-1.18,-.05,-.92,.54],[1.18,-.05,-.92,.54]]){
+ for(const [u,k,v,r] of [[0,0,0,.88],[0,.06,1.62,.65],[0,0,-1.42,.62],[-1.84,.04,0,.56],[1.84,.04,0,.56],[-1.18,-.05,-.92,.54],[1.18,-.05,-.92,.54],[-.62,.85,-1.76,.22],[.62,.85,-1.76,.22]]){
   const px=x+c*u+s*v,pz=z+s*u-c*v,py=y+k;
-  if(airGround(px,pz)>py-r-.055)return false;
+  if(airGround(px,pz)>py-r-.055||hangarAnySolid(px,py,pz,r))return false;
   for(const o of near){
    if(py+r<o.low||py-r>o.high)continue;
    if(hypot(px-o.x,pz-o.z)<o.radius+r)return false;
@@ -8564,7 +8582,7 @@ function airExitPoint(a){
   const p=subPoint(a,side*2.66,0,v),ground=airGround(p[0],p[2]);
   if(state.zone===0&&ground<.25)continue;
   const y=ground+1.68;
-  if(abs(y-a.y-airSeat)>.85||obstacles.some(o=>o.solid&&y>o.low&&y-1.68<o.high&&hypot(p[0]-o.x,p[2]-o.z)<o.radius+.32))continue;
+  if(abs(y-a.y-airSeat)>.85||hangarBodyHit(p[0],p[2],y)||obstacles.some(o=>o.solid&&y>o.low&&y-1.68<o.high&&hypot(p[0]-o.x,p[2]-o.z)<o.radius+.32))continue;
   return {x:p[0],y,z:p[2],side};
  }
  return null;
@@ -8607,6 +8625,7 @@ function airLandingCandidate(a=activeAir()){
 function airRoute(a,p,landing){
  if(!a||!p||p.zone!==state.zone||airMotion.transfer||airMotion.job||hypot(airMotion.speed,airMotion.vz)>1.1||a.charge<1.8||integrity(a)<12)return null;
  if(landing?airLandingCandidate(a)!==p:airDock(a)!==p)return null;
+ if(!hangarReady(p))return null;
  const d=airPadPose(p),start={x:a.x,y:a.y,z:a.z,heading:a.heading},heading=a.heading+dockAngle(a.heading,d.heading);
  const high={...d,y:max(d.y+4.25,a.y),heading};
  const points=landing?[start,{...start,y:high.y},{...start,y:high.y,heading},high,{...d,heading}]:[start,{...start,y:d.y+4.25}];
@@ -8700,7 +8719,7 @@ function tickAirPads(){
   const a=airFleet().find(x=>airDock(x)===p&&integrity(x)>0),n=max(1,Math.ceil(elapsed/15)),step=elapsed/n;
   for(let i=0;i<n;i++){
    const at=state.calendar-elapsed+(i+.5)*step,daylight=max(0,sin(TAU*(at/secondsPerDay-.25)));
-   p.charge=clamp(p.charge+step*(.72*daylight*(1-.70*forecast(at,p.zone))-.07),0,100);
+   p.charge=clamp(p.charge+step*(.72*daylight*(1-.70*forecast(at,p.zone))-.07-(p.hangar?.lamp ? .065 : 0)),0,100);
    if(a){const charge=max(0,min(100-a.charge,step*1.07,(p.charge-18)*.86));p.charge-=charge/.86;a.charge+=charge}
   }
  }
@@ -8715,6 +8734,7 @@ function airPanel(){
  if(live){
   const dock=airDock(a),target=airLandingCandidate(a);
   panel('PAC • Vértice','<p>Integridade '+floor(integrity(a))+'% · Bateria '+floor(a.charge)+'% · Altitude '+max(0,a.y).toFixed(1)+' m</p><p>'+(dock?'Travas da plataforma fechadas':a.grounded?'Pouso local · Espaço para elevar':'Voo manual · Solte os controles para pairar')+'</p>');
+  if(dock||target)hangarButtons(dock||target,true);
   if(dock)button('Autorizar decolagem vertical',()=>startAirRoute(dock,false),true).disabled=!airRoute(a,dock,false);
   else if(target)button('Autorizar pouso e acoplamento',()=>startAirRoute(target,true),true).disabled=!airRoute(a,target,true);
   if(dock||a.grounded)button('Sair pela porta',enterExitAir);
@@ -8725,6 +8745,9 @@ function airPanel(){
   button('Montar plataforma • 6 fibras + 9 ligas',()=>{if(!buildAirPad())airPanel()}).disabled=!site||state.fiber<6||state.alloy<9;
   if(p){
    $('panel').insertAdjacentHTML('beforeend','<p>Plataforma '+(airPads().indexOf(p)+1)+' · Energia '+floor(p.charge)+'%</p>');
+   if(!p.hangar)button('Fechar plataforma com hangar • 6 fibras + 12 ligas',()=>{if(!buildHangar(p))airPanel()}).disabled=!hangarSite(p)||state.fiber<hangarCost.fiber||state.alloy<hangarCost.alloy;
+   else hangarButtons(p);
+   if(p.hangar&&p.charge<90&&airDock(a)!==p)button('Célula de emergência • 1 liga',()=>{if(state.alloy>0&&p.charge<90){state.alloy--;p.charge=min(100,p.charge+35);save()}airPanel()}).disabled=state.alloy<1;
    if(!a)button('Construir Vértice • 8 fibras + 15 ligas',()=>{if(!buildAirframe(p))airPanel()}).disabled=state.fiber<8||state.alloy<15;
    else if(a.disabled)button('Recuperar aeronave avariada • 4 ligas',()=>{if(a.disabled&&state.alloy>=4&&p.charge>=20&&airClear(a,...[p.x,p.y+airGear,p.z,p.heading])){state.alloy-=4;p.charge-=20;Object.assign(a,airPadPose(p),{charge:12,hull:25,pad:airPads().indexOf(p),home:airPads().indexOf(p)});delete a.disabled;delete a.grounded;save()}airPanel()}).disabled=state.alloy<4||p.charge<20;
    else if(airDock(a)===p){
@@ -8741,7 +8764,7 @@ function airPanel(){
 function airHud(){
  const a=activeAir();if(!a)return;
  const dock=airDock(a),job=airMotion.job;
- $('goal').innerHTML='<div class="depth">VÉRTICE · '+(dock?'ANCORADA':job?(job.landing?'POUSO ASSISTIDO':'DECOLAGEM'):(a.grounded?'EM SOLO':Math.round(abs(airMotion.speed)*3.6)+' km/h · '+max(0,a.y).toFixed(1)+' m'))+'</div><small>Casco '+floor(integrity(a))+'% · Carga '+floor(a.charge)+'%</small><br>'+(dock?'Abra o PAC para decolar':job?'E / toque interrompe':a.charge<.7?'Energia crítica · descida de emergência':airLandingCandidate(a)?'Plataforma próxima · pare e abra o PAC':touch?'↑ sobe · ↓ desce · analógico pilota':'Espaço sobe · C desce · WASD pilota');
+ $('goal').innerHTML='<div class="depth">VÉRTICE · '+(dock?'ANCORADA':job?(job.landing?'POUSO ASSISTIDO':'DECOLAGEM'):(a.grounded?'EM SOLO':Math.round(abs(airMotion.speed)*3.6)+' km/h · '+max(0,a.y).toFixed(1)+' m'))+'</div><small>Casco '+floor(integrity(a))+'% · Carga '+floor(a.charge)+'%</small><br>'+(dock?(hangarReady(dock)?'Abra o PAC para decolar':'Abra a cobertura pelo PAC'):job?'E / toque interrompe':a.charge<.7?'Energia crítica · descida de emergência':airLandingCandidate(a)?(hangarReady(airLandingCandidate(a))?'Plataforma próxima · pare e abra o PAC':'Hangar próximo · abra a cobertura pelo PAC'):touch?'↑ sobe · ↓ desce · analógico pilota':'Espaço sobe · C desce · WASD pilota');
  $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(job?'Interromper':dock||a.grounded?'Desembarcar':'PAC / pousar');
  $('jump').hidden=$('dive').hidden=!!dock||!!job;$('dive').textContent='↓';$('dive').ariaLabel='Descer com Vértice';
 }
@@ -8755,14 +8778,16 @@ function airCamera(dt){
   const forward=[sin(yaw),0,-cos(yaw)],right=[cos(yaw),0,sin(yaw)];
   return {eye,forward,right,up:[0,1,0]};
  }
+ m.closeView=false;
  const yaw=a.heading+(orbit.active?orbit.yaw:m.lookX),pitch=clamp((orbit.active?orbit.pitch:m.lookY)+(state.third?-.16:m.pitch-.23),-1.15,1.05);
  let forward=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)],eye=airPoint(a,0,airSeat,.24);
  if(state.third){
   const pivot=subPoint(a,0,.4,0),boom=add(mul(forward,-(4.75+settings.distance)),[0,1.65+settings.cameraHeight,0]);
   const limit=cameraLimit(pivot,boom);m.boom=min(limit,approach(m.boom,limit,7,dt));
   if(m.boom*hypot(...boom)>2.9){eye=add(pivot,mul(boom,m.boom));forward=unit(sub(subPoint(a,0,.25,1.05),eye))}
+  else {m.closeView=true;const head=a.heading+m.lookX,tilt=clamp(m.lookY+m.pitch-.23,-1.08,1);forward=[sin(head)*cos(tilt),sin(tilt),-cos(head)*cos(tilt)]}
  }
- const baseRight=unit(cross(forward,[0,1,0])),baseUp=cross(baseRight,forward),roll=state.third?0:m.bank*.6;
+ const baseRight=unit(cross(forward,[0,1,0])),baseUp=cross(baseRight,forward),roll=state.third&&!m.closeView?0:m.bank*.6;
  const right=add(mul(baseRight,cos(roll)),mul(baseUp,sin(roll)));
  return {eye,forward,right,up:cross(right,forward)};
 }
@@ -8797,7 +8822,7 @@ function drawAirPad(p,cam){
   quad(ramp(-1.06,v),ramp(1.06,v),ramp(1.06,q),ramp(-1.06,q),plate,39,[0,1,0]);
   if(close)rod(add(ramp(-1.03,v),[0,.03,0]),add(ramp(1.03,v),[0,.03,0]),.016,.016,dark,39,5);
  }
- for(const s of [-1,1]){
+ if(!p.hangar)for(const s of [-1,1]){
   const u=s*2.40;
   rod(at(u,0,-2.18),at(u,.39,-2.18),.06,.055,steel,39,8);
   for(let i=0;i<3;i++)for(let j=0;j<2;j++){
@@ -8871,17 +8896,20 @@ function drawAirframe(a,cam,cabin){
   rod(d(.39,-.46,-.93),d(.39,-.46,-.36),.035,.035,trim,39,7);
  }
  if(!cabin)return;
- const disp=(u,v)=>at(u,.015+.30*(v-.78),v+.05);
+ const disp=(u,v,l=0)=>at(u,.015+.30*(v-.78)+l,v+.05);
  quad(disp(-.72,.70),disp(.72,.70),disp(.54,1.18),disp(-.54,1.18),dark,37);
  quad(disp(-.72,.70),at(-.66,-.31,.78),at(.66,-.31,.78),disp(.72,.70),panelGrey,37);
  for(const [s,value] of [[-1,a.charge/100],[1,integrity(a)/100]])for(let j=0;j<7;j++){
   const u=s*.39-.14+j*.04;
-  quad(disp(u,.80),disp(u+.031,.80),disp(u+.031,.99),disp(u,.99),j/7<value?(value<.2?amber:aqua):panelGrey,j/7<value?4:37);
+  quad(disp(u,.80,.012),disp(u+.031,.80,.012),disp(u+.031,.99,.012),disp(u,.99,.012),j/7<value?(value<.2?amber:aqua):panelGrey,j/7<value?4:37);
  }
- quad(disp(-.19,.80),disp(.19,.80),disp(.19,1.12),disp(-.19,1.12),glass,37);
+ quad(disp(-.19,.80,.006),disp(.19,.80,.006),disp(.19,1.12,.006),disp(-.19,1.12,.006),glass,37);
  const nrm=clamp((a.y-airGround(a.x,a.z))/30,0,1);
- for(let k=0;k<10;k++)rod(add(disp(-.13,.824+k*.028),[0,.009,0]),add(disp(k%2?.04:.12,.824+k*.028),[0,.009,0]),.004,.004,k<10*nrm?aqua:panelGrey,k<10*nrm?4:37,5);
+ for(let k=0;k<10;k++)rod(disp(-.13,.824+k*.028,.017),disp(k%2?.04:.12,.824+k*.028,.017),.004,.004,k<10*nrm?aqua:panelGrey,k<10*nrm?4:37,5);
  for(const side of [-1,1]){
+  rod(at(side*.91,-.13,-.40),at(side*.83,.04,.48),.052,.047,dark,37,8);
+  rod(at(side*.83,.04,.48),at(side*.56,.11,1.25),.047,.035,panelGrey,37,8);
+  rod(at(side*.91,-.13,-.40),at(side*.67,.54,-.31),.047,.043,panelGrey,37,8);
   const handle=[side*.28,.15+side*airMotion.turn*.048,.83];
   rod(at(side*.28,-.20,.85),at(...handle),.035,.035,panelGrey,37,8);
   rod(at(...add(handle,[-.075,0,0])),at(...add(handle,[.075,0,0])),.036,.036,rubber,37,8);
@@ -8891,6 +8919,241 @@ function drawAirframe(a,cam,cabin){
   for(let j=first+9;j<cursor;j+=10)if(vertices[j]!==4)vertices[j]=37;
   if(side<0)wristPAC(sub(E,W),W);
  }
+}
+
+// Vértice hangar retrofit: the same mechanical angles and shutter bounds
+// drive collision, rendering and authorization. No changes to legacy pads.
+const hangarCost={fiber:6,alloy:12},hangarR=3.83,hangarSide=hangarR*cos(PI/8),hangarCorner=hangarR*sin(PI/8),hangarHeight=3.44,gateHeight=2.66;
+const hangarVertex=i=>[hangarR*cos(TAU*(i+.5)/8),hangarR*sin(TAU*(i+.5)/8)];
+const hangarWidth=u=>min(hangarSide,hangarSide+hangarCorner-abs(u));
+function hangarReady(p){return !p?.hangar||p.hangar.roof>=.9999&&p.hangar.roofGoal===1}
+function hangarSite(p){
+ if(!p||p.hangar||p.zone!==state.zone||!airZone()||activeAir()||state.sailing||swimming||draft||airMotion.transfer||motion.transfer||motion.task||airNearbyPad()!==p)return false;
+ const a=localAircraft();
+ if(a&&hypot(a.x-p.x,a.z-p.z)<4.9&&airDock(a)!==p&&a.y<p.y+8.5)return false;
+ if(obstacles.some(o=>o.solid&&o.high>p.y-.08&&o.low<p.y+7.3&&hypot(o.x-p.x,o.z-p.z)<o.radius+hangarR+.15))return false;
+ // Do not construct material directly on a person in the wall band.
+ const [u,v]=habLocal(p,state.x,state.z);
+ if(abs(state.y-p.y)<4&&hypot(u,v)>3.18&&hypot(u,v)<4.15&&!(abs(u)<1.05&&v>0))return false;
+ return true;
+}
+function buildHangar(p){
+ if(!hangarSite(p)||state.fiber<hangarCost.fiber||state.alloy<hangarCost.alloy)return false;
+ state.fiber-=hangarCost.fiber;state.alloy-=hangarCost.alloy;
+ p.hangar={roof:0,roofGoal:0,gate:1,gateGoal:1,lamp:true};
+ save();play();toast('Hangar Vértice instalado • cobertura articulada');return true;
+}
+function hangarRoofAngle(h){return clamp(h.roof,0,1)*PI/2}
+function hangarInside(p,x,y,z){
+ const h=p?.hangar;if(!h||h.roof>.1||y<p.y-.15||y>p.y+hangarHeight-.16)return false;
+ const [u,v]=habLocal(p,x,z);
+ return abs(u)<hangarSide-.14&&abs(v)<hangarWidth(u)-.14;
+}
+function hangarShelter(x=state.x,y=state.y,z=state.z){return airPads().some(p=>p.zone===state.zone&&hangarInside(p,x,y,z))}
+function hangarSolid(p,x,y,z,r=.15){
+ const h=p.hangar;if(!h||hypot(x-p.x,z-p.z)>hangarR+r+.5||y<p.y-.48-r||y>p.y+7.2+r)return false;
+ const [u,v]=habLocal(p,x,z),k=y-p.y;
+ // Octagonal sides with one vertical rolling personnel gate.
+ if(k>-r&&k<hangarHeight+r){
+  for(let i=0;i<8;i++){
+   const a=hangarVertex(i),b=hangarVertex(i+1),du=b[0]-a[0],dv=b[1]-a[1];
+   const t=clamp(((u-a[0])*du+(v-a[1])*dv)/(du*du+dv*dv),0,1);
+   if(hypot(u-a[0]-du*t,v-a[1]-dv*t)>r+.095)continue;
+   if(i===1&&abs(u)<hangarCorner-.14-r&&k+r<gateHeight*h.gate)continue;
+   return true;
+  }
+ }
+ // Inverse-rotate a test sphere into each leaf's original roof plane.
+ const angle=hangarRoofAngle(h),c=cos(angle),s=sin(angle);
+ for(const side of [-1,1]){
+  const d=hangarSide-side*u,dy=k-hangarHeight;
+  const along=d*c+dy*s,normal=dy*c-d*s,closedU=hangarSide-along;
+  if(abs(normal)<=r+.15&&along>=-r&&along<=hangarSide+r&&abs(v)<=hangarWidth(clamp(closedU,0,hangarSide))+r)return true;
+ }
+ return false;
+}
+function hangarAnySolid(x,y,z,r){
+ return airPads().some(p=>p.zone===state.zone&&hangarSolid(p,x,y,z,r));
+}
+function hangarBodyHit(x,z,y=state.y){
+ const feet=y-1.68;
+ return [.25,.83,1.37].some(k=>hangarAnySolid(x,feet+k,z,bodyRadius));
+}
+function hangarPlayerSlide(x,z){
+ if(!airZone()||activeAir()||airMotion.transfer||!airPads().some(p=>p.hangar&&p.zone===state.zone))return [x,z];
+ if(!hangarBodyHit(x,z))return [x,z];
+ if(!hangarBodyHit(x,state.z)){motion.vz=0;return [x,state.z]}
+ if(!hangarBodyHit(state.x,z)){motion.vx=0;return [state.x,z]}
+ motion.vx=motion.vz=0;return [state.x,state.z];
+}
+function hangarDoorOccupied(p){
+ if(p.zone!==state.zone||activeAir()||state.sailing||swimming)return false;
+ const [u,v]=habLocal(p,state.x,state.z);
+ return abs(u)<hangarCorner+.31&&abs(v-hangarSide)<.47&&state.y>p.y-.05&&state.y-1.68<p.y+gateHeight;
+}
+function hangarRoofOccupied(p){
+ const a=airFleet().find(a=>a.zone===p.zone);
+ if(!a||airDock(a)===p)return false;
+ return hypot(a.x-p.x,a.z-p.z)<6.3&&a.y>p.y+.4&&a.y<p.y+8.1;
+}
+function hangarAccess(p){
+ if(!p?.hangar||p.zone!==state.zone||airMotion.transfer||airMotion.job)return false;
+ const a=activeAir();
+ if(a)return airDock(a)===p||hypot(a.x-p.x,a.z-p.z)<17&&abs(a.y-p.y)<19;
+ return !state.sailing&&!swimming&&!activeHabitat()&&!activeSub()&&!draft&&airNearbyPad()===p;
+}
+function commandHangar(p,part,open){
+ if(!hangarAccess(p)||!['roof','gate','lamp'].includes(part))return false;
+ const h=p.hangar;
+ if(part==='lamp'){h.lamp=!!open;save();play();return true}
+ const goal=Number(!!open);
+ if(!goal&&(part==='roof'?hangarRoofOccupied(p):hangarDoorOccupied(p))){
+  toast(part==='roof'?'PAC • Área de voo ocupada':'PAC • Passagem ocupada');return false;
+ }
+ if(p.charge<5&&!(part==='gate'&&goal&&!activeAir())){
+  toast('PAC • Recarga necessária para mover o mecanismo');return false;
+ }
+ h[part+'Goal']=goal;save();play();toast(part==='roof'?'Cobertura em movimento':'Portão em movimento');return true;
+}
+function updateHangars(dt){
+ for(const p of airPads()){
+  const h=p.hangar;if(!h)continue;
+  for(const part of ['roof','gate']){
+   const key=part+'Goal',goal=h[key];
+   if(goal===h[part])continue;
+   // A person or approaching vehicle can interrupt a closing motor.
+   if(!goal&&(part==='roof'?hangarRoofOccupied(p):hangarDoorOccupied(p))){h[key]=1;save();continue}
+   const manual=part==='gate'&&goal===1&&p.charge<4;
+   if(!manual&&p.charge<4)continue;
+   const rate=part==='roof'?.38:manual?.22:.54,price=part==='roof'?3.2:1.3;
+   const step=min(rate*dt,abs(goal-h[part]),manual?1:max(0,(p.charge-3.8)/price));
+   if(step<=0)continue;
+   h[part]+=Math.sign(goal-h[part])*step;
+   if(abs(h[part]-goal)<1e-5)h[part]=goal;
+   if(!manual)p.charge=max(0,p.charge-price*step);
+   if(h[part]===goal)save();
+  }
+ }
+}
+function nearHangarControl(){
+ if(!airZone()||activeAir()||activeSub()||activeHabitat()||motion.transfer||motion.task||airMotion.transfer||draft||swimming||state.sailing)return null;
+ const p=airNearbyPad();if(!p?.hangar)return null;
+ const [u,v]=habLocal(p,state.x,state.z);
+ return abs(u)<2.05&&v>3.0&&v<5.28&&abs(state.y-supportAt(state.x,state.z)-1.68)<.85?p:null;
+}
+function hangarStatus(p){
+ const h=p.hangar,part=(n)=>h[n]===h[n+'Goal']?h[n]>.99?'aberto':'fechado':h[n+'Goal']?'abrindo':'fechando';
+ return '<p>Cobertura '+part('roof')+' · Portão '+part('gate')+' · Energia '+floor(p.charge)+'% · '+(h.lamp&&p.charge>5?'Luzes ligadas':'Luzes desligadas')+'</p>';
+}
+function hangarButtons(p,pilot=false){
+ if(!p?.hangar)return;
+ const h=p.hangar;
+ $('panel').insertAdjacentHTML('beforeend',hangarStatus(p));
+ for(const [part,label] of [['roof','cobertura'],['gate','portão de acesso']]){
+  if(pilot&&part==='gate')continue;
+  const open=!h[part+'Goal'];
+  button((open?'Abrir ':'Fechar ')+label,()=>{if(!commandHangar(p,part,open))airPanel()}).disabled=(!open&&(part==='roof'?hangarRoofOccupied(p):hangarDoorOccupied(p)))||p.charge<5&&!(part==='gate'&&open&&!pilot);
+ }
+ if(!pilot){
+  button(h.lamp?'Desligar iluminação interna':'Ligar iluminação interna',()=>{commandHangar(p,'lamp',!h.lamp);airPanel()});
+ }
+}
+function lightHangar(eye){
+ let best=null,d=20;
+ for(const p of airPads())if(p.zone===state.zone&&p.hangar){
+  const dist=hypot(p.x-eye[0],p.y+1.7-eye[1],p.z-eye[2]);
+  if(dist<d){d=dist;best=p}
+ }
+ if(!best){gl.uniform1f(loc.hangarFade,0);return}
+ gl.uniform3fv(loc.hangarOrigin,[best.x,best.y,best.z]);
+ gl.uniform3fv(loc.hangarAxis,[cos(best.heading),sin(best.heading),best.hangar.roof]);
+ gl.uniform1f(loc.hangarLamp,best.hangar.lamp?clamp((best.charge-3)/4,0,1):0);
+ gl.uniform1f(loc.hangarFade,smoothPart((20-d)/6));
+}
+// Prefabricated octagonal walls, roll-up gate, articulated wing roof.
+// All surfaces share the coordinate transform used by the collision model.
+function drawHangar(p,cam){
+ const h=p.hangar;if(!h)return;
+ const at=(u,k,v)=>subPoint(p,u,k,v),detail=hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<24;
+ const shell=[.54,.58,.58],inside=[.30,.36,.37],edge=[.13,.21,.24],seal=[.075,.12,.14],trim=[.87,.52,.16];
+ const lamp=h.lamp&&p.charge>5,beam=(a,b,r=.065,col=edge,m=39)=>rod(a,b,r,r,col,m,detail?8:5);
+ const twoside=(a,b,c,d,col,m=39)=>{const n=unit(cross(sub(b,a),sub(c,a))),shift=mul(n,-.043);quad(a,b,c,d,col,m,n);quad(add(d,shift),add(c,shift),add(b,shift),add(a,shift),inside,m,mul(n,-1))};
+ for(let i=0;i<8;i++){
+  const A=hangarVertex(i),B=hangarVertex(i+1),P=(f,k,inner=0)=>at(A[0]+(B[0]-A[0])*f-inner*(A[0]+B[0])/7.1,k,A[1]+(B[1]-A[1])*f-inner*(A[1]+B[1])/7.1);
+  beam(P(0,-.12),P(0,hangarHeight),.115,edge);
+  beam(P(0,hangarHeight-.045),P(1,hangarHeight-.045),.087,edge);
+  if(i===1){
+   twoside(P(0,gateHeight),P(1,gateHeight),P(1,hangarHeight),P(0,hangarHeight),shell);
+   const bottom=gateHeight*h.gate;
+   if(bottom<gateHeight-.01){twoside(P(0,bottom),P(1,bottom),P(1,gateHeight),P(0,gateHeight),[.26,.31,.325]);beam(P(0,bottom,.06),P(1,bottom,.06),.044,trim)}
+   for(let y=gateHeight-.16;y>bottom+.01;y-=.16)if(detail)beam(P(.025,y,.025),P(.975,y,.025),.014,seal);
+   beam(P(0,gateHeight),P(1,gateHeight),.115,edge);
+   for(const f of [.08,.92]){
+    beam(P(f,.18),P(f,2.56),.031,trim);
+    oval(P(f,2.83,-.085),[.085,.085,.085],p.charge>4?(h.gate===1?aqua:amber):seal,p.charge>4?4:39,8);
+   }
+  }else{
+   twoside(P(0,.02),P(1,.02),P(1,1.12),P(0,1.12),shell);
+   // Transparent glazing is emitted in the separate glass pass.
+   twoside(P(0,2.72),P(1,2.72),P(1,hangarHeight),P(0,hangarHeight),shell);
+   for(const f of [.04,.50,.96])beam(P(f,1.10),P(f,2.74),.046,edge);
+   if(detail){
+    for(let y=.18;y<.96;y+=.21)beam(P(.05,y,-.014),P(.95,y,-.014),.011,seal);
+    beam(P(.04,1.12),P(.96,1.12),.033,trim);
+   }
+  }
+  if(i!==1&&i%2===0){
+   beam(P(.16,3.09,.14),P(.84,3.09,.14),.044,lamp?[.94,.87,.66]:seal,lamp?4:39);
+   beam(P(.16,3.14,.12),P(.84,3.14,.12),.075,edge);
+  }
+  if(detail)for(let j=0;j<3;j++)oval(P(.06,.24+j*.29,-.025),[.024,.024,.024],edge,39,5);
+ }
+ const angle=hangarRoofAngle(h),c=cos(angle),s=sin(angle),n=detail?10:4;
+ for(const side of [-1,1]){
+  const roof=(d,v,th=.0)=>at(side*(hangarSide-d*c+th*s),hangarHeight+d*s+th*c,v);
+  for(let j=0;j<n;j++){
+   const d=hangarSide*j/n,e=hangarSide*(j+1)/n;
+   const v=hangarWidth(hangarSide-d),w=hangarWidth(hangarSide-e);
+   const a=roof(d,-v),b=roof(d,v),c1=roof(e,w),d1=roof(e,-w);
+   twoside(a,b,c1,d1,j%2?[.50,.55,.57]:shell);
+   if(detail||j===0||j===n-1){
+    beam(roof(d,-v,.035),roof(d,v,.035),.041,j===n-1?trim:edge);
+    beam(roof(d,-v,-.035),roof(e,-w,-.035),.046,edge);
+    beam(roof(d,v,-.035),roof(e,w,-.035),.046,edge);
+   }
+   if(detail&&j>2&&j<7)for(let i=0;i<5;i++){
+    const l=-min(v,w)*.69+i*.28*min(v,w);
+    const z=l+.22*min(v,w);
+    quad(roof(d+.035,l,.027),roof(e-.035,l,.027),roof(e-.035,z,.027),roof(d+.035,z,.027),[.035,.12,.19],38);
+   }
+  }
+  beam(at(side*hangarSide,hangarHeight,-hangarCorner),at(side*hangarSide,hangarHeight,hangarCorner),.14,edge);
+  for(const v of [-1.14,1.14]){
+   const base=at(side*(hangarSide-.08),2.24,v),tip=roof(1.52,v,-.075);
+   const pivot=mix(base,tip,.53);beam(base,pivot,.092,edge);beam(pivot,tip,.052,[.72,.77,.77]);oval(tip,[.083,.083,.083],trim,39,8);
+  }
+ }
+ // Fixed local controller outside the door; fascia and polarized readout.
+ const u=1.62,v=hangarSide+.08;
+ beam(at(u,.08,v),at(u,1.15,v),.075,edge);
+ beam(at(u,1.15,v),at(u,1.28,v),.13,edge);
+ quad(at(u-.18,1.06,v+.12),at(u+.18,1.06,v+.12),at(u+.18,1.38,v+.10),at(u-.18,1.38,v+.10),[.045,.13,.17],38);
+ for(let j=0;j<5;j++){
+  const x=u-.13+j*.053;
+  quad(at(x,1.13,v+.133),at(x+.035,1.13,v+.133),at(x+.035,1.20,v+.133),at(x,1.20,v+.133),j/5<p.charge/100?aqua:seal,j/5<p.charge/100?4:39);
+ }
+}
+
+function drawHangarGlass(p,cam){
+ // Sort panes far to near for stable compositing. Structural glass is
+ // collision solid even though personal and vehicle cameras can see through.
+ const faces=[];
+ for(let i=0;i<8;i++)if(i!==1){
+  const a=hangarVertex(i),b=hangarVertex(i+1),P=(f,k)=>subPoint(p,a[0]+(b[0]-a[0])*f,k,a[1]+(b[1]-a[1])*f);
+  const center=P(.5,1.92);faces.push({P,d:hypot(...sub(center,cam.eye))});
+ }
+ faces.sort((a,b)=>b.d-a.d);
+ for(const {P} of faces)quad(P(0,1.12),P(1,1.12),P(1,2.72),P(0,2.72),[.72,.9,.96],43);
 }
 
 resize();precipitation();makeMarineDust();makeWorld();requestAnimationFrame(frame);

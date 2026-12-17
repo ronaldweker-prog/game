@@ -1,0 +1,41 @@
+require('./jogo.cjs')(`
+state=fresh();state.stage=4;respawn();play();release();state.fiber=75;state.alloy=80;
+state.x=0;state.z=18;state.y=supportAt(0,18)+1.68;state.yaw=0;
+let site=airPadSite();
+if(!site)for(let x=-40;x<=40&&!site;x+=4)for(let z=-40;z<=40&&!site;z+=4){if(floorAt(x,z)<.4)continue;Object.assign(state,{x,z,y:supportAt(x,z)+1.68});site=airPadSite()}
+assert.ok(site);assert.ok(buildAirPad());const p=airPads()[0];
+Object.assign(state,{x:p.x,y:p.y+1.68,z:p.z});assert.ok(buildAirframe(p));const a=localAircraft();
+const startFiber=state.fiber,startAlloy=state.alloy;
+const exit=airExitPoint(a);assert.ok(exit);Object.assign(state,{x:exit.x,y:exit.y,z:exit.z});
+assert.ok(hangarSite(p));airPanel();
+const construction=buttons.findLast(b=>b.textContent.startsWith('Fechar plataforma com hangar'));assert.ok(construction&&!construction.disabled);construction.onclick();
+assert.equal(state.fiber,startFiber-6);assert.equal(state.alloy,startAlloy-12);assert.ok(p.hangar);assert.ok(!hangarReady(p));assert.ok(airClear(a),'docked craft fits');
+assert.equal(buildHangar(p),false);
+const h=p.hangar;
+const pos=(u,k,v)=>subPoint(p,u,k,v);
+const at=(u,k,v)=>{const [x,y,z]=pos(u,k,v);Object.assign(state,{x,y,z})};
+assert.ok(hangarSolid(p,...pos(0,hangarHeight,0),.15),'closed roof');assert.ok(!hangarSolid(p,...pos(0,2,0),.15));
+assert.ok(hangarSolid(p,...pos(hangarSide,1.5,0),.1),'glass collision');
+assert.ok(!hangarSolid(p,...pos(0,1.5,hangarSide),.1),'open gate');
+at(0,1.68,hangarSide);assert.equal(commandHangar(p,'gate',false),false,'occupancy interlock');
+at(0,1.68,2.95);const battery=p.charge;assert.ok(commandHangar(p,'gate',false));updateHangars(2.1);assert.equal(h.gate,0);assert.ok(p.charge<battery);
+assert.ok(hangarSolid(p,...pos(0,1.5,hangarSide),.1));
+const [gx,gy,gz]=pos(0,1.68,hangarSide);const moved=hangarPlayerSlide(gx,gz);assert.ok(hypot(moved[0]-gx,moved[1]-gz)>.1,'walking cannot penetrate closed door');
+assert.ok(cameraLimit(pos(0,1.68,2.8),sub(pos(0,1.68,5),pos(0,1.68,2.8)))<1,'camera blocked');
+assert.ok(commandHangar(p,'gate',true));updateHangars(2.1);assert.equal(h.gate,1);
+assert.ok(commandHangar(p,'gate',false));updateHangars(.4);at(0,1.68,hangarSide);updateHangars(.4);assert.equal(h.gateGoal,1,'closing reverses for obstruction');updateHangars(2.1);assert.equal(h.gate,1);
+at(0,1.68,2.8);assert.ok(hangarShelter());p.charge=0;h.gate=0;h.gateGoal=0;assert.ok(commandHangar(p,'gate',true));updateHangars(5);assert.equal(h.gate,1,'manual door opens without energy');
+p.charge=100;
+Object.assign(state,exit);assert.equal(nearAir(),a);assert.ok(enterExitAir());update(2);
+assert.equal(airRoute(a,p,false),null,'closed roof prohibits takeoff');
+assert.ok(commandHangar(p,'roof',true));update(1);assert.ok(h.roof>0&&h.roof<1);assert.equal(airRoute(a,p,false),null,'roof in motion prohibits flight');
+update(3);assert.ok(hangarReady(p));assert.ok(!hangarSolid(p,...pos(0,hangarHeight,0),.45));
+assert.ok(startAirRoute(p,false));update(5);assert.ok(!airMotion.job&&!airDock(a));assert.ok(a.y>p.y+5);
+assert.equal(commandHangar(p,'roof',false),false,'craft in departure corridor');
+Object.assign(a,{...airPadPose(p),y:p.y+8.3});assert.ok(restoreAir());assert.ok(startAirRoute(p,true));update(9);assert.equal(airDock(a),p);
+assert.ok(commandHangar(p,'roof',false));update(3);assert.equal(h.roof,0);assert.ok(airClear(a));
+const c=camera();drawAirPad(p,c);drawHangar(p,c);drawHangarGlass(p,c);drawAirframe(a,c,true);assert.ok(vertices.slice(0,cursor).every(Number.isFinite));cursor=0;
+assert.ok(enterExitAir());update(2);at(0,1.68,4.65);assert.ok(nearHangarControl());hud();assert.ok(!$('act').hidden);interact();assert.equal(mode,'panel');
+const snapshot=JSON.parse(JSON.stringify(state));state=snapshot;assert.equal(airPads()[0].hangar.roof,0);assert.ok(airDock(localAircraft()));assert.equal(state.zone,0);
+console.log('Hangar: obra, custos, comando UI, sensores, porta manual, teto, colisões, voo, iluminação, persistência OK');
+`)
