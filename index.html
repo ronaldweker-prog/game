@@ -100,12 +100,12 @@ uniform vec3 eye,forward,right,up;
 uniform float time,aspect,zoom,storm;
 uniform int zone;
 out vec3 P,N,C;
-flat out int M;
+flat out int M,viewHand;
 void main(){
- P=pos;N=norm;C=tint;M=int(mat);
+ P=pos;N=norm;C=tint;M=int(mat);viewHand=0;
  // View-space arms follow the current camera even between animation uploads.
  if(M>=16 && M<32){
-  M-=16;
+  M-=16;viewHand=1;
   mat3 basis=mat3(right,up,forward);
   P=eye+basis*pos;
   N=basis*norm;
@@ -160,7 +160,7 @@ const fragment=`#version 300 es
 precision highp float;
 precision highp int;
 in vec3 P,N,C;
-flat in int M;
+flat in int M,viewHand;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
@@ -168,6 +168,8 @@ uniform vec3 cabinOrigin,cabinAxis;
 uniform float cabinFade,cabinLamp;
 uniform vec3 subLampOrigin,subLampDir;
 uniform float subLampPower;
+uniform vec3 habLampA,habLampB,habLampDir;
+uniform float habLampPower,habInteriorPower;
 uniform float time,light,storm,lamp,wave;
 uniform int zone;
 uniform sampler2D noiseMap,shadeMap;
@@ -446,17 +448,27 @@ float subBeam(vec3 p){
  }
  return brightness*subLampPower;
 }
+float habitatBeam(vec3 p){
+ if(habLampPower<=0.)return 0.;
+ vec3 a=p-habLampA,b=p-habLampB;
+ float da=dot(a,a),db=dot(b,b);
+ if(min(da,db)>125.)return 0.;
+ float fa=dot(a*inversesqrt(max(.035,da)),habLampDir);
+ float fb=dot(b*inversesqrt(max(.035,db)),habLampDir);
+ return habLampPower*(smoothstep(.39,.91,fa)*(1.-smoothstep(85.,125.,da))/(.66+.13*da)+smoothstep(.39,.91,fb)*(1.-smoothstep(85.,125.,db))/(.66+.13*db));
+}
 void main(){
  vec3 v=normalize(M==5?P:P-eye);
  float dist=M==5?260.:length(P-eye);
- bool wet=eye.y<-.12 && zone==0;
+ bool dryHand=viewHand==1&&habInteriorPower>=0.;
+ bool wet=eye.y<-.12 && zone==0&&!dryHand;
  vec3 c;float alpha=1.;
  if(M==41){
   float edge=length(N.xy);
   if(!wet||P.y>-.17||edge>=1.||dist<.4)discard;
   float close=smoothstep(.4,.85,dist)*(1.-smoothstep(4.5,7.5,dist));
   float depth=exp(-max(0.,-P.y-2.)*.08);
-  float beam=clamp(lamp*smoothstep(.8,.98,dot(v,forward))/(1.+.17*dist*dist)+subBeam(P)*.7,0.,1.);
+  float beam=clamp(lamp*smoothstep(.8,.98,dot(v,forward))/(1.+.17*dist*dist)+subBeam(P)*.7+habitatBeam(P)*.75,0.,1.);
   float strength=(.32+.34*light*depth+.58*beam)*C.x;
   color=vec4(mix(vec3(.38,.69,.66),vec3(.86,.94,.82),beam),strength*close*pow(max(0.,1.-edge),1.6));
   return;
@@ -620,9 +632,14 @@ void main(){
    c=C*(.62+.68*diffuse)+vec3(.083,.084,.093)*sheen+vec3(.04,.06,.078)*rim;
   }
   if(M==8){
-   float weave=noise(vec2(P.x+P.z,P.y)*170.);
-   c*=.94+.12*weave;
-   c+=vec3(.085,.139,.16)*pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
+   vec2 tex=vec2(P.x+P.z,P.y);
+   float weave=noise(tex*145.);
+   float resolution=1.-smoothstep(.0018,.012,length(fwidth(P)));
+   float fibers=resolution>.01?(noise(tex*vec2(410.,178.))-.5)*resolution:0.;
+   float creases=noise(tex*23.);
+   float edge=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
+   c*=.92+.11*weave+.12*fibers+.11*creases;
+   c+=vec3(.064,.098,.12)*edge*(.82+.3*weave);
   }
   if(M==15){
    float tip=smoothstep(.78,.89,C.g);
@@ -681,7 +698,7 @@ void main(){
    c=mix(C*.6,vec3(.24,.47,.53),.19+.66*fresnel)+vec3(.04,.075,.09)*pow(max(0.,dot(reflect(v,n),sun)),22.);
    c*=.94+.06*noise(uv*42.);
   }
-  if(P.y<0. && zone==0 && M!=37){
+  if(P.y<0. && zone==0 && M!=37&&!dryHand){
    vec2 warp=vec2(noise(uv*.85+time*.19),noise(uv*.92-time*.14))-.5;
    vec2 p=uv+warp*.74+sun.xz*(-P.y)*.16;
    float ripple=abs(noise(p*1.94+time*.162)-noise(p*1.65-time*.18));
@@ -713,7 +730,7 @@ void main(){
   }
   c+=vec3(.052,.16,.143)*scattered*.33*rayFade*(1.-exp(-range*.16));
  }else if(zone==1)c=mix(c,vec3(.008,.045,.088),1.-exp(-dist*.047));
- if(M!=5 && M!=37 && zone!=1){
+ if(M!=5 && M!=37 && zone!=1&&!dryHand){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
   if(!wet)c=mix(c,mix(horizon(),vec3(.28,.37,.46)*(.55+.62*light),storm),1.-exp(-(.004+.024*storm)*dist));
  }
@@ -765,12 +782,28 @@ void main(){
    c+=vec3(.68,.88,.82)*energy*surface*(.13+.83*clamp(C,0.,1.))*exp(-.026*dist);
   }
  }
+ if(M!=5&&M!=37&&M!=2&&habLampPower>0.&&P.y<-.05&&!dryHand){
+  float energy=habitatBeam(P);
+  if(energy>0.){
+   vec3 ray=normalize((distance(P,habLampA)<distance(P,habLampB)?habLampA:habLampB)-P);
+   float diffuse=.25+.75*max(.0,dot(normalize(N),ray));
+   c+=vec3(.85,.93,.73)*energy*diffuse*(.20+.92*clamp(C,0.,1.))*exp(-.046*dist);
+  }
+ }
  if(M==37){
   vec3 normal=normalize(N);
   float fill=.48+.24*max(0.,normal.y)+.12*max(0.,dot(normal,-forward));
   float grain=.94+.12*noise((P.xz+P.y*vec2(.43,.71))*49.);
   c=C*fill*grain+vec3(.035,.052,.055)+vec3(.04,.065,.07)*pow(1.-abs(dot(normal,v)),3.);
+  if(habInteriorPower>=0.){
+   float ceiling=.25+.75*max(0.,normal.y);
+   float bounce=.4+.6*max(0.,-normal.y);
+   c=c*(.35+habInteriorPower*(.72+.23*ceiling))*vec3(1.06,.99,.87);
+   c+=habInteriorPower*(.032*ceiling+.018*bounce)*vec3(1.,.87,.61);
+  }
  }
+ if(dryHand&&M!=4)c=c*(.38+.84*habInteriorPower)*vec3(1.14,1.03,.87)+habInteriorPower*.025*vec3(1.,.83,.65);
+
  color=vec4(pow(max(c,vec3(0.)),vec3(.92)),alpha);
 }`;
 function compile(type,src){
@@ -786,7 +819,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -1036,13 +1069,19 @@ function draw(batch,planes){
 }
 const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.53,.11],wood=[.42,.24,.11],basalt=[.34,.36,.34];
 function rod(a,b,r,s,color,mat=0,res=8,caps=true){
- const axis=unit(sub(b,a)),side=unit(cross(axis,abs(axis[1])>.9?[1,0,0]:[0,1,0])),front=cross(axis,side);
+ const delta=sub(b,a),length=hypot(...delta),axis=unit(delta),side=unit(cross(axis,abs(axis[1])>.9?[1,0,0]:[0,1,0])),front=cross(axis,side);
  const dir=t=>add(mul(side,cos(t)),mul(front,sin(t)));
- let u=side;
+ const round=res>=8&&length>.00001&&(mat===0||mat===8||mat===37||mat===39);
+ const slope=round?mul(axis,(r-s)/length):null;
+ let u=side,nu=round?unit(add(u,slope)):null;
  for(let i=1;i<=res;i++){
   let v=dir(i*TAU/res);
   const p=add(a,mul(u,r)),q=add(a,mul(v,r)),k=add(b,mul(v,s)),l=add(b,mul(u,s));
-  quad(p,q,k,l,color,mat);
+  if(round){
+   const nv=unit(add(v,slope));
+   point(p,nu,color,mat);point(q,nv,color,mat);point(k,nv,color,mat);
+   point(p,nu,color,mat);point(k,nv,color,mat);point(l,nu,color,mat);nu=nv;
+  }else quad(p,q,k,l,color,mat);
   if(caps&&s&&mat!==3)tri(b,l,k,color,mat,axis);
   if(caps&&r&&mat!==3)tri(a,q,p,color,mat,mul(axis,-1));
   u=v;
@@ -2170,7 +2209,7 @@ function chart(){
  if(s.stage>=3)marineSites.forEach((p,i)=>map+=dot(p,marineRecord(i)?.seenAt!=null?'#55d8ff':'#45789f',2.2));
  s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
  if(s.sub)map+=dot(s.sub,'#c6ff78',3);
- habitats().forEach(h=>map+=dot(h,'#ff839e',3));
+ habitats().forEach(h=>{map+=dot(h,'#ff839e',3);if(h.dock)map+=dot(dockPose(h),'#ffc36f',2)});
  map+=dot(g,'#fae56b',2.7);
  if(s.pin&&shown(s.pin))map+='<path stroke="#ff88bc" stroke-width="'+factor+'" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
  map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+') scale('+factor+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
@@ -3047,7 +3086,7 @@ function shelterPowerMenu(home){
 
 function tendAll(previous=floor(state.calendar)-1){
  tickSubPower(max(0,floor(state.calendar)-previous));
- advanceEcology();
+ tickHabitats();advanceEcology();
  let changed=false;
  for(const b of state.builds){
   if(b.kind==='Abrigo'&&advanceShelterPower(b))changed=true;
@@ -4492,7 +4531,7 @@ function update(dt){
  const before=forecast(state.calendar,state.zone);
  const previousSecond=floor(state.calendar);
  state.calendar+=dt;
- if(floor(state.calendar)!==previousSecond){tendAll();tickHabitats()}
+ if(floor(state.calendar)!==previousSecond)tendAll();
  const weather=forecast(state.calendar,state.zone);
  tickWildlife(dt);
  motion.scan=max(0,(motion.scan||0)-dt);
@@ -6718,7 +6757,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
-  for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,7))drawHabitat(h,cam);
+  for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,h.dock?10:7)){drawHabitat(h,cam);if(h.dock)drawDock(h,cam)}
   if(s.sub&&(activeSub()||subMotion.transfer||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,mode==='game'&&(subMotion.transfer?subTransferProgress()>.65:activeSub()&&subMotion.cabin));
   for(const b of s.builds){
    if(b.kind!=='Jangada')continue;
@@ -6757,7 +6796,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  if(mode==='game'){
   const g=target();
   if(!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(habTransfer){if(!activeHabitat())firstPersonHands()}
+  if(habTransfer)habitatTransferHands(cam);
   else if(subMotion.transfer)subTransferHands(cam);
   else if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
  }
@@ -6960,6 +6999,7 @@ function frame(now){
  }else{
   gl.uniform3fv(loc.subLampOrigin,[0,-1000,0]);gl.uniform3fv(loc.subLampDir,[0,0,-1]);
  }
+ lightHabitat(cam.eye);
  gl.uniform1f(loc.wave,state.zone===3&&state.stage===8?pulse():-1);
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
@@ -7015,11 +7055,11 @@ function frame(now){
 }
 // A small two-module pressure vessel, independent of the surface fleet.
 // All permanent properties belong to the save. Velocity and camera offsets do not.
-const subMotion={speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1,transfer:null};
+const subMotion={speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1,transfer:null,docking:null};
 const subTransferDuration=1.65;
 const subCosts={fiber:4,alloy:6},subSurface=-.82;
 function activeSub(){return state.zone===0&&state.subPilot&&state.sub||null}
-function resetSubMotion(){Object.assign(subMotion,{speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1,transfer:null})}
+function resetSubMotion(){Object.assign(subMotion,{speed:0,vertical:0,rudder:0,lookX:0,lookY:0,impactAt:-99,boom:1,transfer:null,docking:null})}
 function subPoint(b,u,h,v){
  const c=cos(b.heading),s=sin(b.heading);
  return [b.x+c*u+s*v,b.y+h,b.z+s*u-c*v];
@@ -7066,7 +7106,7 @@ function subClear(b,x=b.x,y=b.y,z=b.z,heading=b.heading){
  // swept footprint is checked at each physics substep, including turns.
  for(const [u,v,r] of [[0,0,1],[.94,.1,.69],[-.94,.1,.69],[0,1.51,.61],[0,-1.46,.62],[.65,-.93,.78],[-.65,-.93,.78]]){
   const px=x+c*u+s*v,pz=z+s*u-c*v;
-  if(floorAt(px,pz)>y-r-.12||habPenetration(px,y,pz,r+.12)>0)return false;
+  if(floorAt(px,pz)>y-r-.12||habPenetration(px,y,pz,r+.12)>0||dockObstruction(px,y,pz,r))return false;
   for(const o of obstacles){
    if(!o.solid||y+r<o.low||y-r>o.high)continue;
    if(abs(px-o.x)<o.radius+.48&&abs(pz-o.z)<o.radius+.48&&hypot(px-o.x,pz-o.z)<o.radius+.48)return false;
@@ -7111,7 +7151,7 @@ function subExitPoint(b,emergency=false){
   const heading=b.heading+angle;
   const x=b.x+sin(heading)*radius,z=b.z-cos(heading)*radius;
   const y=max(b.y+.5,floorAt(x,z)+1.68);
-  if(hypot(x,z)>worldRadius-.2||y>.55)continue;
+  if(hypot(x,z)>worldRadius-.2||y>.55||habPenetration(x,y,z,.35)>0||habPenetration(x,y-.38,z,.35)>0||dockObstruction(x,y,z,.32))continue;
   if(cameraLimit([b.x,b.y+.28,b.z],[x-b.x,y-b.y-.28,z-b.z])<.94)continue;
   if(obstacles.some(o=>o.solid&&o.low<y+.12&&o.high>y-1.61&&hypot(o.x-x,o.z-z)<o.radius+.32))continue;
   return {x,y:b.y> -1.4?.44:y,z};
@@ -7121,6 +7161,7 @@ function subExitPoint(b,emergency=false){
 function restoreSub(){
  const b=activeSub();
  if(!b||![b.x,b.y,b.z,b.heading,b.hull,b.charge].every(Number.isFinite)||!subClear(b))return false;
+ if(b.docked!=null&&!dockedHabitat(b))delete b.docked;
  resetMotion();resetSubMotion();swimming=false;state.sailing=false;
  state.x=b.x;state.y=b.y+.25;state.z=b.z;state.yaw=b.heading;state.pitch=0;
  return true;
@@ -7195,6 +7236,7 @@ function subTransferHands(cam){
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
 function enterExitSub(){
+ if(subMotion.docking)return abortDock();
  if(subMotion.transfer)return false;
  const aboard=activeSub(),b=aboard||nearSub();
  if(!b)return false;
@@ -7248,6 +7290,7 @@ function serviceSub(kind){
 }
 function subPanel(){
  const b=state.sub;
+ if(subMotion.docking)return;
  if(!b){
   panel('PAC • Estaleiro submersível','<p>Veículo individual com cabine pressurizada, propulsão elétrica e célula solar. O casco padrão suporta 16 m. Construa junto à água funda.</p><small>Materiais: '+state.fiber+' / 4 fibras · '+state.alloy+' / 6 ligas</small>');
   button('Construir e lançar',()=>{if(!buildSub())toast('Aproxime-se de água mais funda com os materiais')},true).disabled=!subLaunch()||state.fiber<4||state.alloy<6;
@@ -7265,6 +7308,9 @@ function subPanel(){
    }
   }else{
    button('Abrir escotilha',enterExitSub,true);
+   const berth=dockedHabitat(b),approachDock=nearbyDock(b);
+   if(berth){$('panel').insertAdjacentHTML('beforeend','<p>Acoplado à Pelágia '+(habitats().indexOf(berth)+1)+' · recarga '+(berth.charge>27?'ativa':'em espera: reserva de vida')+'</p>');button('Desacoplar e elevar',()=>startDock(berth,false),true)}
+   else if(approachDock){$('panel').insertAdjacentHTML('beforeend','<small>Berço Pelágia detectado. Pare a nave e mantenha-se acima da plataforma; o PAC valida o trajeto antes de mover.</small>');button('Autorizar acoplamento assistido',()=>startDock(approachDock,true),true).disabled=!dockRoute(b,approachDock,true)}
    button('Carta batimétrica',marinePanel);
    button('Mapa e frota',chart);
   }
@@ -7279,7 +7325,7 @@ function subPanel(){
 // A PAC command first uses ballast to ascend in place. Only then
 // may a charged, intact vessel travel toward the fixed rendezvous.
 function callSub(travel){
- const b=state.sub;if(!b||subMotion.transfer||activeSub()||state.zone!==0||hypot(b.x-state.x,b.z-state.z)>120)return false;
+ const b=state.sub;if(!b||subMotion.transfer||subMotion.docking||dockedHabitat(b)||activeSub()||state.zone!==0||hypot(b.x-state.x,b.z-state.z)>120)return false;
  if(travel&&(state.y<-.35||state.sailing||b.charge<8||integrity(b)<18))return false;
  let destination=null;
  if(travel){
@@ -7332,6 +7378,12 @@ function subImpact(b,speed){
 }
 function driveSub(strafe,ahead,weather,dt){
  const b=activeSub(),m=subMotion;if(!b)return;
+ if(m.docking){advanceDock(b,dt);subCabinStep(b,dt);return}
+ if(dockedHabitat(b)){
+  m.speed=m.vertical=m.rudder=0;
+  b.charge=max(0,b.charge-dt*(.035+(subLights(b)?.16:0)));
+  subCabinStep(b,dt);return;
+ }
  const depth=-b.y,limit=subRating(b);
  const emergency=b.charge<.7||integrity(b)<8;
  const power=.32+.68*integrity(b)/100;
@@ -7353,6 +7405,9 @@ function driveSub(strafe,ahead,weather,dt){
  else{subImpact(b,abs(m.vertical)*.83);m.vertical=0}
  b.charge=max(0,b.charge-dt*(.095+.31*abs(m.speed)+.51*abs(m.vertical)+.13*abs(m.rudder)+(subLights(b)?.16:0)));
  if(depth>limit+.5)b.hull=max(0,integrity(b)-dt*(depth-limit)*.53);
+ subCabinStep(b,dt);
+}
+function subCabinStep(b,dt){
  state.x=b.x;state.y=b.y+.25;state.z=b.z;state.yaw=b.heading;state.pitch=0;
  // The cabin provides air and warmth only while it retains pressure.
  const leaking=integrity(b)<15;
@@ -7371,6 +7426,10 @@ function subHud(){
  $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Escotilha';
  $('jump').hidden=$('dive').hidden=false;$('dive').textContent='↓';$('dive').ariaLabel='Descer com submersível';
  $('jump').classList.toggle('cue',emergency||over);
+ const dock=dockedHabitat(b);
+ if(dock){$('goal').innerHTML='<div class="depth">NIMBO · ACOPLADO</div><small>Bateria '+floor(b.charge)+'% · Pelágia '+floor(dock.charge)+'% · '+(dock.charge>27?'Carga por indução':'Reserva de vida protegida')+'</small><br>PAC para desacoplar';$('jump').hidden=$('dive').hidden=true}
+ else if(subMotion.docking){$('goal').innerHTML='<div class="depth">PAC · MANOBRA ASSISTIDA</div><small>'+ (subMotion.docking.enter?'Aproximação do berço':'Elevação do berço')+'</small>'; $('act').textContent=(touch?'':'E   ')+'Interromper';$('jump').hidden=$('dive').hidden=true}
+ else if(nearbyDock(b))$('goal').insertAdjacentHTML('beforeend','<small> · Berço próximo: pare e abra o PAC</small>');
 }
 function subCamera(dt){
  const b=activeSub(),m=subMotion;
@@ -7380,7 +7439,12 @@ function subCamera(dt){
  let eye=subPoint(b,0,.25,.19),forward=direction;m.cabin=!state.third;
  if(state.third){
   const pivot=subPoint(b,0,.25,0),boom=add(mul(direction,-max(3.5,settings.distance+2.7)),[0,settings.cameraHeight+.85,0]);
-  const limit=cameraLimit(pivot,boom);
+  let limit=cameraLimit(pivot,boom);
+  const samples=Math.ceil(hypot(...boom)*7);
+  for(let i=1;i<=samples&&i/samples<limit;i++){
+   const [x,y,z]=add(pivot,mul(boom,i/samples));
+   if(habPenetration(x,y,z,.13)>0||dockObstruction(x,y,z,.13)){limit=max(0,(i-1)/samples);break}
+  }
   m.boom=min(limit,approach(m.boom,limit,7,dt));
   if(m.boom*hypot(...boom)>2.1){eye=add(pivot,mul(boom,m.boom));forward=unit(sub(add(pivot,mul(direction,1.8)),eye))}else m.cabin=true;
  }
@@ -7872,7 +7936,7 @@ function habPenetration(x,y,z,margin=0){
  return hit;
 }
 function habPlayerOverlap(x,y,z){
- return max(habPenetration(x,y,z,.17),habPenetration(x,y-(swimming?.38:1.24),z,.17));
+ return max(habPenetration(x,y,z,.17),habPenetration(x,y-(swimming?.38:1.24),z,.17),dockContact(x,y,z,.17),dockContact(x,y-(swimming?.38:1.24),z,.17));
 }
 function habPlayerSlide(x,z){
  const h=activeHabitat();
@@ -7894,7 +7958,7 @@ function habFootprint(h,lo=-2.7,hi=4.6){
   if(hypot(x,z)>worldRadius-3||hypot(x-1,z+29)<5.5||marinePatches.some(p=>hypot(x-p.x,z-p.z)<1.6))return null;
   const y=floorAt(x,z);samples.push(y);
   if(obstacles.some(o=>o.solid&&hypot(x-o.x,z-o.z)<o.radius+.36&&o.high>y+.8&&o.low<h.y+3))return null;
-  if(habitats().some(b=>b!==h&&hypot(x-b.x,z-b.z)<(b.annex?7:4.6)))return null;
+  if(habitats().some(b=>b!==h&&(hypot(x-b.x,z-b.z)<(b.annex?7:4.6)||b.dock&&hypot(x-dockPose(b).x,z-dockPose(b).z)<3.9)))return null;
   if(state.sub&&hypot(x-state.sub.x,z-state.sub.z)<3.4&&abs(state.sub.y-h.y-1)<3)return null;
  }
  return [min(...samples),max(...samples)];
@@ -7928,10 +7992,15 @@ function tickHabitats(){
  for(const h of habitats()){
   const elapsed=max(0,state.calendar-(h.at??state.calendar));h.at=state.calendar;
   if(!elapsed)continue;
-  const daylight=max(0,sin(TAU*(state.calendar/secondsPerDay-.25)));
+  // Integrate across daylight/weather changes even when sleeping or advancing the plot.
+  const passes=max(1,Math.ceil(elapsed/15)),step=elapsed/passes;
   const occupied=activeHabitat()===h;
-  h.charge=clamp(h.charge+elapsed*(.55*daylight*(1-.66*forecast(state.calendar,0))-(occupied?.235:.075)),0,100);
-  h.air=clamp(h.air+elapsed*(h.charge>.05?1.4:occupied?-.82:-.025),0,100);
+  for(let i=0;i<passes;i++){
+   const at=state.calendar-elapsed+(i+.5)*step,daylight=max(0,sin(TAU*(at/secondsPerDay-.25)));
+   h.charge=clamp(h.charge+step*(.55*daylight*(1-.66*forecast(at,0))-(occupied?.265:.105)),0,100);
+   h.air=clamp(h.air+step*(h.charge>.05?1.4:occupied?-.82:-.025),0,100);
+   if(h.dock)dockPower(h,step);
+  }
  }
 }
 function nearHabitat(){
@@ -7969,6 +8038,30 @@ function habitatCamera(){
  const yaw=tr.h.heading+(tr.entering?PI:0),forward=[sin(yaw),0,-cos(yaw)],right=[cos(yaw),0,sin(yaw)];
  return {eye,forward,right,up:[0,1,0]};
 }
+function habitatTransferHands(cam){
+ const tr=habTransfer,p=clamp(tr.elapsed/habitatDuration,0,1),h=tr.h,begin=cursor;
+ const project=d=>[cam.right,cam.up,cam.forward].map(v=>d.reduce((sum,x,i)=>sum+x*v[i],0));
+ const local=world=>project(sub(world,cam.eye));
+ const phase=tr.entering?p:1-p;
+ for(const side of [-1,1]){
+  const shoulder=[side*.22,-.32,.02],rest=[side*.205,-.225,.35];
+  let contact=[side*.38,-.13,.53],weight=0;
+  for(const door of [4,2.6]){
+   const pad=local(subPoint(h,side*(door===4?.88:.95),1.37,door+(tr.entering?.08:-.08)));
+   const d=hypot(...sub(pad,shoulder));
+   const w=smoothPart((.77-d)/.27)*smoothPart((pad[2]+.07)/.16);
+   if(w>weight){contact=pad;weight=w}
+  }
+  const wave=sin(PI*phase),goal=mix(rest,sub(contact,[0,.035,.10]),weight);
+  goal[1]+=.018*wave;
+  const arm=solveArm(side,shoulder,goal,0);
+  const facing=unit(mix([side*-.2,.09,1],[side*-.33,.82,.38],weight));
+  limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
+  glove(arm.wrist,facing,side,.36-.25*weight,[1,0,0],true);
+  if(side<0)wristPAC(arm.elbow,arm.wrist);
+ }
+ for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
+}
 function habitatPanel(h=activeHabitat()){
  if(habTransfer)return;
  tickHabitats();
@@ -7986,8 +8079,31 @@ function habitatPanel(h=activeHabitat()){
   }
   button('Instalar célula de reserva • 1 liga',()=>{if(activeHabitat()===h&&state.alloy>0&&h.charge<90){state.alloy--;h.charge=min(100,h.charge+35);save()}habitatPanel(h)}).disabled=state.alloy<1||h.charge>=90;
   if(!h.annex)button('Montar extensão • 4 fibras + 6 ligas',()=>{if(!extendHabitat(h))toast('PAC • Leito irregular ou materiais insuficientes');habitatPanel(h)}).disabled=state.fiber<4||state.alloy<6;
+  if(!h.dock)button('Instalar berço Nimbo • 3 fibras + 5 ligas',()=>{if(!buildDock(h))toast('PAC • Área lateral insuficiente');habitatPanel(h)}).disabled=state.fiber<3||state.alloy<5||!dockSite(h);
+  else{
+   $('panel').insertAdjacentHTML('beforeend','<p>Berço Nimbo · '+(dockedHabitat()===h?'Veículo ancorado':'Livre')+' · Reserva mínima de energia 27%</p>');
+   if(dockedHabitat()===h)button('Serviço de casco • 1 liga + 8% energia',()=>{repairDocked(h);habitatPanel(h)}).disabled=state.alloy<1||h.charge<8||integrity(state.sub)>=100;
+  }
  }
  button('Continuar',play,true);button('Mapa e frota',chart);
+}
+function lightHabitat(eye){
+ let nearest=null,range=22;
+ if(state.zone===0)for(const h of habitats()){
+  const d=hypot(eye[0]-h.x,eye[1]-(h.y+1.2),eye[2]-h.z);
+  if(d<range){range=d;nearest=h}
+ }
+ if(!nearest){
+  gl.uniform1f(loc.habLampPower,0);gl.uniform1f(loc.habInteriorPower,-1);return;
+ }
+ const h=nearest, [u,v]=habLocal(h,eye[0],eye[2]),side=u>=0?1:-1;
+ const inside=abs(u)<1.66&&v>(h.annex?-5.52:-2.64)&&v<4.03&&eye[1]>h.y-.12&&eye[1]<h.y+2.65;
+ // Two nearest fixed exterior spot lamps. No additional shadow map or draw pass.
+ const a=subPoint(h,side*1.68,.37,h.annex?-5.13:-2.23),b=subPoint(h,side*1.68,.37,1.55);
+ gl.uniform3fv(loc.habLampA,a);gl.uniform3fv(loc.habLampB,b);
+ gl.uniform3fv(loc.habLampDir,unit([side*cos(h.heading)*.68,-.73,side*sin(h.heading)*.68]));
+ gl.uniform1f(loc.habLampPower,h.charge>0?min(1,h.charge/5)*smoothPart((22-range)/5):0);
+ gl.uniform1f(loc.habInteriorPower,inside?min(1,h.charge/5):-1);
 }
 function drawHabitat(h,cam){
  const p=(u,k,v)=>subPoint(h,u,k,v),steel=[.32,.45,.47],white=[.68,.78,.77],dark=[.05,.14,.17],seal=[.12,.19,.20],stripe=[.87,.44,.13];
@@ -8004,8 +8120,11 @@ function drawHabitat(h,cam){
    const opening=windows&&abs(sin(angle))<.49;
    if(opening)continue;
    const c=sin(angle)<-.35?steel:sin(angle)>.58?white:[.48,.65,.66];
-   const n=[cos(angle)*cos(h.heading),sin(angle),cos(angle)*sin(h.heading)];
-   quad(ring(a,rx,ry,j),ring(b,rx,ry,j),ring(b,rx,ry,j+1),ring(a,rx,ry,j+1),interior?(sin(angle)<-.35?dark:sin(angle)>.45?[.58,.66,.64]:[.33,.47,.49]):c,mat,interior?mul(n,-1):n);
+   const color=interior?(sin(angle)<-.35?dark:sin(angle)>.45?[.58,.66,.64]:[.33,.47,.49]):c;
+   for(const [v,k] of [[a,j],[b,j],[b,j+1],[a,j],[b,j+1],[a,j+1]]){
+    const q=k*TAU/steps,normal=unit([cos(q)*cos(h.heading)/rx,sin(q)/ry,cos(q)*sin(h.heading)/rx]);
+    point(ring(v,rx,ry,k),interior?mul(normal,-1):normal,color,mat);
+   }
   }
  }
  const rear=h.annex?-5.55:-2.65;
@@ -8038,6 +8157,11 @@ function drawHabitat(h,cam){
   }
   if(door){
    rim(v,.78,1.09,.045,stripe,mat);
+   for(const sign of [-1,1])for(const side of [-1,1]){
+    const u=side*(v===4?.88:.95),face=v+sign*.065;
+    rod(p(u,1.28,face),p(u,1.46,face),.071,.071,seal,mat,8);
+    rod(p(u-.038,1.37,face+sign*.05),p(u+.038,1.37,face+sign*.05),.029,.029,h.charge>0?[.74,.98,.87]:stripe,h.charge>0?4:mat,8);
+   }
    const lift=2.32*open;
    if(open<.88)for(const sign of [-1,1]){
     rod(p(-.30,1.18+lift,v+sign*.015),p(.30,1.18+lift,v+sign*.015),.037,.037,steel,mat,8);
@@ -8062,7 +8186,7 @@ function drawHabitat(h,cam){
   if(v<2.6&&detail){
    for(const side of [-1,1]){
     rod(p(side*.45,2.39,v),p(side*.45,2.39,end),.035,.035,steel,mat,6);
-    rod(p(side*.26,2.42,v+.10),p(side*.26,2.42,end-.10),.037,.037,h.charge>0?[.80,1,.92]:seal,h.charge>0?4:mat,6);
+    rod(p(side*.26,2.42,v+.10),p(side*.26,2.42,end-.10),.037,.037,h.charge>0?[1,.91,.69]:seal,h.charge>0?4:mat,6);
    }
    for(const u of [-.93,-.79,-.65,.65,.79,.93])rod(p(u,.011,v+.08),p(u,.011,end-.08),.012,.012,[.3,.4,.4],mat,4);
   }
@@ -8118,9 +8242,192 @@ function drawHabGlass(h){
   const end=min(v+1.35,2.6);if(end-v<.35)continue;
   for(let j=0;j<24;j++){
    const angle=(j+.5)*TAU/24;if(abs(sin(angle))>=.49)continue;
-   const n=[cos(angle)*cos(h.heading),sin(angle),cos(angle)*sin(h.heading)];
-   quad(p(j,v+.18),p(j,end-.15),p(j+1,end-.15),p(j+1,v+.18),[.2,.48,.54],43,n);
+   for(const [k,z] of [[j,v+.18],[j,end-.15],[j+1,end-.15],[j,v+.18],[j+1,end-.15],[j+1,v+.18]]){
+    const a=k*TAU/24,n=unit([cos(a)*cos(h.heading)/1.824,sin(a)/1.414,cos(a)*sin(h.heading)/1.824]);
+    point(p(k,z),n,[.2,.48,.54],43);
+   }
   }
+ }
+}
+
+// Pelágia docking cradle. The pilot authorizes a short, swept manoeuvre;
+// persistent anchors belong to the habitat and the parked Nimbo, not the camera.
+const dockCost={fiber:3,alloy:5};
+function dockPose(h){
+ const [x,y,z]=subPoint(h,h.dock.side*5.05,1.55,-.45);
+ return {x,y,z,heading:h.heading};
+}
+function dockedHabitat(b=state.sub){
+ if(!b||!Number.isInteger(b.docked))return null;
+ const h=habitats()[b.docked];if(!h?.dock)return null;
+ const p=dockPose(h);
+ return hypot(b.x-p.x,b.y-p.y,b.z-p.z)<.055&&abs(atan2(sin(b.heading-p.heading),cos(b.heading-p.heading)))<.035?h:null;
+}
+function dockSite(h){
+ if(!h||h.dock)return null;
+ for(const side of [1,-1]){
+  const ghost={...h,dock:{side}},d=dockPose(ghost);
+  if(-d.y>15||d.y+2.5>subSurface||!subClear(d))continue;
+  let good=true;
+  // Cradle is anchored below the vessel and linked by a narrow structural beam.
+  // Protect the rear/side habitat, seabed resources and underwater objective.
+  for(const u of [2.0,2.8,3.6,4.4,5.05,6.05,6.85])for(const v of [-2.8,-1.5,0,1.8,2.25]){
+   const [x,,z]=subPoint(h,side*u,0,v),f=floorAt(x,z);
+   if(hypot(x-1,z+29)<5.5||f>d.y-1.43||d.y-f>6.5||hypot(x,z)>worldRadius-3||marinePatches.some(p=>hypot(x-p.x,z-p.z)<1.5)||
+     habitats().some(b=>b!==h&&hypot(b.x-x,b.z-z)<(b.dock?8:5.5))||
+     obstacles.some(o=>o.solid&&o.high>f+.5&&o.low<d.y+2.6&&hypot(x-o.x,z-o.z)<o.radius+.45))good=false;
+  }
+  if(state.sub&&hypot(state.sub.x-d.x,state.sub.z-d.z,state.sub.y-d.y)<3.6)good=false;
+  if(!good)continue;
+  for(let dy=0;dy<=2.5;dy+=.25)if(!subClear(d,d.x,d.y+dy,d.z,d.heading))good=false;
+  if(good)return {side};
+ }
+ return null;
+}
+function buildDock(h){
+ if(activeHabitat()!==h||state.fiber<dockCost.fiber||state.alloy<dockCost.alloy)return false;
+ const site=dockSite(h);if(!site)return false;
+ state.fiber-=dockCost.fiber;state.alloy-=dockCost.alloy;h.dock=site;save();return true;
+}
+function nearbyDock(b=activeSub()){
+ if(!b||dockedHabitat(b))return null;
+ let best=null,range=7.5;
+ for(const h of habitats()){
+  if(!h.dock)continue;const d=dockPose(h),distance=hypot(b.x-d.x,b.y-d.y,b.z-d.z);
+  if(distance<range&&b.y>=d.y+.65&&abs(b.y-d.y)<6){range=distance;best=h}
+ }
+ return best;
+}
+function dockAngle(a,b){return atan2(sin(b-a),cos(b-a))}
+function dockRoute(b,h,enter){
+ if(!b||!h?.dock||state.zone!==0||subMotion.transfer||subMotion.docking)return null;
+ const d=dockPose(h),start={x:b.x,y:b.y,z:b.z,heading:b.heading};
+ if(enter){
+  if(dockedHabitat(b)||nearbyDock(b)!==h||b.charge<3||integrity(b)<18||hypot(subMotion.speed,subMotion.vertical)>.55)return null;
+ }else if(dockedHabitat(b)!==h)return null;
+ const targetHeading=b.heading+dockAngle(b.heading,d.heading);
+ const above={x:d.x,y:max(d.y+2.45,enter?b.y:d.y+2.45),z:d.z,heading:targetHeading};
+ // Raise in place, align at the higher altitude, then approach above the berth.
+ const points=enter?[start,{...start,y:above.y},{...start,y:above.y,heading:targetHeading},above,{...d,heading:targetHeading}]:[start,{...above,heading:start.heading}];
+ const legs=[];
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],p=points[i],distance=hypot(p.x-a.x,p.y-a.y,p.z-a.z),angle=abs(p.heading-a.heading);
+  if(distance<.005&&angle<.005)continue;
+  const duration=max(.42,distance/.84,angle/.63);
+  for(let j=1,n=max(1,Math.ceil(max(distance/.14,angle/.09)));j<=n;j++){
+   const q=j/n;
+   if(!subClear(b,a.x+(p.x-a.x)*q,a.y+(p.y-a.y)*q,a.z+(p.z-a.z)*q,a.heading+(p.heading-a.heading)*q))return null;
+  }
+  legs.push({a,p,duration});
+ }
+ return legs.length?legs:null;
+}
+function startDock(h,enter=true){
+ const b=activeSub(),legs=dockRoute(b,h,enter);if(!legs){toast('PAC • Manobra indisponível. Aproxime-se por cima e pare a nave.');return false}
+ delete b.recall;delete b.docked;subMotion.speed=subMotion.vertical=subMotion.rudder=0;
+ subMotion.docking={h,enter,legs,index:0,elapsed:0};release();save();play();return true;
+}
+function abortDock(message='Manobra interrompida • posição preservada'){
+ if(!subMotion.docking)return false;
+ const b=activeSub(),tr=subMotion.docking;
+ // If release was interrupted before physically leaving the berth, keep the lock.
+ if(b&&!tr.enter){const d=dockPose(tr.h);if(hypot(d.x-b.x,d.y-b.y,d.z-b.z)<.05)b.docked=habitats().indexOf(tr.h)}
+ subMotion.docking=null;subMotion.speed=subMotion.vertical=subMotion.rudder=0;release();save();toast(message);return true;
+}
+function advanceDock(b,dt){
+ const tr=subMotion.docking;if(!tr)return;
+ const l=tr.legs[tr.index];tr.elapsed=min(l.duration,tr.elapsed+dt);
+ const q=smoothPart(tr.elapsed/l.duration),a=l.a,p=l.p;
+ const x=a.x+(p.x-a.x)*q,y=a.y+(p.y-a.y)*q,z=a.z+(p.z-a.z)*q,heading=a.heading+(p.heading-a.heading)*q;
+ if(!subClear(b,x,y,z,heading)||tr.enter&&(b.charge<.4||integrity(b)<12)){abortDock('PAC • Manobra suspensa por obstáculo ou avaria');return}
+ subMotion.speed=hypot(x-b.x,z-b.z)/max(dt,.001);subMotion.vertical=(y-b.y)/max(dt,.001);
+ b.charge=max(0,b.charge-dt*(.12+.22*subMotion.speed+.23*abs(subMotion.vertical)));
+ Object.assign(b,{x,y,z,heading});
+ if(tr.elapsed>=l.duration-.00001){
+  tr.elapsed=0;tr.index++;
+  if(tr.index===tr.legs.length){
+   if(tr.enter){Object.assign(b,dockPose(tr.h));b.docked=habitats().indexOf(tr.h)}
+   subMotion.docking=null;subMotion.speed=subMotion.vertical=subMotion.rudder=0;
+   release();save();toast(tr.enter?'Nimbo acoplado • recarga por indução':'Nimbo livre • pilotagem manual');
+  }
+ }
+}
+// Fixed cradle collision, independent of how far the mesh is rendered.
+function dockContact(x,y,z,r){
+ if(state.zone!==0)return 0;
+ let overlap=0;
+ for(const h of habitats()){
+  if(!h.dock)continue;
+  const d=dockPose(h),[u,v]=habLocal(d,x,z),k=y-d.y;
+  if(abs(u)>2.2+r||abs(v)>2.6+r||k>-.88+r||k< -7-r)continue;
+  const hit=(d0,t)=>{overlap=max(overlap,1-d0/(r+t))};
+  for(const w of [-1.42,1.42]){
+   hit(hypot(u-clamp(u,-1.74,1.74),k+1.28,v-w),.147);
+   for(const a of [-1.68,1.68]){
+    const p=subPoint(d,a*.93,0,w),bottom=floorAt(p[0],p[2])-d.y;
+    hit(hypot(u-a,v-w,k-clamp(k,bottom,-1.28)),.17);
+   }
+  }
+  for(const a of [-1.65,1.65])hit(hypot(u-a,k+1.28,v-clamp(v,-2.05,2.05)),.102);
+  for(const w of [-.65,.65])hit(hypot(u-clamp(u,-.53,.53),k+1.12,v-w),.105);
+ }
+ return overlap;
+}
+function dockObstruction(x,y,z,r){return dockContact(x,y,z,r)>.0001}
+function dockPower(h,elapsed){
+ const b=state.sub;
+ if(!b||dockedHabitat(b)!==h||integrity(b)<=0)return;
+ const delivered=max(0,min(100-b.charge,elapsed*.92,(h.charge-27)*.84));
+ h.charge=clamp(h.charge-delivered/.84,0,100);b.charge=min(100,b.charge+delivered);
+}
+function repairDocked(h){
+ const b=state.sub;
+ if(activeHabitat()!==h||dockedHabitat(b)!==h||state.alloy<1||integrity(b)>=100||h.charge<8)return false;
+ state.alloy--;h.charge-=8;b.hull=min(100,integrity(b)+35);save();return true;
+}
+// Lighted structural cradle: bottom saddle, independent anchoring feet,
+// guide arms and inductive pads. Arms close only after physical arrival.
+function drawDock(h,cam){
+ if(!h.dock)return;
+ const d=dockPose(h),side=h.dock.side,mat=39;
+ const p=(u,k,v)=>subPoint(d,u,k,v),steel=[.27,.39,.43],seal=[.055,.11,.13],yellow=[.95,.57,.14],white=[.58,.73,.73];
+ const docked=dockedHabitat()===h,tr=subMotion.docking?.h===h?subMotion.docking:null;
+ const gap=state.sub?hypot(state.sub.x-d.x,state.sub.y-d.y,state.sub.z-d.z):99;
+ const lock=docked?1:tr?.enter?smoothPart((.48-gap)/.37):0;
+ const detail=hypot(cam.eye[0]-d.x,cam.eye[2]-d.z)<24;
+ const brace=side*1.76;
+ for(const v of [-1.42,1.42]){
+  // Low rails leave the hatch and forward approach open.
+  rod(p(-1.74,-1.28,v),p(1.74,-1.28,v),.147,.147,steel,mat,10);
+  for(const u of [-1.68,1.68]){
+   const base=p(u,-1.28,v),foot=p(u*.93,-1.5,v);
+   foot[1]=floorAt(foot[0],foot[2])+.065;
+   rod(base,foot,.126,.17,steel,mat,8);
+   rod(add(foot,[0,-.04,0]),add(foot,[0,.16,0]),.26,.23,seal,mat,10);
+   const joint=p(u,-1.23,v),elbow=p(u*(1-.08*lock),-.77+.38*lock,v),pad=p(u*(1-.20*lock),-.74+.38*lock,v);
+   rod(joint,elbow,.119,.108,yellow,mat,10);
+   rod(elbow,pad,.142,.136,steel,mat,10);
+   oval(pad,[.115,.16,.21],seal,mat,10);
+   if(detail){
+    oval(elbow,[.13,.13,.13],steel,mat,10);
+    const light=p(u,-.44,v);
+    oval(light,[.085,.048,.085],docked?aqua:h.charge>27?[.9,.62,.21]:[.46,.08,.045],h.charge>27?4:mat,8);
+   }
+  }
+ }
+ for(const u of [-1.65,1.65])rod(p(u,-1.28,-2.05),p(u,-1.28,2.05),.102,.102,steel,mat,8);
+ for(const v of [-.65,.65]){
+  rod(p(-.53,-1.12,v),p(.53,-1.12,v),.105,.105,seal,mat,10);
+  rod(p(-.42,-1.10,v),p(.42,-1.10,v),.05,.05,docked&&h.charge>27?aqua:yellow,docked&&h.charge>27?4:mat,8);
+ }
+ const coupling=subPoint(h,side*1.65,-.02,-.45);
+ rod(coupling,p(-side*1.74,-1.28,0),.16,.16,steel,mat,12);
+ rod(add(coupling,[0,-.19,0]),add(p(-side*1.74,-1.28,0),[0,-.19,0]),.049,.049,seal,mat,7);
+ // A low-frequency guide flash from real markers, not a HUD overlay.
+ for(const v of [-2.08,2.08]){
+  const a=p(-brace,-1.12,v);
+  rod(a,p(-brace,-.68,v),.038,.038,white,mat,7);
+  oval(p(-brace,-.58,v),[.066,.073,.066],docked?aqua:mix(yellow,white,.24+.24*sin(t*2.2+v)),h.charge>27?4:mat,8);
  }
 }
 
