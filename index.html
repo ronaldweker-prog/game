@@ -163,6 +163,7 @@ in vec3 P,N,C;
 flat in int M;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
+uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
 uniform vec3 cabinOrigin,cabinAxis;
 uniform float cabinFade,cabinLamp;
 uniform vec3 subLampOrigin,subLampDir;
@@ -575,6 +576,20 @@ void main(){
    }
    c*=1.-occlusion;
   }
+  if(zone==0&&(M==1||M==14)&&P.y>.1){
+   float animalShade=0.;
+   for(int i=0;i<2;i++){
+    vec3 base=i==0?wildFoot0:wildFoot1;
+    vec3 axis=i==0?wildAxis0:wildAxis1;
+    if(abs(P.y-base.y)<.75){
+     vec2 delta=P.xz-base.xz+sun.xz*.38;
+     vec2 ellipse=vec2(dot(delta,axis.xz),dot(delta,vec2(axis.z,-axis.x)));
+     float contact=1.-smoothstep(.12,1.,length(ellipse/vec2(.92,.36)));
+     animalShade=max(animalShade,contact*(1.-smoothstep(.08,.75,abs(P.y-base.y))));
+    }
+   }
+   c*=1.-animalShade*.49;
+  }
   if(zone>0 && (M==1 || M==14 || (zone==2 && M==0)) && abs(P.y-liaFoot.y)<.13){
    vec2 shift=P.xz-liaFoot.xz;
    c*=.45+.55*smoothstep(.08,.48,length(shift));
@@ -630,6 +645,16 @@ void main(){
     float key=.23+.77*max(0.,dot(n,vec3(.71,.48,.51)));
     c+=C*vec3(1.07,.72,.54)*key*(1.-smoothstep(.6,3.1,dist));
    }
+  }
+  if(M==42){
+   // Matte coat with a fine, directional fiber pattern; never metallic.
+   float detail=1.-smoothstep(3.,13.,dist);
+   vec2 grainUV=vec2(P.x*87.+P.z*66.,P.y*13.+P.z*9.);
+   float strands=noise(grainUV)*.68+noise(grainUV*2.3)*.32;
+   float coat=noise(P.xz*5.+P.y*2.3);
+   float wrap=.32+.68*clamp((dot(n,sun)+.4)/1.4,0.,1.);
+   c=C*(vec3(.36,.43,.49)+vec3(.82,.69,.56)*wrap)*(.87+.23*coat+detail*(strands-.5)*.25);
+   c+=C*.13*pow(1.-abs(dot(n,v)),2.)*max(0.,sun.y);
   }
   if(M==40){
    float close=1.-smoothstep(5.,16.,dist);
@@ -756,7 +781,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -1745,7 +1770,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
- obstacles.length=0;tufts=null;platform=null;clearFrontier();
+ ecoRouteCache.clear();ecology();obstacles.length=0;tufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -2152,7 +2177,7 @@ function chart(){
   if(hypot(x,z)<worldRadius&&hypot(x-cx,z-cz)<radius){s.pin={x,z};save();play()}
  };
  button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
- if(s.stage>=3)button('Carta batimétrica',marinePanel);
+ if(s.stage>=3){button('Carta batimétrica',marinePanel);button('Observatório natural',ecologyPanel)}
  if(s.sub)button('Submersível · '+floor(s.sub.charge)+'%',subPanel);
  if(s.pin)button('Remover marca',()=>{delete s.pin;save();chart()});
  button('Continuar',play,true);
@@ -2336,7 +2361,7 @@ function hull(b){
 }
 
 function start(){
- resetSubMotion();beginAudio();
+ resetSubMotion();ecology();beginAudio();
  if(state.subPilot&&!restoreSub())delete state.subPilot;
  if(state.sailing){
   const boat=nearRaft();
@@ -2424,7 +2449,7 @@ function collectMaterial(id){
  const [x,z,type]=resources[id];
  // Only the visual gesture is transient. Reloading during it cannot duplicate loot.
  state.loot.push(id);
- if(type)state.alloy++;else state.fiber++;
+ if(type)state.alloy++;else {state.fiber++;if(state.stage>=3){const i=landRegion(x,z);if(i>=0)ecoHarvest(false,i)}}
  motion.meal=null;
  motion.pickup={type,origin:[x,supportAt(x,z)+.55,z]};
  motion.reach=.42;
@@ -2481,7 +2506,7 @@ function collectMarine(){
  if(!p)return false;
  const record=marineRecord(p.site,true);
  if(p.type){record.salvaged=true;state.alloy+=2}
- else{record.fiberAt=state.calendar+150;state.fiber++}
+ else{record.fiberAt=state.calendar+150;state.fiber++;ecoHarvest(true,p.site)}
  record.seenAt??=state.calendar;
  motion.meal=null;motion.pickup={type:p.type,origin:marinePoint(p),marine:true};motion.reach=.42;
  chime(p.type?665:510,.22);save();
@@ -2497,6 +2522,7 @@ function marinePanel(){
   let detail=record?.seenAt!=null?'Catalogado':'Sinal não visitado';
   detail+=' · '+depth+' m no fundo · '+d+' m de distância';
   if(record?.seenAt!=null){
+   const e=ecoRecord(true,i);detail+='<br>Biomassa '+Math.round(e.food)+'% · Peixes ~'+Math.round(e.fish);
    const wait=max(0,Math.ceil((record.fiberAt||0)-state.calendar));
    detail+='<br>'+ (record.salvaged?'Liga recuperada':'Liga disponível')+' · '+(wait?'Alga regenera em '+wait+' s':'Alga disponível');
   }
@@ -2568,6 +2594,7 @@ function interact(){
   if(collectMarine()){hud();return}
   if(nearSub())return enterExitSub();
   if(nearRaft())return changeCrew();
+  if(nearbyMaterial()<0&&recordWildlife())return;
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
  if(!goal.ready){toast('Siga o marcador dourado');return}
@@ -3010,6 +3037,7 @@ function shelterPowerMenu(home){
 
 function tendAll(previous=floor(state.calendar)-1){
  tickSubPower(max(0,floor(state.calendar)-previous));
+ advanceEcology();
  let changed=false;
  for(const b of state.builds){
   if(b.kind==='Abrigo'&&advanceShelterPower(b))changed=true;
@@ -4168,7 +4196,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -4452,6 +4480,8 @@ function update(dt){
  state.calendar+=dt;
  if(floor(state.calendar)!==previousSecond)tendAll();
  const weather=forecast(state.calendar,state.zone);
+ tickWildlife(dt);
+ motion.scan=max(0,(motion.scan||0)-dt);
  if(before<=.74&&weather>.74)toast('PAC • '+weatherLabel(weather,state.zone)+' à vista');
  if(state.free){
   state.economy.regen+=dt;
@@ -4613,6 +4643,7 @@ function hud(){
  $('act').hidden=!!motion.transfer||!!motion.task||(!direct&&!g.ready&&!tap&&!boat&&!garden&&!kitchen&&!marine&&id<0);
  $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):marine?(marine.type?'Recuperar liga':'Colher alga'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(!g.ready&&!direct&&!tap&&!garden&&!kitchen&&!marine&&nearSub()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Entrar na cabine'}
+ if($('act').hidden&&!g.ready&&!motion.transfer&&!motion.task&&wildlifeTarget()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Observar fauna'}
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.zone===0&&state.pin;
  const nav=pin||g;
@@ -6049,6 +6080,8 @@ function firstPersonHands(){
    wrist[1]-=(side<0?.029:.049)*weight;
    wrist[2]+=.103*weight;
   }
+  const scan=side<0?sin(PI*smoothPart((m.scan||0)/.85)):0;
+  if(scan>0)wrist.splice(0,3,...mix(wrist,[-.095-.045*narrow,-.10,.32],scan));
   let origin=null;
   if(eating)mealPose(wrist,m.meal);
   else if(side>0&&!working)origin=gatherPose(wrist,cam,reach);
@@ -6068,6 +6101,7 @@ function firstPersonHands(){
    const turn=.82*sin(PI*smoothPart((.42-m.reach-.085)/.335))-roll;
    across=[cos(turn),-sin(turn),0];
   }
+  if(scan>0){across=mix(across,[.15,.98,0],scan);direction=mix(direction,[.36,.38,.8],scan);bend+=(.49-bend)*scan}
   let press=0;
   if(working){
    const pose=useStationHand(cam,wrist,direction,m.task);
@@ -6645,14 +6679,14 @@ function marineLife(cam,planes){
    if(p.type)salvageCell(base,1.18,p.site);
    else fiberWhorl(base,1.22,p.site*2.4,false);
   }
-  for(let j=0;j<(s.kind==='deep'?7:12);j++){
+  for(let j=0;j<marineVisibleCount(i);j++){
    const p=marineFishPose(i,j,clock,outerFishPose);
    if(!inView(planes,p.x,p.y,p.z,.7))continue;
    const near=hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<8.5;
    reefFish(p,j,near,marineColors[i]);
    if(s.kind==='deep'&&near)oval([p.x,p.y+.048,p.z],[.07,.025,.07],[.17,.79,.82],4,6);
   }
-  if(s.kind!=='deep'){
+  if(s.kind!=='deep'&&ecoRecord(true,i).rays>=.65){
    const p=marineFishPose(i,-1,clock,outerFishPose);
    if(inView(planes,p.x,p.y,p.z,2.1)&&floorAt(p.x,p.z)+1<p.y)
     seaRay(p,clock+i,hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<12);
@@ -6660,6 +6694,7 @@ function marineLife(cam,planes){
  }
 }
 function actors(cam=camera(),planes=viewingVolume(cam)){
+ wildShadows.length=0;
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
@@ -6682,7 +6717,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
    shutterSlats(layout,(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,y,z]});
   }
   if(draft&&mode==='game')previewSite();
-  reefLife(cam,planes);marineLife(cam,planes);
+  reefLife(cam,planes);marineLife(cam,planes);coastWildlife(cam,planes);
  }else if(s.zone===3){
   if(inView(planes,0,13,-21,1,12,10,11))observer();
   // The wave can reach the camera while its source is behind it.
@@ -6915,6 +6950,12 @@ function frame(now){
  if(cut||now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
   meshView={forward:cam.forward,eye:cam.eye,aspect,zoom:viewZoom()};
   actors(cam,planes);
+  wildShadows.sort((a,b)=>a.range-b.range);
+  for(let i=0;i<2;i++){
+   const p=wildShadows[i]?.p;
+   gl.uniform3fv(loc['wildFoot'+i],p?[p.x,p.y,p.z]:[0,-500,0]);
+   gl.uniform3fv(loc['wildAxis'+i],p?[p.fx,0,p.fz]:[0,0,1]);
+  }
   const [left,right]=shoeShadows;
   const visible=mode==='game'&&!state.third&&!activeSub()&&left.center[1]>-400;
   gl.uniform3fv(loc.soleL,visible?left.center:[0,-500,0]);
@@ -7442,6 +7483,327 @@ function drawSub(b,cabin){
   for(let k=first+9;k<cursor;k+=10)if(vertices[k]!==4)vertices[k]=37;
   if(side<0)wristPAC(sub(E,W),W);
  }
+}
+
+// Ecology uses a low-frequency, camera-independent population model.
+// The visible actors represent part of each population, not every animal.
+const ecoStepSeconds=20,ecoRouteCache=new Map();
+let ecoRouteBuilds=null,ecoRouteLength=-1;
+const wildShadows=[];
+const ecoMarineCounts=[25,28,28,21,24,13];
+const landNames=['Ilha das Marés','Ilha Leste','Desfiladeiro','Baía Sul','Ilha Oeste','Ilha Norte','Costa Alta',...frontierIslands.map(i=>i.name)];
+function ecoInitial(){
+ return {version:1,at:floor(state.calendar/ecoStepSeconds)*ecoStepSeconds,
+  marine:marineSites.map((site,i)=>({food:site.kind==='deep'?58:78,fish:ecoMarineCounts[i],rays:site.kind==='deep'?0:2,stress:0})),
+  land:islands.map((_,i)=>({food:75,herd:4+(i%3),birds:5+(i%4),stress:0,seen:{},trails:{}}))};
+}
+function ecology(){
+ if(!state.ecology||state.ecology.version!==1||state.ecology.marine?.length!==marineSites.length||state.ecology.land?.length!==islands.length)state.ecology=ecoInitial();
+ return state.ecology;
+}
+function ecoRecord(marine,i){return ecology()[marine?'marine':'land'][i]}
+function advanceEcology(){
+ const e=ecology(),target=floor(state.calendar/ecoStepSeconds)*ecoStepSeconds;
+ // The clock may advance when resting. Process bounded fixed steps, with
+ // any outstanding steps carried into the next tick (not discarded).
+ for(let step=0;step<120&&e.at+ecoStepSeconds<=target;step++){
+  e.at+=ecoStepSeconds;
+  const storm=forecast(e.at,0);
+  for(const [i,m] of e.marine.entries()){
+   const site=marineSites[i],deep=site.kind==='deep',cap=deep?17:32;
+   m.stress*=.75;
+   m.food=clamp(m.food+(.095*(100-m.food)-.057*m.fish-.9*storm-1.2*m.stress),6,100);
+   const growth=.08*m.fish*(1-m.fish/(cap*(.35+.65*m.food/100)));
+   m.fish=clamp(m.fish+growth-.13*m.rays-.12*m.stress*m.fish-.035*storm*m.fish,1,cap);
+   m.rays=deep?0:clamp(m.rays+.045*m.rays*(1-m.rays/max(.4,m.fish/9))-.025*m.stress,0,4);
+  }
+  // Exchange neighboring marine populations conservatively; transfer
+  // from a snapshot so iteration order cannot create or destroy fish.
+  const deltas=e.marine.map(()=>0);
+  for(let i=0;i<marineSites.length;i++)for(let j=i+1;j<marineSites.length;j++){
+   const a=marineSites[i],b=marineSites[j],d=hypot(a.x-b.x,a.z-b.z);
+   if(d>165||a.kind==='deep'||b.kind==='deep')continue;
+   const flow=.025*(e.marine[i].fish-e.marine[j].fish)*(1-d/185);
+   deltas[i]-=flow;deltas[j]+=flow;
+  }
+  e.marine.forEach((m,i)=>m.fish=clamp(m.fish+deltas[i],1,32));
+  const birdDelta=e.land.map(()=>0);
+  for(const [i,m] of e.land.entries()){
+   m.stress*=.76;
+   m.food=clamp(m.food+.105*(100-m.food)-.45*m.herd+.5*storm-1.2*m.stress,5,100);
+   m.herd=clamp(m.herd+.075*m.herd*(1-m.herd/(2+5*m.food/100))-.075*m.stress*m.herd,.4,8);
+   m.birds=clamp(m.birds+.065*m.birds*(1-m.birds/(3+7*m.food/100))-.065*storm*m.birds,.6,11);
+   for(let j=i+1;j<islands.length;j++){
+    const d=hypot(islands[i][0]-islands[j][0],islands[i][1]-islands[j][1]);
+    if(d>80)continue;
+    const flow=.025*(m.birds-e.land[j].birds)*(1-d/92);
+    birdDelta[i]-=flow;birdDelta[j]+=flow;
+   }
+  }
+  e.land.forEach((m,i)=>m.birds=clamp(m.birds+birdDelta[i],.6,11));
+ }
+}
+function ecoHarvest(marine,i){
+ advanceEcology();
+ const m=ecoRecord(marine,i);
+ m.food=max(5,m.food-(marine?21:10));
+ m.stress=min(1,m.stress+(marine?.55:.21));
+}
+function landRegion(x,z){
+ let best=-1,distance=Infinity;
+ for(const [i,[cx,cz,r]] of islands.entries()){
+  const d=hypot(x-cx,z-cz)/r;if(d<1.04&&d<distance){best=i;distance=d}
+ }
+ return best;
+}
+function marineVisibleCount(i){
+ const m=ecoRecord(true,i);
+ return clamp(Math.round(m.fish*.43),1,marineSites[i].kind==='deep'?7:12);
+}
+function landVisibleCount(i,bird=false){
+ const m=ecoRecord(false,i);
+ return clamp(Math.round((bird?m.birds:m.herd)*.48),1,bird?4:3);
+}
+function animalClear(x,z){
+ const y=floorAt(x,z);
+ if(y<.65)return false;
+ for(const o of obstacles){
+  if(o.high<y+.15||o.low>y+1.4)continue;
+  if(abs(o.x-x)<o.radius+.55&&abs(o.z-z)<o.radius+.55&&hypot(x-o.x,z-o.z)<o.radius+.55)return false;
+ }
+ for(const b of state.builds)if(b.kind==='Abrigo'&&hypot(x-b.x,z-b.z)<3.05)return false;
+ return true;
+}
+function landRoute(i){
+ if(state.zone!==0)return null;
+ if(ecoRouteBuilds!==state.builds||ecoRouteLength!==state.builds.length){ecoRouteCache.clear();ecoRouteBuilds=state.builds;ecoRouteLength=state.builds.length}
+ const key=i;if(ecoRouteCache.has(key))return ecoRouteCache.get(key);
+ const [x,z,r]=islands[i];
+ let result=null;
+ // Search smooth closed routes, sampling actual collision terrain and
+ // static objects. This is a small precomputed habitat circuit, not a navmesh.
+ outer:for(const rad of [4.2,3.1,2.2,1.5])for(let k=0;k<17;k++){
+  const a=k*2.39996,d=k===0?0:k<9?r*.29:r*.52;
+  const cx=x+d*cos(a),cz=z+d*sin(a);let valid=true,last=null,first=null;
+  for(let j=0;j<49;j++){
+   const u=j*TAU/48,px=cx+rad*cos(u),pz=cz+rad*sin(u),py=floorAt(px,pz);
+   if(!animalClear(px,pz)||(last!==null&&abs(last-py)>.24)){valid=false;break}
+   if(first===null)first=py;
+   last=py;
+  }
+  if(valid){result={x:cx,z:cz,r:rad,length:rad*TAU};break outer}
+ }
+ if(ecoRouteCache.size>40)ecoRouteCache.clear();
+ ecoRouteCache.set(key,result);return result;
+}
+function wildTravel(clock){
+ const time=max(0,clock),loop=floor(time/35),p=time-loop*35;
+ // 27 seconds moving, with a continuous half-second slowdown/acceleration.
+ if(p<1)return loop*26+.5*p*p;
+ if(p<26)return loop*26+p-.5;
+ if(p<27)return loop*26+25.5+(p-26)-.5*(p-26)**2;
+ return loop*26+26;
+}
+function wildFear(track,clock){
+ return track?clamp(track.fear*exp(-max(0,clock-track.at)*.88),0,1):0;
+}
+function landPose(i,j,clock=state.calendar){
+ const route=landRoute(i);if(!route)return null;
+ const m=ecoRecord(false,i),track=m.trails?.[j],fear=wildFear(track,clock);
+ const localClock=clock+i*17.3+j*12.1;
+ const distance=wildTravel(localClock)*.86+(j/3)*route.length+(track?.distance||0);
+ const a=distance/route.r,phase=localClock%35;
+ const x=route.x+route.r*cos(a),z=route.z+route.r*sin(a),y=floorAt(x,z);
+ const speed=(phase<1?phase:phase<26?1:phase<27?27-phase:0)*.86+fear*1.65;
+ return {x,y,z,fx:-sin(a),fz:cos(a),distance,speed,fear,graze:smoothPart((phase-27)/1.2)*(1-smoothPart((phase-33.7)/1.3))*(1-fear),i,j};
+}
+function tickWildlife(dt){
+ if(state.zone!==0||state.stage<3||swimming||state.sailing||activeSub()||subMotion.transfer)return;
+ const i=landRegion(state.x,state.z);
+ if(i<0)return;
+ const m=ecoRecord(false,i);m.trails??={};
+ for(let j=0;j<landVisibleCount(i);j++){
+  const p=landPose(i,j);if(!p)continue;
+  const d=hypot(p.x-state.x,p.z-state.z,p.y+.8-state.y);
+  const loud=hypot(motion.vx,motion.vz)>3.1;
+  const threat=smoothPart(1-d/(loud?8:4.8))*(motion.crouch>.65?.3:1);
+  const previous=m.trails[j];
+  if(!previous&&threat<.001)continue;
+  const fear=approach(p.fear,threat,threat>p.fear?5:1.7,dt);
+  m.trails[j]={fear,at:state.calendar,distance:(previous?.distance||0)+fear*dt*1.65};
+ }
+}
+function birdPose(i,j,clock=state.calendar){
+ const [cx,cz,r,h]=islands[i],weather=forecast(clock,0);
+ const a=clock*(.19+.018*j)+i*1.57+j*2.11,rad=r*(j===0?.85:.65+.045*j);
+ const x=cx+rad*cos(a),z=cz+rad*sin(a);
+ const y=max(floorAt(x,z)+3.5,h*(j===0?.56:.72)+(j===0?5.8:9)+sin(a*2+i)*1.3+weather*.8);
+ return {x,y,z,fx:-sin(a),fz:cos(a),a,j,i,weather,clock};
+}
+function transformAnimal(start,p){
+ const {fx,fz,x,y,z}=p;
+ for(let k=start;k<cursor;k+=10)for(let n=0;n<=3;n+=3){
+  const u=vertices[k+n],v=vertices[k+n+2];
+  vertices[k+n]=fz*u+fx*v+(n===0?x:0);
+  vertices[k+n+2]=-fx*u+fz*v+(n===0?z:0);
+  if(!n)vertices[k+1]+=y;
+ }
+}
+// Quadruped: a continuous stride with diagonal pairs, terrain-sampled
+// hooves, independently bent hocks and knees, a mobile neck and ears.
+function duneRunner(p,detail){
+ const start=cursor,segments=detail?14:8,fur=[.50,.32,.19],dark=[.25,.15,.092],cream=[.79,.65,.43],hoof=[.11,.085,.075];
+ const stride=.81,stance=.68,legs=[];
+ let ground=0;
+ for(const front of [-1,1])for(const side of [-1,1]){
+  const phase=((p.distance/stride+(front===side?0:.5))%1+1)%1;
+  let travel,lift=0;
+  if(phase<stance)travel=stride*(stance*.5-phase);
+  else{
+   const q=(phase-stance)/(1-stance);
+   travel=stride*(-stance*.5+stance*smoothPart(q));
+   lift=sin(PI*q)*(.11+.11*p.fear);
+  }
+  const u=side*.166,v=front*.40+travel;
+  const x=p.x+p.fz*u+p.fx*v,z=p.z-p.fx*u+p.fz*v;
+  const y=floorAt(x,z)-p.y;
+  ground+=y/4;legs.push({side,front,foot:[u,y+.042+lift,v]});
+ }
+ const body=ground+.77+.025*sin(TAU*2*p.distance/stride)*smoothPart(p.speed/.8);
+ const sections=[[-.63,.026,.055,.055],[-.52,.166,.186,.022],[-.35,.228,.259,.02],[-.13,.222,.271,0],[.14,.199,.245,-.011],[.34,.224,.271,.003],[.49,.15,.203,.023],[.59,.026,.044,.043]];
+ const ring=(index,j)=>{
+  const [v,w,h,dy]=sections[index],prev=sections[max(index-1,0)],next=sections[min(index+1,sections.length-1)],a=j*TAU/segments;
+  const c=cos(a),s=sin(a),len=next[0]-prev[0];
+  const normal=unit(cross([-w*s,h*c,0],[(next[1]-prev[1])*c/len,((next[2]-prev[2])*s+next[3]-prev[3])/len,1]));
+  let col=mix(fur,cream,smoothPart((-s-.08)/.8));
+  col=mix(col,dark,smoothPart((s-.61)/.45)*.68);
+  if(detail)col=mix(col,cream,.3*smoothPart((sin(32*v)-.1)/.5)*smoothPart((.54-abs(s))/.23)*smoothPart((.25-v)/.76));
+  return [[w*c,body+dy+h*s,v],normal,col];
+ };
+ for(let i=0;i<sections.length-1;i++)for(let j=0;j<segments;j++)
+  for(const [a,b] of [[i,j],[i,j+1],[i+1,j+1],[i,j],[i+1,j+1],[i+1,j]]){const [pos,n,col]=ring(a,b);point(pos,n,col,42)}
+
+ for(const {side,front,foot} of legs){
+  const hip=[side*.158,body-.03,front*.39];
+  const knee=mix(hip,foot,.47);
+  knee[2]+=(front===1?.105:-.14)+.06*(foot[2]-hip[2]);
+  const ankle=mix(knee,foot,.82);ankle[2]+=(front===1?-.02:.06);
+  oval(mix(hip,knee,.22),[.092,.145,.10],fur,42,segments);
+  rod(hip,knee,.079,.048,fur,42,8);
+  oval(knee,[.052,.063,.055],dark,42,8);
+  rod(knee,ankle,.045,.03,mix(fur,dark,.5),42,8);
+  rod(ankle,foot,.032,.038,dark,42,6);
+  for(const toe of [-1,1])oval(add(foot,[toe*.023,.017,.023]),[.027,.052,.068],hoof,0,detail?10:6);
+ }
+ const head=[0,body+.34-.69*p.graze,.64+.13*p.graze];
+ rod([0,body+.06,.36],head,.167,.105,fur,42,segments);
+ oval(mix([0,body+.06,.36],head,.55),[.12,.16,.19],cream,42,segments);
+ const headStart=cursor;
+ oval(head,[.122,.136,.215],fur,42,segments);
+ oval(add(head,[0,-.052,.157]),[.094,.076,.134],cream,42,segments);
+ oval(add(head,[0,-.032,.246]),[.075,.048,.048],mix(hoof,dark,.33),0,detail?12:8);
+ if(detail){
+  for(const side of [-1,1]){
+   oval(add(head,[side*.042,-.019,.279]),[.016,.011,.009],[.045,.037,.03],0,8);
+   rod(add(head,[side*.075,-.096,.11]),add(head,[side*.055,-.083,.221]),.006,.004,dark,0,6,false);
+  }
+ }
+ for(const side of [-1,1]){
+  const eye=add(head,[side*.107,.031,.064]);
+  oval(eye,[.026,.028,.032],hoof,0,8);
+  if(detail)oval(add(eye,[side*.02,.011,.007]),[.008,.008,.009],porcelain,0,6);
+  const root=add(head,[side*.080,.095,-.08]),tip=add(root,[side*.124,.168+.035*p.fear,-.09]);
+  const mid=mix(root,tip,.52),edge=add(mid,[side*.043,0,.038]),edge2=add(mid,[-side*.032,0,-.046]);
+  tri(root,edge,tip,fur,42);tri(root,tip,edge2,dark,42);tri(root,tip,edge,fur,42);tri(root,edge2,tip,cream,42);
+  if(detail){
+   const inner=add(mix(root,tip,.45),[0,.006,.024]);
+   tri(mix(root,edge,.52),inner,mix(tip,root,.19),[.62,.35,.25],42);
+   rod(root,mix(root,tip,.45),.033,.019,fur,42,8);
+  }
+ }
+ tiltMesh(headStart,head,-.34*p.graze);
+ rod([0,body+.08,-.56],[.05*sin(p.distance*2),body-.04,-.78],.065,.025,dark,42,8);
+ transformAnimal(start,p);
+}
+function tideBird(p,detail){
+ const start=cursor,seg=detail?12:8,grey=[.53,.65,.65],white=[.88,.89,.83],teal=[.12,.28,.30],dark=[.09,.15,.17];
+ oval([0,0,0],[.116,.103,.32],grey,0,seg);
+ oval([0,-.055,.03],[.103,.065,.25],white,0,seg);
+ oval([0,.065,.25],[.088,.084,.111],white,0,seg);
+ rod([0,.045,.33],[0,.022,.49],.041,.003,[.83,.57,.22],0,7);
+ if(detail)for(const side of [-1,1])oval([side*.075,.085,.29],[.018,.017,.02],dark,0,6);
+ const stroke=sin(p.clock*(4.5+2*p.weather)+p.j*2);
+ const flap=(.24+.34*p.weather+.24*smoothPart((sin(p.a*2)-.05)/.38))*stroke;
+ for(const side of [-1,1]){
+  const root=[side*.08,.018,.10],joint=[side*.40,.16*flap,.02],wrist=[side*.72,.37*flap,-.15],tip=[side*.99,.50*flap,-.30];
+  const trailing=[side*.35,.115*flap,-.23],outer=[side*.73,.33*flap,-.39];
+  tri(root,joint,trailing,grey);tri(root,trailing,joint,white);
+  quad(joint,wrist,outer,trailing,grey);quad(trailing,outer,wrist,joint,white);
+  tri(wrist,tip,outer,teal);tri(wrist,outer,tip,white);
+  for(let j=0;j<(detail?7:4);j++){
+   const q=j/(detail?7:4),base=mix(joint,wrist,q),end=mix(trailing,tip,q+.11);
+   const feather=add(end,[side*.035,0,-.09+.035*q]);
+   tri(base,feather,end,j>3?teal:dark);tri(base,end,feather,grey);
+  }
+  tri([side*.045,0,-.21],[side*.153,-.04,-.49],[0,0,-.4],dark);
+  tri([side*.045,0,-.21],[0,0,-.4],[side*.153,-.04,-.49],grey);
+ }
+ transformAnimal(start,p);
+}
+function coastWildlife(cam,planes){
+ if(state.stage<3||cam.eye[1]<-.8)return;
+ for(const [i,[x,z,r,h]] of islands.entries()){
+  const d=hypot(x-cam.eye[0],z-cam.eye[2]);if(d>r+38)continue;
+  if(!inView(planes,x,h*.56+5,z,2,r+4,h*.61+10,r+4))continue;
+  for(let j=0;j<landVisibleCount(i);j++){
+   const p=landPose(i,j);if(!p||!inView(planes,p.x,p.y+.65,p.z,1.45))continue;
+   const range=hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2]);
+   duneRunner(p,range<12);
+   if(range<20)wildShadows.push({p,range});
+  }
+  for(let j=0;j<landVisibleCount(i,true);j++){
+   const p=birdPose(i,j);if(inView(planes,p.x,p.y,p.z,1.25))
+    tideBird(p,hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<13);
+  }
+ }
+}
+function wildlifeTarget(){
+ if(state.stage<3||state.zone!==0||swimming||state.sailing||activeSub()||subMotion.transfer||motion.transfer)return null;
+ const i=landRegion(state.x,state.z);if(i<0)return null;
+ const cam=camera(),m=ecoRecord(false,i);let best=null,cost=Infinity;
+ for(const bird of [false,true]){
+  if(m.seen?.[bird?'bird':'runner']!=null)continue;
+  for(let j=0;j<landVisibleCount(i,bird);j++){
+   const p=bird?birdPose(i,j):landPose(i,j);if(!p)continue;
+   const point=[p.x,p.y+(bird?0:.9),p.z],delta=sub(point,cam.eye),d=hypot(...delta);
+   if(d<.2||d>(bird?15:9))continue;
+   const aim=delta.reduce((sum,v,k)=>sum+v*cam.forward[k],0)/d;
+   if(aim<.88||d-aim*3>=cost||cameraLimit(cam.eye,delta)<.98)continue;
+   best={i,bird,p};cost=d-aim*3;
+  }
+ }
+ return best;
+}
+function recordWildlife(){
+ const p=wildlifeTarget();if(!p)return false;
+ const m=ecoRecord(false,p.i);m.seen??={};
+ m.seen[p.bird?'bird':'runner']=state.calendar;
+ motion.scan=.85;chime(784,.28);save();
+ toast('PAC • '+(p.bird?'Ave de maré':'Corredor das dunas')+' catalogado');return true;
+}
+function ecologyPanel(){
+ advanceEcology();
+ const e=ecology(),seen=e.land.reduce((n,m)=>n+Object.keys(m.seen||{}).length,0);
+ panel('PAC • Observatório natural','<p>'+seen+' registros de fauna terrestre e aérea. Observe animais a curta distância, com a mira livre. As estimativas refletem alimento, clima, extração e deslocamento.</p>');
+ for(const [i,m] of e.land.entries()){
+  if(!Object.keys(m.seen||{}).length)continue;
+  $('panel').insertAdjacentHTML('beforeend','<p><strong>'+landNames[i]+'</strong><br><small>Vegetação '+Math.round(m.food)+'%'+(m.seen.runner!=null?' · Corredores ~'+Math.round(m.herd):'')+(m.seen.bird!=null?' · Aves ~'+Math.round(m.birds):'')+'</small></p>');
+ }
+ for(const [i,m] of e.marine.entries()){
+  if(marineRecord(i)?.seenAt==null)continue;
+  $('panel').insertAdjacentHTML('beforeend','<p><strong>'+marineSites[i].name+'</strong><br><small>Biomassa '+Math.round(m.food)+'% · Peixes ~'+Math.round(m.fish)+' · Raias ~'+Math.round(m.rays)+'</small></p>');
+ }
+ button('Voltar ao mapa',chart);button('Continuar',play,true);
 }
 
 resize();precipitation();makeMarineDust();makeWorld();requestAnimationFrame(frame);
