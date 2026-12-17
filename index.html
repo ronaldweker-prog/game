@@ -489,6 +489,11 @@ void main(){
   color=vec4(mix(vec3(.42,.62,.82),vec3(.9,.97,1.),light),opacity*(1.-smoothstep(5.,10.,dist)));
   return;
  }
+ if(M==43){
+  vec3 n=normalize(N);float rim=pow(1.-abs(dot(n,v)),3.);float sheen=pow(max(0.,dot(reflect(v,n),sun)),19.);
+  float patina=noise((P.xz+P.y*.57)*18.);
+  color=vec4(vec3(.20,.46,.52)+vec3(.22,.35,.36)*rim+vec3(.32,.41,.37)*sheen,.045+.23*rim+.045*patina);return;
+ }
  if(M==5)c=sky(v);
  else if(M==2){
   float depth=max(0.,-C.x);
@@ -808,7 +813,7 @@ function quad(a,b,c,d,col,m=0,n){
  tri(a,b,c,col,m,n);tri(a,c,d,col,m,n);
 }
 function buffer(){return {id:gl.createBuffer(),count:0}}
-const marineDust=buffer(),liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
+const habGlass=buffer(),marineDust=buffer(),liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
 function makeMarineDust(){
  const before=seed;seed=93217;
  for(let i=0;i<330;i++){
@@ -2147,7 +2152,7 @@ function coastMap(cx=0,cz=0,radius=worldRadius,step=4){
  coastTiles.set(key,coast);return coast;
 }
 function chart(){
- if(state.zone!==0)return;
+ if(state.zone!==0||habTransfer)return;
  const s=state,g=target(),radius=chartLocal?90:worldRadius;
  const cx=chartLocal?Math.round(s.x/20)*20:0,cz=chartLocal?Math.round(s.z/20)*20:0;
  const pad=radius/15,extent=2*(radius+pad),factor=radius/90;
@@ -2165,10 +2170,11 @@ function chart(){
  if(s.stage>=3)marineSites.forEach((p,i)=>map+=dot(p,marineRecord(i)?.seenAt!=null?'#55d8ff':'#45789f',2.2));
  s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
  if(s.sub)map+=dot(s.sub,'#c6ff78',3);
+ habitats().forEach(h=>map+=dot(h,'#ff839e',3));
  map+=dot(g,'#fae56b',2.7);
  if(s.pin&&shown(s.pin))map+='<path stroke="#ff88bc" stroke-width="'+factor+'" stroke-dasharray="2 2" d="M'+s.x+' '+s.z+'L'+s.pin.x+' '+s.pin.z+'"/>'+dot(s.pin,'#ff88bc',2.6);
  map+='<path transform="translate('+s.x+' '+s.z+') rotate('+s.yaw*180/PI+') scale('+factor+')" d="M0 -5L3 3L0 2L-3 3Z" fill="#51fff1" stroke="#051525" stroke-width=".6"/></svg>';
- panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos · verde-lima indica submersível · azul indica sinais submersos. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
+ panel('PAC • '+(chartLocal?'Setor local':'Arquipélago'),map+'<small>▲ Você · amarelo indica o objetivo · laranja indica barcos · lilás indica abrigos · verde-lima indica submersível · azul indica sinais submersos · rosa indica habitats Pelágia. Grade de '+spacing+' m.</small><p>Toque para marcar na bússola. A chamada segue em linha reta até o ponto de solicitação. Pilote para recarregar.</p>');
  const el=$('chart');
  el.onclick=e=>{
   const r=el.getBoundingClientRect();
@@ -2179,6 +2185,7 @@ function chart(){
  button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
  if(s.stage>=3){button('Carta batimétrica',marinePanel);button('Observatório natural',ecologyPanel)}
  if(s.sub)button('Submersível · '+floor(s.sub.charge)+'%',subPanel);
+ if(s.stage>=3)button('Habitats Pelágia',()=>habitatPanel());
  if(s.pin)button('Remover marca',()=>{delete s.pin;save();chart()});
  button('Continuar',play,true);
  if(s.free)button('Rotas e contratos',logbook);
@@ -2361,7 +2368,8 @@ function hull(b){
 }
 
 function start(){
- resetSubMotion();ecology();beginAudio();
+ resetSubMotion();habTransfer=null;ecology();beginAudio();
+ if(state.habitatInside!=null&&!restoreHabitat())delete state.habitatInside;
  if(state.subPilot&&!restoreSub())delete state.subPilot;
  if(state.sailing){
   const boat=nearRaft();
@@ -2384,7 +2392,7 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
- delete state.subPilot;resetSubMotion();
+ delete state.subPilot;delete state.habitatInside;habTransfer=null;resetSubMotion();
  draft=null;
  state.third=false;
  delete state.call;
@@ -2576,7 +2584,9 @@ function deckChest(x,z,cargo){
 }
 
 function interact(){
- if(mode!=='game'||subMotion.transfer)return;
+ if(mode!=='game'||subMotion.transfer||habTransfer)return;
+ if(nearHabitat())return enterExitHabitat();
+ if(activeHabitat())return habitatPanel();
  if(activeSub())return enterExitSub();
  if(draft)return finishSite(true);
  let goal=target();
@@ -3352,8 +3362,9 @@ function deckAt(x,z,stairsOnly=false){
  }
  return -Infinity;
 }
-function supportAt(x,z){return max(floorAt(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
+function supportAt(x,z){const h=activeHabitat();if(h)return h.y;return max(floorAt(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
 function ceilingAt(x,z){
+ const h=activeHabitat();if(h)return h.y+2.43;
  if(state.zone!==0)return Infinity;
  let limit=Infinity;
  for(const {b,c,s,eave} of cabins){
@@ -3787,6 +3798,8 @@ function fieldShelter(b,layout){
 }
 
 function inventory(){
+ if(habTransfer)return;
+ if(activeHabitat())return habitatPanel();
  if(activeSub())return subPanel();
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
  guideMenu();
@@ -3813,6 +3826,7 @@ function inventory(){
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
   button(state.sub?'Submersível • '+floor(state.sub.charge)+'%':'Estaleiro submersível',subPanel);
+  button('Habitat Pelágia',()=>habitatPanel());
   if(state.extendedTank)$('panel').insertAdjacentHTML('beforeend','<p>Respirador reforçado · 32% menos consumo de O₂</p>');
   else button('Reforçar respirador • 2 fibras + 3 ligas',()=>{
    if(installDiveTank())play();
@@ -3861,7 +3875,7 @@ function inventory(){
  button('Voltar',play);
 }
 function nearRaft(){
- if(state.zone!==0||activeSub())return null;
+ if(state.zone!==0||activeSub()||activeHabitat()||habTransfer)return null;
  const active=state.builds[state.vessel];
  if(state.sailing&&active?.kind==='Jangada')return active;
  let closest=null,range=3.9;
@@ -3924,7 +3938,7 @@ function landingPoint(boat){
  return best;
 }
 function changeCrew(){
- if(subMotion.transfer)return;
+ if(subMotion.transfer||habTransfer||activeHabitat())return;
  if(activeSub()||nearSub())return enterExitSub();
  if(motion.transfer)return;
  const boat=nearRaft();
@@ -4083,7 +4097,7 @@ $('cancelSite').onclick=()=>finishSite(false);
 $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
- if(subMotion.transfer||motion.transfer&&state.sailing)return;
+ if(habTransfer||subMotion.transfer||motion.transfer&&state.sailing)return;
  if(activeSub()&&!orbit.active){
   subMotion.lookX=clamp(subMotion.lookX+dx*.004*settings.sensitivity,-.91,.91);
   subMotion.lookY=clamp(subMotion.lookY-dy*.004*settings.sensitivity,-.72,.57);return;
@@ -4478,7 +4492,7 @@ function update(dt){
  const before=forecast(state.calendar,state.zone);
  const previousSecond=floor(state.calendar);
  state.calendar+=dt;
- if(floor(state.calendar)!==previousSecond)tendAll();
+ if(floor(state.calendar)!==previousSecond){tendAll();tickHabitats()}
  const weather=forecast(state.calendar,state.zone);
  tickWildlife(dt);
  motion.scan=max(0,(motion.scan||0)-dt);
@@ -4490,6 +4504,7 @@ function update(dt){
  if(movingShutters.length)advanceShutters(dt);
  if(state.call)rendezvous(dt,weather);
  if(state.sub?.recall&&!activeSub()&&!subMotion.transfer)advanceSubRecall(dt,weather);
+ if(habTransfer){habTransfer.elapsed+=dt;if(habTransfer.elapsed>=habitatDuration){habTransfer=null;release();save();hud()}return}
  if(subMotion.transfer){
   subMotion.transfer.elapsed+=dt;
   if(subMotion.transfer.elapsed>=subTransferDuration){subMotion.transfer=null;release();save();hud()}
@@ -4527,8 +4542,10 @@ function update(dt){
  }else motion.flowX=motion.flowZ=0;
  let x=state.x+(motion.vx+motion.flowX)*dt,z=state.z+(motion.vz+motion.flowZ)*dt;
  const allowed=[hypot(x,z)<worldRadius,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
- [x,z]=resolveObstacles(x,z,true,dt);
+ if(activeHabitat())[x,z]=habPlayerSlide(x,z);
+ else{[x,z]=resolveObstacles(x,z,true,dt);
  if(!raft&&state.zone===0&&state.sub)[x,z]=subPlayerSlide(x,z);
+ if(!raft&&habitats().length)[x,z]=habPlayerSlide(x,z)}
  if(allowed[state.zone]&&(!raft||canSail(raft,x,z))){
   state.x=x;state.z=z;
   if(raft){raft.x=x;raft.z=z}
@@ -4548,7 +4565,7 @@ function update(dt){
   state.y=ground;
  }
  // Finish the airborne arc before changing to buoyancy.
- const deep=state.zone===0&&ground<.5&&!raft;
+ const deep=state.zone===0&&ground<.5&&!raft&&!activeHabitat();
  const entering=deep&&!swimming&&state.y<=.55;
  swimming=deep&&(swimming||entering);
  if(swimming){
@@ -4560,6 +4577,7 @@ function update(dt){
   if(state.sub&&state.zone===0&&subBodyOverlap(state.x,state.y,state.z)>subBodyOverlap(state.x,beforeY,state.z)+.0001){
    state.y=beforeY;motion.vertical=0;
   }
+  if(habitats().length&&habPlayerOverlap(state.x,state.y,state.z)>habPlayerOverlap(state.x,beforeY,state.z)+.0001){state.y=beforeY;motion.vertical=0}
   if((state.y===ground&&motion.vertical<0)||(state.y===.51&&motion.vertical>0))motion.vertical=0;
  }else if(raft){state.y=deckHeight(raft)+1.68;velocity=0}
  else{
@@ -4581,11 +4599,10 @@ function update(dt){
  animateMotion(oldX,oldZ,ground,raft,dt);
  guideStep(dt);
  liaGaze(dt);
- const sheltered=state.zone===0&&state.builds.some(underRoof);
- thermalStep(dt,weather,sheltered);
- surveyMarine();
- exhale(dt,weather);
- state.oxygen=clamp(state.oxygen+dt*(swimming&&state.y<-.12?-oxygenRate(motion.effort,state.y):18),0,100);
+ const habitat=activeHabitat(),sheltered=state.zone===0&&state.builds.some(underRoof);
+ thermalStep(dt,weather,sheltered||!!habitat);
+ if(!habitat){surveyMarine();exhale(dt,weather)}
+ state.oxygen=clamp(state.oxygen+dt*(habitat?(habitat.air>5?18:-8):swimming&&state.y<-.12?-oxygenRate(motion.effort,state.y):18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
  if(sheltered)state.hp=min(100,state.hp+dt*15);
  if(state.zone===3&&state.stage===8){
@@ -4661,6 +4678,9 @@ function hud(){
   $('goal').textContent=b.kind+' · '+(reason||(touch?'Posição livre':(draft.home?'Q troca lado':'Q gira')+' · E confirma · Esc cancela'));
  }
  if(activeSub())subHud();
+ const h=activeHabitat(),access=nearHabitat();
+ if(h||access){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(h?(access?'Sair pela escotilha':'Painel Pelágia'):'Entrar na Pelágia');if(h)$('goal').textContent='Pelágia · Energia '+floor(h.charge)+'% · Ar '+floor(h.air)+'%'}
+ if(habTransfer){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;$('goal').textContent=habTransfer.entering?'Pelágia · Equalizando entrada':'Pelágia · Equalizando saída'}
  if(subMotion.transfer){
   $('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;
   $('goal').textContent=subMotion.transfer.entering?'Nimbo · Acesso à cabine':'Nimbo · Saída pela escotilha';
@@ -6698,6 +6718,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
+  for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,7))drawHabitat(h,cam);
   if(s.sub&&(activeSub()||subMotion.transfer||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,mode==='game'&&(subMotion.transfer?subTransferProgress()>.65:activeSub()&&subMotion.cabin));
   for(const b of s.builds){
    if(b.kind!=='Jangada')continue;
@@ -6735,11 +6756,14 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  }
  if(mode==='game'){
   const g=target();
-  if(!draft&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
-  if(subMotion.transfer)subTransferHands(cam);
+  if(!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
+  if(habTransfer){if(!activeHabitat())firstPersonHands()}
+  else if(subMotion.transfer)subTransferHands(cam);
   else if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
  }
  upload(moving);
+ if(s.zone===0)for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,7))drawHabGlass(h);
+ upload(habGlass);
 }
 // Shorten the boom at the first intersection with a cylinder or the terrain.
 function cameraLimit(origin,delta,bench=null){
@@ -6791,6 +6815,7 @@ function cameraLimit(origin,delta,bench=null){
 }
 function camera(dt=0){
  const s=state;
+ if(habTransfer&&mode==='game')return habitatCamera();
  if(subMotion.transfer&&mode==='game')return subTransferCamera();
  if(activeSub()&&mode==='game')return subCamera(dt);
  let eye=bodyOrigin(),forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
@@ -6977,8 +7002,9 @@ function frame(now){
  if(shelters.count)draw(shelters,planes);
  if(lia?.distant)draw(liaBatch);
  draw(moving);
+ if(habGlass.count){gl.enable(gl.BLEND);gl.depthMask(false);draw(habGlass);gl.depthMask(true);gl.disable(gl.BLEND)}
  if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);draw(frontierSea,planes);gl.disable(gl.BLEND)}
- if(state.zone===0&&cam.eye[1]<-.22){
+ if(state.zone===0&&cam.eye[1]<-.22&&!activeHabitat()&&!habTransfer){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(marineDust);gl.depthMask(true);gl.disable(gl.BLEND);
  }
  drawBreath(planes);
@@ -7040,7 +7066,7 @@ function subClear(b,x=b.x,y=b.y,z=b.z,heading=b.heading){
  // swept footprint is checked at each physics substep, including turns.
  for(const [u,v,r] of [[0,0,1],[.94,.1,.69],[-.94,.1,.69],[0,1.51,.61],[0,-1.46,.62],[.65,-.93,.78],[-.65,-.93,.78]]){
   const px=x+c*u+s*v,pz=z+s*u-c*v;
-  if(floorAt(px,pz)>y-r-.12)return false;
+  if(floorAt(px,pz)>y-r-.12||habPenetration(px,y,pz,r+.12)>0)return false;
   for(const o of obstacles){
    if(!o.solid||y+r<o.low||y-r>o.high)continue;
    if(abs(px-o.x)<o.radius+.48&&abs(pz-o.z)<o.radius+.48&&hypot(px-o.x,pz-o.z)<o.radius+.48)return false;
@@ -7052,6 +7078,7 @@ function subClear(b,x=b.x,y=b.y,z=b.z,heading=b.heading){
  return true;
 }
 function subLaunch(){
+ if(activeHabitat()||habTransfer)return null;
  if(state.zone!==0||state.sailing||activeSub()||motion.transfer||state.y<-.35||state.sub||state.stage<3)return null;
  // Locate a genuine safe launching site in sight, close to the shore.
  for(const distance of [3,4,5,6])for(const angle of [0,-.35,.35,-.75,.75,-1.3,1.3]){
@@ -7069,7 +7096,7 @@ function buildSub(){
  state.sub=b;save();play();toast('Submersível lançado • PAC localiza a cabine');return true;
 }
 function nearSub(){
- if(subMotion.transfer)return null;
+ if(subMotion.transfer||habTransfer||activeHabitat())return null;
  if(activeSub())return state.sub;
  const b=state.sub;
  if(!b||state.zone!==0||state.sailing||motion.transfer||motion.task||motion.pickup||abs(b.y+.3-state.y)>2.7)return null;
@@ -7822,6 +7849,279 @@ function ecologyPanel(){
   $('panel').insertAdjacentHTML('beforeend','<p><strong>'+marineSites[i].name+'</strong><br><small>Biomassa '+Math.round(m.food)+'% · Peixes ~'+Math.round(m.fish)+' · Raias ~'+Math.round(m.rays)+'</small></p>');
  }
  button('Voltar ao mapa',chart);button('Continuar',play,true);
+}
+
+// Habitat Pelágia: pressure compartments, safe endpoint access and persistent life support.
+// Local coordinates share the fleet heading convention. No transient camera data in saves.
+const habitatDuration=2.65, habitatCost={fiber:8,alloy:10};
+let habTransfer=null;
+const habitats=()=>Array.isArray(state.habitats)?state.habitats:[];
+function activeHabitat(){
+ return state.zone===0&&!state.sailing&&!state.subPilot&&Number.isInteger(state.habitatInside)?habitats()[state.habitatInside]||null:null;
+}
+function habLocal(h,x,z){const c=cos(h.heading),s=sin(h.heading),dx=x-h.x,dz=z-h.z;return [c*dx+s*dz,s*dx-c*dz]}
+function habPenetration(x,y,z,margin=0){
+ let hit=0;
+ if(state.zone!==0)return hit;
+ for(const h of habitats()){
+  const [u,v]=habLocal(h,x,z),k=y-h.y-1.18;
+  if(abs(v+(h.annex?1.45:0))<2.7+(h.annex?1.45:0)+margin)
+   hit=max(hit,1-hypot(u/(1.93+margin),k/(1.61+margin)));
+  if(abs(v-3.22)<.82+margin)hit=max(hit,1-hypot(u/(1.19+margin),k/(1.4+margin)));
+ }
+ return hit;
+}
+function habPlayerOverlap(x,y,z){
+ return max(habPenetration(x,y,z,.17),habPenetration(x,y-(swimming?.38:1.24),z,.17));
+}
+function habPlayerSlide(x,z){
+ const h=activeHabitat();
+ if(h){
+  const [u,v]=habLocal(h,x,z),p=subPoint(h,clamp(u,-1.17,1.17),0,clamp(v,h.annex?-5.02:-2.18,2.14));
+  if(abs(u)>1.17||v>(2.14)||v<(h.annex?-5.02:-2.18))motion.vx=motion.vz=0;
+  return [p[0],p[2]];
+ }
+ const a=state.x,b=state.z,y=state.y,old=habPlayerOverlap(a,y,b);
+ if(habPlayerOverlap(x,y,z)<=old+.0001)return [x,z];
+ if(habPlayerOverlap(x,y,b)<=old+.0001){motion.vz=0;return [x,b]}
+ if(habPlayerOverlap(a,y,z)<=old+.0001){motion.vx=0;return [a,z]}
+ motion.vx=motion.vz=0;return [a,b];
+}
+function habFootprint(h,lo=-2.7,hi=4.6){
+ const samples=[];
+ for(let v=lo;v<hi+.2;v+=.78)for(const u of [-2,-1,0,1,2]){
+  const [x,,z]=subPoint(h,u,0,v);
+  if(hypot(x,z)>worldRadius-3||hypot(x-1,z+29)<5.5||marinePatches.some(p=>hypot(x-p.x,z-p.z)<1.6))return null;
+  const y=floorAt(x,z);samples.push(y);
+  if(obstacles.some(o=>o.solid&&hypot(x-o.x,z-o.z)<o.radius+.36&&o.high>y+.8&&o.low<h.y+3))return null;
+  if(habitats().some(b=>b!==h&&hypot(x-b.x,z-b.z)<(b.annex?7:4.6)))return null;
+  if(state.sub&&hypot(x-state.sub.x,z-state.sub.z)<3.4&&abs(state.sub.y-h.y-1)<3)return null;
+ }
+ return [min(...samples),max(...samples)];
+}
+function habSite(){
+ if(state.zone!==0||state.stage<3||state.sailing||activeSub()||activeHabitat()||habTransfer||motion.transfer||draft||habitats().length>=4)return null;
+ for(const d of [5,7,9,11,13])for(const offset of [0,-.36,.36,-.72,.72,-1.15,1.15]){
+  const a=state.yaw+offset,h={x:state.x+sin(a)*d,z:state.z-cos(a)*d,y:-9,heading:a+PI,charge:100,air:100,at:state.calendar,cargo:{fiber:0,alloy:0}};
+  const bounds=habFootprint(h);
+  if(!bounds||bounds[1]-bounds[0]>2.4)continue;
+  h.y=bounds[1]+.72;
+  if(h.y> -4.8||h.y< -14.5||!habFootprint(h))continue;
+  return h;
+ }
+ return null;
+}
+function buildHabitat(){
+ if(state.fiber<habitatCost.fiber||state.alloy<habitatCost.alloy)return false;
+ const h=habSite();if(!h)return false;
+ state.fiber-=habitatCost.fiber;state.alloy-=habitatCost.alloy;
+ (state.habitats??=[]).push(h);
+ const p=subPoint(h,0,0,4.6);state.pin={x:p[0],z:p[2]};save();play();toast('Pelágia instalada. Mergulhe até a escotilha marcada.');return true;
+}
+function extendHabitat(h){
+ if(activeHabitat()!==h||h.annex||state.fiber<4||state.alloy<6)return false;
+ const bounds=habFootprint(h,-5.65,-2.65);
+ if(!bounds||bounds[1]>h.y-.12||bounds[0]<h.y-4.2)return false;
+ state.fiber-=4;state.alloy-=6;h.annex=true;save();return true;
+}
+function tickHabitats(){
+ for(const h of habitats()){
+  const elapsed=max(0,state.calendar-(h.at??state.calendar));h.at=state.calendar;
+  if(!elapsed)continue;
+  const daylight=max(0,sin(TAU*(state.calendar/secondsPerDay-.25)));
+  const occupied=activeHabitat()===h;
+  h.charge=clamp(h.charge+elapsed*(.55*daylight*(1-.66*forecast(state.calendar,0))-(occupied?.235:.075)),0,100);
+  h.air=clamp(h.air+elapsed*(h.charge>.05?1.4:occupied?-.82:-.025),0,100);
+ }
+}
+function nearHabitat(){
+ if(state.zone!==0||state.sailing||activeSub()||habTransfer||motion.transfer||motion.task||draft)return null;
+ const inside=activeHabitat();
+ if(inside)return habLocal(inside,state.x,state.z)[1]>.85?inside:null;
+ for(const h of habitats()){
+  const p=subPoint(h,0,1.45,4.15),eye=[state.x,state.y,state.z],delta=sub(p,eye);
+  const [u,v]=habLocal(h,state.x,state.z);
+  if(v>=3.96&&hypot(...delta)<2.75&&abs(u)<1.6&&cameraLimit(eye,delta)>.93)return h;
+ }
+ return null;
+}
+function restoreHabitat(){
+ const h=activeHabitat();if(!h)return false;
+ const [u,v]=habLocal(h,state.x,state.z);
+ if(abs(u)>1.18||v>2.15||v<(h.annex?-5.03:-2.19)){state.x=h.x;state.z=h.z}
+ state.y=h.y+1.68;state.third=false;swimming=false;resetMotion();return true;
+}
+function enterExitHabitat(){
+ const h=nearHabitat();if(!h)return false;
+ const entering=!activeHabitat(),eye=[state.x,state.y,state.z];
+ const outside=subPoint(h,0,1.45,4.62),lock=subPoint(h,0,1.45,3.23),inner=subPoint(h,0,1.68,1.71);
+ const route=entering?[eye,outside,lock,inner]:[eye,inner,lock,outside];
+ const end=route[3];
+ if(entering)state.habitatInside=habitats().indexOf(h);else delete state.habitatInside;
+ [state.x,state.y,state.z]=end;
+ state.yaw=h.heading+(entering?PI:0);state.pitch=0;state.third=false;swimming=!entering;resetMotion();release();
+ habTransfer={h,entering,path:route,elapsed:0};save();play();return true;
+}
+function habitatCamera(){
+ const tr=habTransfer,p=clamp(tr.elapsed/habitatDuration,0,1),times=[0,.24,.62,1];
+ let i=0;while(i<2&&p>times[i+1])i++;
+ const eye=mix(tr.path[i],tr.path[i+1],smoothPart((p-times[i])/(times[i+1]-times[i])));
+ const yaw=tr.h.heading+(tr.entering?PI:0),forward=[sin(yaw),0,-cos(yaw)],right=[cos(yaw),0,sin(yaw)];
+ return {eye,forward,right,up:[0,1,0]};
+}
+function habitatPanel(h=activeHabitat()){
+ if(habTransfer)return;
+ tickHabitats();
+ if(!h){
+  const site=habSite();
+  panel('PAC • Habitats Pelágia','<p>Módulo pressurizado · escotilha dupla · célula solar de superfície · armazenamento.</p><p>'+habitats().length+'/4 instalados · '+(site?'Leito seguro a '+Math.round(hypot(site.x-state.x,site.z-state.z))+' m, profundidade de '+Math.round(-site.y)+' m.':'Procure um trecho livre de águas profundas.')+'</p>');
+  button('Construir • 8 fibras + 10 ligas',()=>{if(!buildHabitat())habitatPanel()}).disabled=!site||state.fiber<8||state.alloy<10;
+  habitats().forEach((b,i)=>button('Marcar Pelágia '+(i+1)+' · '+floor(b.charge)+'% energia',()=>{const p=subPoint(b,0,0,4.62);state.pin={x:p[0],z:p[2]};save();play()}));
+ }else{
+  h.cargo??={fiber:0,alloy:0};
+  panel('Pelágia '+(habitats().indexOf(h)+1),' <p>Energia '+floor(h.charge)+'% · Reserva atmosférica '+floor(h.air)+'%</p><p>Compartimento de carga '+(h.cargo.fiber+h.cargo.alloy)+'/16 · Fibras '+h.cargo.fiber+' · Ligas '+h.cargo.alloy+'</p>');
+  for(const [k,name] of [['fiber','fibra'],['alloy','liga']]){
+   button('Guardar 1 '+name,()=>{if(activeHabitat()===h&&state[k]>0&&h.cargo.fiber+h.cargo.alloy<16){state[k]--;h.cargo[k]++;save()}habitatPanel(h)}).disabled=state[k]<1||h.cargo.fiber+h.cargo.alloy>=16;
+   button('Retirar 1 '+name,()=>{if(activeHabitat()===h&&h.cargo[k]>0){h.cargo[k]--;state[k]++;save()}habitatPanel(h)}).disabled=!h.cargo[k];
+  }
+  button('Instalar célula de reserva • 1 liga',()=>{if(activeHabitat()===h&&state.alloy>0&&h.charge<90){state.alloy--;h.charge=min(100,h.charge+35);save()}habitatPanel(h)}).disabled=state.alloy<1||h.charge>=90;
+  if(!h.annex)button('Montar extensão • 4 fibras + 6 ligas',()=>{if(!extendHabitat(h))toast('PAC • Leito irregular ou materiais insuficientes');habitatPanel(h)}).disabled=state.fiber<4||state.alloy<6;
+ }
+ button('Continuar',play,true);button('Mapa e frota',chart);
+}
+function drawHabitat(h,cam){
+ const p=(u,k,v)=>subPoint(h,u,k,v),steel=[.32,.45,.47],white=[.68,.78,.77],dark=[.05,.14,.17],seal=[.12,.19,.20],stripe=[.87,.44,.13];
+ const [cu,cv]=habLocal(h,cam.eye[0],cam.eye[2]),cy=cam.eye[1]-h.y;
+ const interior=abs(cu)<1.66&&cy>-.12&&cy<2.65&&cv>(h.annex?-5.5:-2.65)&&cv<4.02;
+ const detail=hypot(h.x-cam.eye[0],h.z-cam.eye[2])<22,steps=24,mat=interior?37:39;
+ const ring=(v,rx,ry,j)=>p(rx*cos(j*TAU/steps),1.18+ry*sin(j*TAU/steps),v);
+ function rim(v,rx,ry,r,col,m=0){
+  for(let j=0;j<steps;j++)rod(ring(v,rx,ry,j),ring(v,rx,ry,j+1),r,r,col,m,5,false);
+ }
+ function shell(a,b,rx,ry,windows){
+  for(let j=0;j<steps;j++){
+   const angle=(j+.5)*TAU/steps;
+   const opening=windows&&abs(sin(angle))<.49;
+   if(opening)continue;
+   const c=sin(angle)<-.35?steel:sin(angle)>.58?white:[.48,.65,.66];
+   const n=[cos(angle)*cos(h.heading),sin(angle),cos(angle)*sin(h.heading)];
+   quad(ring(a,rx,ry,j),ring(b,rx,ry,j),ring(b,rx,ry,j+1),ring(a,rx,ry,j+1),interior?(sin(angle)<-.35?dark:sin(angle)>.45?[.58,.66,.64]:[.33,.47,.49]):c,mat,interior?mul(n,-1):n);
+  }
+ }
+ const rear=h.annex?-5.55:-2.65;
+ for(let v=rear;v<2.6-.1;v+=1.35){
+  const end=min(v+1.35,2.6);
+  if(end-v<.35){shell(v,end,1.82,1.41,false);continue}
+  shell(v,v+.18,1.82,1.41,false);
+  shell(v+.18,end-.15,1.82,1.41,true);
+  shell(end-.15,end,1.82,1.41,false);
+  rim(v,1.87,1.45,.055,steel,mat);
+  if(detail){rim(v+.14,1.84,1.425,.017,seal,mat);rim(end-.14,1.84,1.425,.017,seal,mat)}
+  if(detail)for(const side of [-1,1])for(const y of [.49,1.87]){
+   rod(p(side*1.69,y,v+.18),p(side*1.69,y,end-.15),.047,.047,seal,mat,6);
+   oval(p(side*1.72,y,v+.18),[.065,.065,.065],stripe,mat,6);
+  }
+ }
+ rim(2.6,1.87,1.45,.11,stripe,mat);
+ shell(2.6,4,1.08,1.32,false);
+ rim(4,1.12,1.36,.075,stripe,mat);
+ function bulkhead(v,rx,ry,open,door){
+  for(let j=0;j<steps;j++){
+   const a=j*TAU/steps,b=(j+1)*TAU/steps;
+   const center=p(0,1.18,v),outer=k=>p(rx*cos(k),1.18+ry*sin(k),v);
+   if(!door)tri(center,outer(a),outer(b),steel,mat);
+   else{
+    const small=k=>p(.76*cos(k),1.18+1.07*sin(k),v);
+    quad(outer(a),outer(b),small(b),small(a),steel,mat);
+    if(open<.995){const lift=2.32*open;tri(p(0,1.18+lift,v),p(.755*cos(a),1.18+lift+1.065*sin(a),v),p(.755*cos(b),1.18+lift+1.065*sin(b),v),dark,mat)}
+   }
+  }
+  if(door){
+   rim(v,.78,1.09,.045,stripe,mat);
+   const lift=2.32*open;
+   if(open<.88)for(const sign of [-1,1]){
+    rod(p(-.30,1.18+lift,v+sign*.015),p(.30,1.18+lift,v+sign*.015),.037,.037,steel,mat,8);
+    rod(p(0,.94+lift,v+sign*.025),p(0,1.42+lift,v+sign*.025),.037,.037,steel,mat,8);
+    oval(p(0,1.18+lift,v+sign*.045),[.105,.105,.055],stripe,mat,10);
+    for(const side of [-1,1])oval(p(side*.60,1.92,v+sign*.04),[.043,.043,.026],h.charge>0?(open>.4?aqua:[.9,.32,.12]):seal,h.charge>0?4:mat,8);
+   }
+  }
+ }
+ const progress=habTransfer?.h===h?clamp(habTransfer.elapsed/habitatDuration,0,1):-1;
+ const phase=progress<0?-1:habTransfer.entering?progress:1-progress;
+ const doorOpen=(center,width)=>phase<0?0:1-smoothPart((abs(phase-center)-width*.74)/(width*.26));
+ bulkhead(rear,1.82,1.41,0,false);bulkhead(2.6,1.82,1.41,doorOpen(habTransfer&&!habTransfer.entering?.65:.81,.18),true);bulkhead(4,1.08,1.32,doorOpen(habTransfer&&!habTransfer.entering?.16:.42,.20),true);
+ // The interior is a physical walkable deck with ribs, cable rails and power status bars.
+ for(let v=rear;v<4-.02;v+=.68){
+  const end=min(v+.66,4),width=v>=2.6?.78:1.47;
+  quad(p(-width,0,v),p(width,0,v),p(width,0,end),p(-width,0,end),dark,mat,[0,1,0]);
+  for(const side of [-1,1]){
+   rod(p(side*(width-.08),.02,v),p(side*(width-.08),.02,end),.022,.022,stripe,mat,4);
+   if(detail&&v<2.6)rod(p(side*1.43,.74,v),p(side*1.43,.74,end),.033,.033,steel,mat,6);
+  }
+  if(v<2.6&&detail){
+   for(const side of [-1,1]){
+    rod(p(side*.45,2.39,v),p(side*.45,2.39,end),.035,.035,steel,mat,6);
+    rod(p(side*.26,2.42,v+.10),p(side*.26,2.42,end-.10),.037,.037,h.charge>0?[.80,1,.92]:seal,h.charge>0?4:mat,6);
+   }
+   for(const u of [-.93,-.79,-.65,.65,.79,.93])rod(p(u,.011,v+.08),p(u,.011,end-.08),.012,.012,[.3,.4,.4],mat,4);
+  }
+ }
+ if(detail){
+  for(const side of [-1,1]){
+   const a=p(side*1.38,.03,rear+.55),b=p(side*1.38,.72,rear+.55);
+   rod(a,b,.32,.32,steel,mat,8);
+   const led=h.air>15?aqua:stripe;
+   if(interior){
+    // Rear-mounted atmospheric equipment, clipped away from the central passage.
+    for(const u of [side*.65,side*1.02]){
+     rod(p(u,.24,rear+.21),p(u,1.51,rear+.21),.16,.16,white,37,10);
+     rod(p(u,1.51,rear+.21),p(u,1.71,rear+.21),.052,.052,stripe,37,8);
+     rod(p(u,1.71,rear+.21),p(u,1.71,rear+.51),.05,.05,steel,37,8);
+    }
+    const face=rear+.51;
+    quad(p(side*.2,.91,face),p(side*.98,.91,face),p(side*.98,1.48,face),p(side*.2,1.48,face),seal,37);
+    quad(p(side*.27,.98,face+.012),p(side*.91,.98,face+.012),p(side*.91,1.41,face+.012),p(side*.27,1.41,face+.012),[.02,.10,.12],37);
+    for(let j=0;j<8;j++){
+     const x=side*(.33+.07*j);
+     rod(p(x,1.10,face+.02),p(x,1.34,face+.02),.018,.018,(j<Math.ceil(h.charge*8/100)?aqua:seal),j<Math.ceil(h.charge*8/100)?4:37,4);
+    }
+   }else{
+    // Exterior ballast cylinders and independent floodlights.
+    for(const v of [rear+.42,1.55]){
+     rod(p(side*1.39,-.08,v),p(side*1.65,.34,v),.17,.17,steel,39,10);
+     oval(p(side*1.68,.37,v),[.11,.085,.13],h.charge>0?[.65,1,.87]:seal,h.charge>0?4:39,10);
+    }
+    rod(p(side*1.16,.17,rear+.23),p(side*1.16,.17,2.35),.086,.086,steel,39,8);
+   }
+   for(let i=0;i<5;i++)rod(p(side*1.15,.42+i*.055,rear+.38),p(side*1.15,.42+i*.055,rear+.69),.023,.023,i<Math.ceil(h.air/20)?led:seal,i<Math.ceil(h.air/20)&&h.charge>0?4:mat,4);
+  }
+ }
+ for(const side of [-1,1])for(const v of [rear+.6,1.97]){
+  const top=p(side*1.1,-.13,v),foot=p(side*1.62,-.15,v);foot[1]=floorAt(foot[0],foot[2])+.045;
+  rod(top,foot,.14,.16,steel,39,7);rod(add(foot,[0,-.06,0]),add(foot,[0,.13,0]),.29,.22,seal,39,8);
+  if(detail)rod(p(side*.65,.15,v+.42),add(foot,[0,.21,0]),.065,.065,steel,39,6);
+ }
+ const tether=p(.68,2.47,-1.1),buoy=[tether[0],-.03,tether[2]];
+ rod(tether,buoy,.037,.037,dark,39,5);
+ oval(buoy,[.63,.23,.63],stripe,0,12);
+ oval(add(buoy,[0,.16,0]),[.43,.12,.43],dark,0,12);
+ rod(add(buoy,[0,.15,0]),add(buoy,[0,.58,0]),.053,.034,steel,0,7);
+ oval(add(buoy,[0,.61,0]),[.07,.07,.07],aqua,4,8);
+}
+
+function drawHabGlass(h){
+ const p=(j,v)=>subPoint(h,1.824*cos(j*TAU/24),1.18+1.414*sin(j*TAU/24),v);
+ const rear=h.annex?-5.55:-2.65;
+ // Actual transparent surfaces are submitted in a separate depth-tested pass.
+ for(let v=rear;v<2.5;v+=1.35){
+  const end=min(v+1.35,2.6);if(end-v<.35)continue;
+  for(let j=0;j<24;j++){
+   const angle=(j+.5)*TAU/24;if(abs(sin(angle))>=.49)continue;
+   const n=[cos(angle)*cos(h.heading),sin(angle),cos(angle)*sin(h.heading)];
+   quad(p(j,v+.18),p(j,end-.15),p(j+1,end-.15),p(j+1,v+.18),[.2,.48,.54],43,n);
+  }
+ }
 }
 
 resize();precipitation();makeMarineDust();makeWorld();requestAnimationFrame(frame);
