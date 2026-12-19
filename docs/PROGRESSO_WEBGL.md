@@ -370,6 +370,15 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Também corrigida a interpolação angular no acesso da Vértice para evitar inversão abrupta ao olhar em direções opostas. A chave do save, main, histórico e arquivos antigos permanecem intocados.
 - Pendências específicas: garagem, transporte do Talude pelas embarcações, outros veículos e variantes modulares, integração de navegação automatizada terrestre, aplicação de captura de movimento, suspensão física mais avançada e arte com texturas/modelos detalhados. As lacunas gerais abaixo continuam relevantes.
 
+## 19 de dezembro de 2026
+
+### Vegetação tropical e superfície do mar
+
+- Todas as 88 palmeiras do arquipélago e ilhas de fronteira receberam troncos contínuos curvos, redução gradual de diâmetro, normais partilhadas, folhas lanceoladas com nervuras e iluminação de duas faces, com vento ponderado que acompanha a curvatura. A distribuição, as sombras do dossel, a sequência pseudoaleatória e as colisões existentes foram mantidas. 
+- Dois níveis estáticos de geometria por árvore (1.566 ou 4.332 vértices); seleção no entorno da câmera em vez de depender da origem do mapa, inclusive na fronteira. Histerese de 14–17 m e descarte individual por volume de visão/oclusão, sem interferência na simulação. Os dois buffers de palmeiras ocupam aproximadamente 20,8 MB de atributos não indexados; detalhe baixo da região inicial + cenário + gramado soma 489.663 vértices, preservando o orçamento de 500 mil. Custo de memória adicional e transição visual de LOD ainda necessitam avaliação em aparelhos.
+- Ondulação superficial com atenuação de frequências dependente da derivada espacial do pixel, pequenas variações de fase movidas pelo vento e filtragem do reflexo e espuma no horizonte. Sem alterar a física de natação/navegação. Shader ainda é aproximação, sem reflexão planar completa ou simulação volumétrica.
+- Verificação: `node tests/vegetacao.cjs` valida geometria finita, faces não degeneradas, pesos do vento, sementes, colisões, níveis de detalhe, orçamento local e seleção ao explorar ilhas remotas. Shaders compilados e vinculados com OpenGL ES por software; três reproduções internas de quadros reais (exterior, cockpit e piloto do Talude) sem erros GL, respectivamente 383.400, 363.255 e 393.090 vértices submetidos antes do ajuste conservador de margem de culling. Não equivalem a FPS medido em PC ou POCO M7 Pro 5G. A qualidade final de arte realista permanece pendente. Saves, main e Godot antigo preservados.
+
 ## Próximas lacunas
 
 Priorizar expansão e diversidade do mundo, interações físicas com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, partidas com segunda moeda, servidores cooperativos, sincronização e permissões continuam pendentes. Conferir sempre o documento mestre para os demais requisitos.

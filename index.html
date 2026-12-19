@@ -133,6 +133,14 @@ void main(){
   float flow=sin(time*1.06+pos.x*.28+pos.z*.17)+.31*sin(time*2.1+pos.z*.61);
   P.xz+=vec2(.82,.56)*(.34+.1*storm)*flow*bend*bend;
  }
+ if(M==44){
+  // Normal length encodes a smooth weight from rooted rachis to free tip.
+  // Identical vertices share the same displacement, including both sides.
+  float weight=clamp(length(N)-1.,0.,1.);
+  float gust=sin(time*1.65+P.x*.64+P.z*.47)+.28*sin(time*3.21+P.x*.31-P.z*.44);
+  P.xz+=vec2(.85,.52)*(.065+.21*storm)*gust*weight;
+  P.y+=(.025+.075*storm)*sin(time*2.3+P.z*.73)*weight;
+ }
  if(M==3) P.x+=(.075+storm*.17)*sin(time*1.6+P.x*.8+P.z)*max(0.,norm.y);
  if(M==2){
   float swell=sin(P.x*.37+P.z*.24+time*1.8);
@@ -371,19 +379,31 @@ vec3 skyReflection(vec3 r){
 }
 // Analytic slope of the geometry wave plus wind capillary waves. Attenuate
 // the short waves using pixel footprint to avoid distant shimmer.
+float resolvedWave(float frequency,float pixel){
+ return 1.-smoothstep(.37,2.05,frequency*pixel);
+}
 vec2 waterSlope(vec2 p,float distance,float depth){
- vec2 grad=vec2(.0385*cos(p.x*.7+time),.042*cos(p.y*1.2-time));
- grad+=vec2(.37,.24)*(.36*storm*cos(dot(p,vec2(.37,.24))+time*1.8))*smoothstep(0.,4.,depth);
- vec2 uv=p*vec2(1.4,.96)+vec2(time*.28,-time*.16);
- float pixel=length(fwidth(p));
- float detail=(1.-smoothstep(.10,.68,pixel))*(1.-smoothstep(24.,66.,distance));
+ // Filter every wavelength against actual world-space pixel footprint;
+ // the old unfiltered middle waves produced a moiré horizon on mobile.
+ float pixel=max(.002,length(fwidth(p)));
+ vec2 grad=vec2(.0385*cos(p.x*.7+time)*resolvedWave(.7,pixel),.042*cos(p.y*1.2-time)*resolvedWave(1.2,pixel));
+ grad+=vec2(.37,.24)*(.36*storm*cos(dot(p,vec2(.37,.24))+time*1.8))*smoothstep(0.,4.,depth)*resolvedWave(.44,pixel);
+ vec2 uv=p*vec2(1.4,.96)+vec2(time*.22,-time*.145);
+ // Shift the phase continuously using an advected low-frequency gust
+ // field; short waves no longer form a fixed plaid or straight stripes.
+ float gust=noise(p*.17+vec2(time*.039,-time*.024))-.5;
+ float gust2=noise(p*.23+vec2(37.2,12.8)+vec2(-time*.023,time*.041))-.5;
  vec2 a=normalize(vec2(.91,.41)),b=normalize(vec2(-.36,.93)),c=normalize(vec2(.52,-.85));
- grad+=a*(.095+.10*storm)*cos(dot(p,a)*2.15-time*1.66);
- grad+=b*(.071+.08*storm)*cos(dot(p,b)*3.65+time*2.41);
- grad+=c*.06*cos(dot(p,c)*5.6-time*3.37)*detail;
- vec2 chop=vec2(noise(uv*3.7+vec2(16.,32.)),noise(uv*3.9+vec2(53.,14.)))-.5;
- grad+=chop*detail*(.16+.16*storm);
- return grad*(1.-smoothstep(92.,180.,distance)*.88);
+ float near=(1.-smoothstep(29.,86.,distance));
+ grad+=a*(.102+.11*storm)*cos(dot(p,a)*1.97-time*1.62+gust*2.8)*resolvedWave(1.97,pixel);
+ grad+=b*(.073+.075*storm)*cos(dot(p,b)*3.36+time*2.36+gust2*3.4)*resolvedWave(3.36,pixel);
+ grad+=c*.052*cos(dot(p,c)*5.57-time*3.38+gust*3.7)*near*resolvedWave(5.57,pixel);
+ float detail=near*resolvedWave(7.4,pixel);
+ if(detail>.01){
+  vec2 chop=vec2(noise(uv*3.7+vec2(16.,32.)),noise(uv*3.9+vec2(53.,14.)))-.5;
+  grad+=chop*detail*(.12+.14*storm);
+ }
+ return grad*(1.-smoothstep(82.,200.,distance)*.89);
 }
 // Local space with y=0 at the eaves. A single nearby cabin receives a
 // projected roof shadow and warm spill from the existing pendant bulb.
@@ -519,13 +539,18 @@ void main(){
   float fres=.02+.98*pow(1.-nv,5.);
   vec3 r=reflect(v,n);
   float glaze=max(.0,dot(r,sun));
-  float rough=.045+.14*storm+.06*smoothstep(15.,125.,dist);
+  float unresolved=1.-resolvedWave(3.36,length(fwidth(P.xz)));
+  float rough=.045+.14*storm+.075*unresolved+.035*smoothstep(15.,125.,dist);
   float lobed=pow(glaze,2./max(.007,rough*rough));
   float spread=pow(glaze,26.);
   // Absorption changes continuously from transparent shallows to open sea.
   vec3 water=mix(vec3(.028,.46,.42),vec3(.008,.135,.204),1.-exp(-depth*.31));
   water=mix(water,vec3(.024,.19,.23),storm*.48);
-  c=mix(water,skyReflection(r),clamp(fres*.94+.07,.0,1.));
+  vec3 reflected=skyReflection(r);
+  // Unresolved microfacets mix a compact cone around the horizon
+  // instead of raising contrast on every sub-pixel wave at distance.
+  reflected=mix(reflected,mix(horizon(),airSky(vec3(r.x,.16,r.z)),.30),unresolved*.38);
+  c=mix(water,reflected,clamp(fres*.94+.07,.0,1.));
   c+=light*(1.-.76*storm)*vec3(1.,.88,.67)*(1.52*lobed+.12*spread);
   // Shoaling wavefronts run parallel to the actual depth contours.
   // Broken foam lace and little wind streaks are advected, not static spots.
@@ -535,7 +560,8 @@ void main(){
   float swash=1.-smoothstep(.11,.38,abs(wash-(.18+.19*sin(time*1.18+noise(uv)*2.7))));
   float lace=swash*smoothstep(.24,.68,broken);
   float rim=(1.-smoothstep(.035,.33,abs(C.x+.045)))*smoothstep(.23,.62,broken);
-  float whitecaps=storm*.43*smoothstep(.70,.92,length(slope)*1.65+broken*.35)*smoothstep(2.,6.,depth);
+  float whitecaps=storm*.39*smoothstep(.60,.93,length(slope)*1.44+broken*.64)*smoothstep(2.,6.,depth)*(1.-.75*unresolved);
+  whitecaps*=smoothstep(.33,.72,noise(uv*.48+vec2(time*.036,0.)));
   float foam=clamp(max(lace*.72,rim*.88)+whitecaps,0.,1.);
   c=mix(c,vec3(.80,.91,.88)*(.35+.65*light),foam);
   alpha=clamp(.10+.76*(1.-exp(-depth*.48))+fres*.83+foam*.5,.10,.98);
@@ -555,10 +581,23 @@ void main(){
   if(M==1||M==6)albedo=groundColor(C,n,dist,M==6);
   float diffuse=max(.0,dot(n,sun))*(1.-storm*.73);
   if(M==33){
-   float bark=noise(vec2(P.x+P.z,P.y)*vec2(26.,3.));
-   float band=sin(46.*P.y+3.*bark+1.7*sin(P.x*6.+P.z*2.));
-   albedo=C*vec3(1.31,1.54,1.72)*(.82+.43*bark+.16*band);
-   albedo+=.054*smoothstep(.68,1.,band);
+   float grainFade=1.-smoothstep(.018,.075,length(fwidth(P)));
+   vec2 tex=vec2(P.x+P.z,P.y);
+   float bark=noise(tex*vec2(21.,3.));
+   float fiber=noise(tex*vec2(61.,1.2))-.5;
+   float band=sin(31.*P.y+2.6*bark+.94*sin(P.x*7.+P.z*3.));
+   float scar=smoothstep(.68,.95,band);
+   albedo=mix(C,vec3(.36,.32,.25),.57)*(.79+.34*bark+.11*scar+.21*fiber*grainFade);
+   albedo+=vec3(.058,.044,.024)*scar*grainFade;
+  }
+  if(M==44){
+   // Two-sided leaf tissue: soft transmission and smaller specular lobe
+   // with the detailed normal rather than a flat billboard.
+   float lambert=dot(n,sun),thin=1.-smoothstep(.01,.045,length(fwidth(P)));
+   float leafgrain=(noise((P.xz+P.y*.83)*vec2(34.,21.))-.5)*thin;
+   albedo=C*(1.+.19*leafgrain);
+   diffuse=(.25+.72*abs(lambert))*(1.-storm*.62);
+   albedo+=C*max(0.,-lambert)*vec3(.15,.23,.05)*(1.-storm*.6);
   }
   if(M==32){
    float along=N.y,across=abs(N.x);
@@ -580,7 +619,7 @@ void main(){
    diffuse*=.67;
   }
   c=albedo*(vec3(.29,.41,.53)+.12*n.y+vec3(1.,.89,.68)*diffuse*.78);
-  if(zone==0 && (M==1||M==32||M==6) && P.y>.2){
+  if(zone==0 && (M==1||M==32||M==6||M==44) && P.y>.2){
    float shade=palmShade();
    c*=mix(vec3(.09,.18,.32),vec3(1.),shade);
   }
@@ -660,6 +699,10 @@ void main(){
    float rear=.28+.72*abs(dot(n,sun));
    float vein=.85+.15*sin(P.y*23.+P.x*4.+P.z*2.);
    c=C*vein*(.32+.62*rear*light)+C*.18*edge;
+  }
+  if(M==44){
+   float sheen=pow(max(0.,dot(reflect(v,n),sun)),22.);
+   c+=vec3(.048,.061,.019)*sheen*light*(1.-storm*.72);
   }
   if(M==3)c+=albedo*(.09+.25*grain);
   if(M==0 && C.r<.12){
@@ -1253,33 +1296,132 @@ function uploadShade(){
  gl.uniform1i(gl.getUniformLocation(program,'shadeMap'),1);
  gl.activeTexture(gl.TEXTURE0);
 }
-function palm(x,z,h){
- block(x,z,.032*h,height(x,z)-.2,height(x,z)+h*.63);
+// A continuous tapered trunk with shared normals. Preserve both the
+// original collision cylinder and PRNG consumption so that saved resources
+// and all subsequent obstacle positions are identical to previous builds.
+function palmTrunk(trunk,h,bend,detail){
+ const n=detail?14:9,rows=13,tones=Array.from({length:rows},()=>.76+.2*random());
+ const ring=(i,j)=>{
+  const t=i/rows,a=TAU*j/n,d=unit([cos(bend)*.44*t,1,sin(bend)*.44*t]);
+  const u=unit(cross(d,[0,0,1])),v=cross(u,d);
+  const normal=unit(add(mul(u,cos(a)),mul(v,sin(a))));
+  const radius=h*(.037-.020*t)*(1+.038*sin(TAU*t*rows+.8)+.04*cos(a*3+t*7));
+  return [add(trunk(t),mul(normal,radius)),normal];
+ };
+ for(let i=0;i<rows;i++)for(let j=0;j<n;j++){
+  for(const [ii,jj] of [[i,j],[i+1,j],[i+1,j+1],[i,j],[i+1,j+1],[i,j+1]]){
+   const [p,norm]=ring(ii,jj);point(p,norm,mul(wood,tones[min(rows-1,ii)]),33);
+  }
+ }
+}
+// A lanceolate palm leaflet is a folded ribbon, not a triangular flag.
+// More cross sections are spent on trees around the main island.
+function palmLeaf(root,tip,rad,wide,shade,weight,detail){
+ const axis=unit(sub(tip,root));
+ rad=unit(sub(rad,mul(axis,rad[0]*axis[0]+rad[1]*axis[1]+rad[2]*axis[2])));
+ const base=unit(cross(rad,axis));
+ const up=base[1]<0?mul(base,-1):base;
+ const row=f=>{
+  const arc=sin(PI*f),mid=add(mix(root,tip,f),mul(up,wide*.31*arc));
+  const breadth=wide*arc*(1.12-.32*f);
+  const L=add(add(mid,mul(rad,-breadth)),mul(up,-breadth*.25));
+  const R=add(add(mid,mul(rad,breadth*.8)),mul(up,-breadth*.32));
+  const nL=unit(add(up,mul(rad,-.31))),nR=unit(add(up,mul(rad,.34)));
+  const wind=clamp(weight*.91+f*(1-weight*.91)*.67,0,.99);
+  return [[L,mul(nL,1+wind)],[mid,mul(up,1+wind)],[R,mul(nR,1+wind)]];
+ };
+ const A=row(0),B=row(.44),D=row(1);
+ const tint=f=>mul(shade,.83+.26*sin(PI*f)+.08*f);
+ const emit=(q,f)=>point(q[0],q[1],tint(f),44);
+ if(detail){
+  // Four triangles with two separately lit faces along the central fold.
+  for(let j=0;j<2;j++){
+   for(const q of [[A[j],0],[B[j],.44],[B[j+1],.44],[B[j],.44],[D[j],1],[B[j+1],.44]])emit(...q);
+  }
+ }else{
+  // Two triangles retain the leaf silhouette on distant islands.
+  for(const q of [[A[1],0],[B[0],.44],[B[2],.44],[B[0],.44],[D[1],1],[B[2],.44]])emit(...q);
+ }
+}
+function palm(x,z,h,detail=hypot(x,z)<18,register=true){
+ if(register)block(x,z,.032*h,height(x,z)-.2,height(x,z)+h*.63);
  const base=[x,height(x,z)-.16,z],bend=random()*TAU;
  const trunk=t=>add(base,[h*.22*t*t*cos(bend),h*t,h*.22*t*t*sin(bend)]);
- for(let i=0;i<13;i++)rod(trunk(i/13),trunk((i+1)/13),h*(.037-.0015*i),h*(.032-.0015*i),mul(wood,.76+.2*random()),33,7);
+ const local=register&&hypot(x,z)<22;
+ palmTrunk(trunk,h,bend,detail);
  const crown=trunk(1);
- const local=hypot(x,z)<22;
  if(local)shadeSpot(base,h*.122,2,233);
  for(let j=0;j<12;j++){
   const a=j*2.4,rad=[cos(a),0,sin(a)],side=[-sin(a),0,cos(a)];
   const reach=h*(.35+random()*.22),lift=.25+random()*.66;
   const spine=t=>add(add(crown,mul(rad,reach*t)),[0,reach*t*(lift-t*.96),0]);
   const green=[.12+random()*.14,.36+random()*.24,.095];
+  // The spine is tapered and curved; foliage and ribs stay rooted.
   for(let k=0;k<9;k++){
-   const t=k/9,p=spine(t),q=spine(t+.115);
+   const t=k/9,p=spine(t),q=spine(t+.115),root=mix(p,q,.45),width=reach*(.006+.009*(1-t));
+   const n=unit(add([0,1,0],mul(rad,-lift*.3)));
+   const edge=(pos,sign,w)=>add(pos,mul(side,sign*w));
+   const N=mul(n,1+min(.97,t*.91)),NN=mul(n,1+min(.97,(t+.115)*.91));
+   if(detail)for(const [pos,norm] of [[edge(p,-1,width),N],[edge(q,-1,width*.75),NN],[edge(q,1,width*.75),NN],[edge(p,-1,width),N],[edge(q,1,width*.75),NN],[edge(p,1,width),N]])point(pos,norm,mul(green,.82),44);
    for(let sign of [-1,1]){
-    const s=reach*(.05+.14*sin(PI*t));
-    const tip=add(add(q,mul(side,s*sign)),add(mul(rad,s*.63),[0,-s*.77,0]));
-    // One tapered leaflet per side. The old fourth corner lay on
-    // the diagonal, so the second triangle had zero area.
-    tri(p,q,tip,mul(green,.72+random()*.36),3,unit(add([0,1,0],mul(side,sign*.67))));
+    const span=reach*(.05+.14*sin(PI*t));
+    const tip=add(add(q,mul(side,span*sign)),add(mul(rad,span*.63),[0,-span*.77,0]));
+    const shade=mul(green,.72+random()*.36);
+    if(detail||k%3!==2)palmLeaf(root,tip,rad,span*(.26+.035*cos(k*2.1+j))*(detail?1:1.42),shade,t+.115*.45,detail);
     if(local){
      const mid=mix(p,q,.5);
      for(let m=0;m<6;m++)shadeSpot(mix(mid,tip,m/6),.24-.019*m,h<6.7?0:1,252);
     }
    }
   }
+ }
+}
+// One tree has two ranges in static buffers; choose at the camera,
+// never at the world's origin. Culling and LOD do not touch obstacles.
+const palmLOD=[buffer(),buffer()],palmRanges=[];
+function recordPalm(x,z,h){
+ const start=cursor,before=seed,y=height(x,z);
+ palm(x,z,h,false,true);
+ const low=vertices.slice(start,cursor),after=seed;
+ cursor=start;seed=before;
+ palm(x,z,h,true,false);
+ const high=vertices.slice(start,cursor);
+ cursor=start;seed=after;
+ palmRanges.push({x,z,y:y+h*.5,rx:h*.96,ry:h*.76,rz:h*.96,low,high,detail:false});
+}
+function uploadPalms(){
+ for(let i=0;i<2;i++){
+  const key=i?'high':'low';
+  for(const tree of palmRanges){
+   const data=tree[key];
+   if(cursor+data.length>vertices.length){
+    let bigger=new Float32Array(max(vertices.length*2,cursor+data.length));bigger.set(vertices);vertices=bigger;
+   }
+   tree[key+'First']=cursor/10;tree[key+'Count']=data.length/10;
+   vertices.set(data,cursor);cursor+=data.length;
+   tree[key]=null;
+  }
+  upload(palmLOD[i]);
+ }
+}
+function drawPalms(cam,planes){
+ // Hysteresis prevents the two silhouettes alternating at the boundary.
+ for(const p of palmRanges){
+  const d=hypot(cam.eye[0]-p.x,max(0,abs(cam.eye[1]-p.y)-p.ry),cam.eye[2]-p.z);
+  p.detail=d<(p.detail?17:14);
+ }
+ for(let i=0;i<2;i++){
+  const batch=palmLOD[i];if(!batch.count)continue;
+  const key=i?'high':'low';
+  gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
+  for(let j=0;j<4;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===3?1:3,gl.FLOAT,false,40,j*12)}
+  let first=0,count=0;
+  for(const p of palmRanges){
+   if(p.detail===!!i&&inView(planes,p.x,p.y,p.z,.48,p.rx,p.ry,p.rz)){
+    if(!count)first=p[key+'First'];count+=p[key+'Count'];
+   }else if(count){gl.drawArrays(gl.TRIANGLES,first,count);count=0}
+  }
+  if(count)gl.drawArrays(gl.TRIANGLES,first,count);
  }
 }
 // The original seven islands and their coordinates are unchanged.
@@ -1652,7 +1794,7 @@ function frontierLandmarks(){
   seed=5811+i*997;
   for(let j=0;j<12;j++){
    const a=j*2.39996,r=o.r*(.34+random()*.43),x=o.x+cos(a)*r,z=o.z+sin(a)*r;
-   if(floorAt(x,z)>1.2&&hypot(x-o.campX,z-o.campZ)>8)palm(x,z,4.6+random()*3.5);
+   if(floorAt(x,z)>1.2&&hypot(x-o.campX,z-o.campZ)>8)recordPalm(x,z,4.6+random()*3.5);
    const u=a+.58,k=r*.9,px=o.x+cos(u)*k,pz=o.z+sin(u)*k,py=floorAt(px,pz);
    const w=.8+random()*.95;
    if(hypot(px-o.campX,pz-o.campZ)<8)continue;
@@ -1846,7 +1988,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
- ecoRouteCache.clear();ecology();obstacles.length=0;tufts=null;platform=null;clearFrontier();
+ ecoRouteCache.clear();ecology();obstacles.length=0;palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -1859,7 +2001,7 @@ function makeWorld(){
    palms.push([x+cos(a)*d,z+sin(a)*d,4+random()*5]);
   }
   grid(108,1.5);
-  for(let p of palms)palm(...p);
+  for(let p of palms)recordPalm(...p);
   for(let i=0;i<260;i++){
    let a=TAU*random(),d=14+random()*27,x=cos(a)*d,z=sin(a)*d,y=height(x,z),r=.35+random()*1.25;
    if(z>12 && abs(x)<5)continue;
@@ -1954,7 +2096,7 @@ function makeWorld(){
  placeLia();
  spatialUpload();
  if(zone===0){
-  frontierLandmarks();spatialUpload(frontierScenery);
+  frontierLandmarks();spatialUpload(frontierScenery);uploadPalms();
   for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
   grid(150,3,true);
  }
@@ -7114,7 +7256,7 @@ function frame(now){
  }
  streamFrontier();
  updateDeposits();
- draw(scenery,planes);drawFrontier(planes);
+ draw(scenery,planes);drawFrontier(planes);if(state.zone===0)drawPalms(cam,planes);
  if(frontierScenery.count)draw(frontierScenery,planes);
  drawMarine(cam,planes);
  if(deposits.count)draw(deposits,planes);
