@@ -55,6 +55,9 @@ function game(origin,session={}){
   assert.equal(A.eval('coop.peers.size'),1);assert.equal(B.eval('coop.peers.size'),1);
   // Shared character geometry is finite, visible, and has a bounded budget.
   A.eval(`const peer=[...coop.peers.values()][0];cursor=0;drawCoopAvatar(peer);assert.ok(cursor>0&&cursor<350000&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;peer.pose.dive=.85;drawCoopAvatar(peer);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;peer.pose={...peer.target,downed:true};drawCoopAvatar(peer);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));cursor=0`);
+  B.eval("motion.stroke=1.7;motion.effort=.8;motion.vertical=.4");
+  await sync(B);await sync(A);
+  A.eval("coopInterpolate(1);const swimmer=[...coop.peers.values()][0];assert.ok(abs(swimmer.pose.stroke-1.7)<.01&&abs(swimmer.pose.effort-.8)<.01);swimmer.pose.dive=1;cursor=0;drawCoopAvatar(swimmer);const swimMesh=vertices.slice(0,cursor);swimmer.pose.stroke=2.7;cursor=0;drawCoopAvatar(swimmer);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));assert.notDeepEqual(swimMesh,vertices.subarray(0,cursor));cursor=0");
   // Both clients attempt the same deposit through the game's real action.
   at(A,-1,12);at(B,-1,12);await sync(A,B);
   A.eval("coopInteract();assert.equal(coop.action.kind,'collect')");

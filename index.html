@@ -10012,7 +10012,7 @@ function leaveCoop(notify=true){
  screen('home');
 }
 function coopPose(){
- return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:motion.crouch,pace:motion.pace,air:motion.air,phase:motion.phase,run:motion.run};
+ return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:motion.crouch,pace:motion.pace,air:motion.air,phase:motion.phase,stroke:motion.stroke,effort:motion.effort,vertical:motion.vertical,run:motion.run};
 }
 function coopApply(data){
  const room=coop;if(!room||data.id!==room.id)return;
@@ -10073,8 +10073,8 @@ function coopInterpolate(dt){
  const blend=1-exp(-12*dt);
  for(const p of coop.peers.values()){
   const a=p.pose,b=p.target;
-  for(const k of ['x','y','z','pitch','dive','crouch','pace','air','run'])a[k]+=(b[k]-a[k])*blend;
-  for(const k of ['yaw','phase'])a[k]+=atan2(sin(b[k]-a[k]),cos(b[k]-a[k]))*blend;
+  for(const k of ['x','y','z','pitch','dive','crouch','pace','air','run','effort','vertical'])a[k]+=(b[k]-a[k])*blend;
+  for(const k of ['yaw','phase','stroke'])a[k]+=atan2(sin(b[k]-a[k]),cos(b[k]-a[k]))*blend;
   a.downed=b.downed;a.look=b.look;
  }
 }
@@ -10162,16 +10162,17 @@ function drawCoopAvatar(peer){
  const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim],cy=cos(p.yaw),sy=sin(p.yaw);
  const dive=p.dive,down=p.downed?1:0,crouch=max(p.crouch,down);
  const root=p.y-1.68,swimLean=dive*(1.22-.35*p.pitch),bodyLean=swimLean+down*.60*(1-dive);
- const walk=p.pace*(1-dive)*(1-down),swing=sin(p.phase);
+ const walk=p.pace*(1-dive)*(1-down),swing=sin(p.phase),stroke=p.stroke||0,effort=p.effort||0;
  let hip=.969-.39*crouch;
  const legs=[];
  for(const side of [-1,1]){
   const v=side*swing*(.26+.16*p.run)*walk,u=side*.118;
   const x=p.x+cy*u+sy*v,z=p.z+sy*u-cy*v;
   const lift=max(0,side*cos(p.phase))*.14*walk;
-  const footY=dive>.3?.14+.11*side*sin(p.phase):max(-.26,supportAt(x,z)-root)+.103+lift+p.air*.14;
+  const kick=side*sin(stroke*2-.42);
+  const footY=(max(-.26,supportAt(x,z)-root)+.103+lift+p.air*.14)*(1-dive)+(.116+.054*effort*max(0,-kick))*dive;
   const {slope,roll,offset}=solePose(x,z,p.yaw,walk*.95*(1-dive),side,lift,dive>.2);
-  const ankle=[u,footY+offset-.103,v+dive*side*sin(p.phase)*.16];
+  const ankle=[u,footY+offset-.103,v+dive*kick*(.056+.168*effort)];
   hip=min(hip,ankle[1]+sqrt(max(0,.87**2-(ankle[0]-side*.098)**2-ankle[2]**2)));
   legs.push({side,ankle,slope,roll});
  }
@@ -10185,9 +10186,10 @@ function drawCoopAvatar(peer){
  tiltMesh(upper+peer.mesh.head,[0,1.56,0],clamp(p.pitch*.45,-.35,.4));
  for(const side of [-1,1]){
   const S=[side*.224,1.41,-side*swing*.06*walk];
-  const goal=[side*(.26+.23*dive),.92+.10*p.run+.31*dive+.15*down,.13-side*swing*.31*walk+.16*dive];
+  const swim=swimmingArm(side,{stroke,effort,vertical:p.vertical||0});
+  const goal=mix([side*.26,.92+.10*p.run+.15*down,.13-side*swing*.31*walk],swim.body,dive);
   const {elbow,wrist}=solveArm(side,S,goal,dive);
-  drawArm(side,S,elbow,wrist,trim,0,.42,false,0);
+  drawArm(side,S,elbow,wrist,trim,0,.42+(swim.curl-.42)*dive,false,0);
  }
  for(let i=first;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
   const torso=i>=upper,pose=torso?bodyLean:swimLean,ca=cos(pose),sa=sin(pose),pivot=torso?hip+.64*dive:.94+.64*dive;
