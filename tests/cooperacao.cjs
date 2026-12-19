@@ -1,0 +1,127 @@
+'use strict';
+// Real HTTP traffic against two independent game VMs plus extra clients.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const {createService,DEPOTS,GOAL}=require('../coop-server.cjs');
+const page=fs.readFileSync(require.resolve('../index.html'),'utf8');
+const script=page.split('<script>')[1].split('</script>')[0];
+function game(origin,session={}){
+ const noop=()=>{},elements={},buttons=[],storage={};
+ const gl=new Proxy({createBuffer:()=>({}),getShaderParameter:()=>true,getProgramParameter:()=>true,
+  bufferData:(_,a)=>assert.ok(a.every(Number.isFinite)),bufferSubData:(_,off,a)=>assert.ok(a.every(Number.isFinite))},
+  {get:(o,k)=>o[k]??noop});
+ function element(){return {value:'',style:{setProperty:noop},classList:{toggle:noop},appendChild:b=>buttons.push(b),insertAdjacentHTML:noop,getContext:()=>gl,setPointerCapture:noop}}
+ const ctx=vm.createContext({assert,console,buttons,storage,innerWidth:390,innerHeight:844,matchMedia:()=>({matches:true}),navigator:{maxTouchPoints:1},requestAnimationFrame:noop,document:{createElement:element,getElementById:id=>elements[id]??=element()},localStorage:{getItem:k=>storage[k],setItem:(k,v)=>storage[k]=v},sessionStorage:{getItem:k=>session[k],setItem:(k,v)=>session[k]=v,removeItem:k=>delete session[k]},fetch:(url,options)=>fetch(origin+url,{...options,headers:{...options.headers,Connection:"close"}}),AbortController,setTimeout,clearTimeout});
+ ctx.window=ctx;
+ vm.runInContext(script,ctx);
+ return {eval:s=>vm.runInContext(s,ctx),storage,session};
+}
+(async()=>{
+ let now=1e6;
+ const {server}=createService({now:()=>now});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const api=async(route,data,headers={})=>{
+  const res=await fetch(origin+'/coop/'+route,{method:'POST',headers:{'Content-Type':'application/json',Connection:'close',...headers},body:JSON.stringify(data)});
+  return {status:res.status,...await res.json()};
+ };
+ try{
+  const served=await fetch(origin+'/');
+  assert.equal(served.status,200);assert.match(await served.text(),/Expedição cooperativa/);
+  assert.equal((await fetch(origin+'/coop-server.cjs')).status,404);
+  assert.equal((await api('create',{}, {Origin:'https://example.org'})).status,403);
+  assert.equal((await api('sync',{token:'not-a-session'})).status,401);
+  assert.equal((await api('create',{long:'x'.repeat(5000)})).status,413);
+  const A=game(origin),B=game(origin);
+  const old=A.eval(`state=fresh();state.stage=4;state.fiber=17;state.alloy=19;state.x=9;state.z=3;state.look={...basicLook,trim:2};save();const solo=state;const existing=storage['renascer.coral1'];screen('home');coopMenu();existing`);
+  const oldB=B.eval(`state=fresh();state.stage=7;state.zone=2;state.fiber=57;save();const solo=state;const existing=storage['renascer.coral1'];screen('home');coopMenu();existing`);
+  assert.equal(await A.eval("coopConnect('create')"),true);
+  const code=A.eval('coop.code');
+  assert.match(code,/^[A-Z2-9]{8}$/);
+  B.eval("$('coopcode').value="+JSON.stringify(code));
+  assert.equal(await B.eval("coopConnect('join')"),true);
+  assert.equal(B.eval('coop.code'),code);
+  assert.equal(A.eval('state.zone'),0);assert.equal(B.eval('state.zone'),0);
+  assert.equal(A.eval('state.stage'),3);
+  assert.deepEqual(JSON.parse(A.eval('JSON.stringify(resources.slice(0,12))')),DEPOTS);
+  const at=(g,x,z)=>g.eval(`state.x=${x};state.z=${z};state.y=supportAt(state.x,state.z)+1.68;state.yaw=0;motion.dive=0;swimming=false;motion.vx=motion.vz=0`);
+  let frame=0;
+  const sync=async(...games)=>{
+   now+=500;frame+=500;
+   await Promise.all(games.map(g=>g.eval(`coop.next=0;coopPoll(${frame})`)));
+  };
+  await sync(A,B);
+  assert.equal(A.eval('coop.peers.size'),1);assert.equal(B.eval('coop.peers.size'),1);
+  // Shared character geometry is finite, visible, and has a bounded budget.
+  A.eval(`const peer=[...coop.peers.values()][0];cursor=0;drawCoopAvatar(peer);assert.ok(cursor>0&&cursor<350000&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;peer.pose.dive=.85;drawCoopAvatar(peer);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;peer.pose={...peer.target,downed:true};drawCoopAvatar(peer);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));cursor=0`);
+  // Both clients attempt the same deposit through the game's real action.
+  at(A,-1,12);at(B,-1,12);await sync(A,B);
+  A.eval("coopInteract();assert.equal(coop.action.kind,'collect')");
+  B.eval("coopInteract();assert.equal(coop.action.kind,'collect')");
+  await sync(A,B);await sync(A,B);
+  assert.equal(A.eval('coop.totals.fiber'),1);assert.equal(B.eval('coop.totals.fiber'),1);
+  assert.equal(A.eval('state.fiber')+B.eval('state.fiber'),1);
+  assert.equal(A.eval('state.loot.includes(0)'),true);
+  assert.equal(B.eval('state.loot.includes(0)'),true);
+  // A timed rescue is performed by the second client, not a local respawn.
+  A.eval("state.hp=0;update(.016);assert.equal(coop.localDown,true)");
+  await sync(A,B);await sync(B);
+  assert.equal(B.eval('[...coop.peers.values()][0].target.downed'),true);
+  B.eval('coopInterpolate(1);coopInteract();assert.equal(coop.action.kind,"rescue")');
+  await sync(B);await sync(A,B);
+  assert.equal(A.eval('coop.localDown'),false);assert.equal(A.eval('state.hp'),55);
+  assert.equal(B.eval('coop.rescues'),1);
+  // Gather the remainder via the actual authoritative request endpoint.
+  // The UI path, movement, rendering and gesture were exercised above.
+  const AToken=A.eval('coop.token'),BToken=B.eval('coop.token');
+  const resumed=game(origin,A.session);
+  resumed.eval("state=fresh();state.fiber=99;save();const prior=storage['renascer.coral1'];screen('home');coopMenu()");
+  now+=100;
+  assert.equal(await resumed.eval("coopConnect('resume')"),true);
+  assert.equal(resumed.eval('coop.token'),AToken);
+  assert.equal(resumed.eval('coop.code'),code);
+  assert.equal(resumed.eval('coop.seq'),A.eval('coop.seq'));
+  assert.equal(resumed.eval('coop.totals.fiber'),1);
+  resumed.eval("save();assert.equal(storage['renascer.coral1'],prior)");
+  let seq=100;
+  const get=async(token)=>{now+=80;return api('sync',{token,revive:0})};
+  const c=await api('join',{code}),d=await api('join',{code});
+  assert.ok(c.token&&d.token);
+  assert.match((await api('join',{code})).error,/cheia/);
+  const isolated=await api('create',{});assert.notEqual(isolated.code,code);assert.equal(isolated.loot.length,0);
+  assert.match((await api('join',{code:'ZZZZZZZZ'})).error,/não encontrada/);
+  const rawAction=async(id,x,z,kind='collect',subject=id)=>{
+   now+=4000;return api('sync',{token:c.token,revive:0,pose:{x,y:3,z},action:{seq:++seq,kind,id:subject}});
+  };
+  assert.equal((await rawAction(9,0,18)).ack.ok,false);
+  let winner=await rawAction(1,3,11);
+  assert.equal(winner.ack.ok,true);
+  now+=100;const duplicate=await api('sync',{token:c.token,revive:0,pose:{x:3,y:3,z:11},action:{seq:winner.ack.seq,kind:'collect',id:1}});
+  assert.deepEqual(duplicate.ack,winner.ack);assert.equal(duplicate.totals.alloy,1);
+  for(let i=2;i<DEPOTS.length;i++){
+   const [x,z]=DEPOTS[i];const v=await rawAction(i,x,z);
+   assert.equal(v.ack.ok,true,[i,v.ack]);
+   if(v.totals.fiber>=GOAL.fiber&&v.totals.alloy>=GOAL.alloy)break;
+  }
+  assert.equal((await rawAction(0,12,12,'deliver')).ack.ok,false);
+  const done=await rawAction(0,-4,10,'deliver');assert.equal(done.done,true);assert.equal(done.ack.ok,true);
+  assert.equal((await api('sync',{token:isolated.token,revive:0})).done,false);
+  // Actual timeout, with stale down packet, must revive only once.
+  now+=100;let down=await api('sync',{token:d.token,revive:0,down:true});
+  assert.equal(down.self.downed,true);now+=26000;
+  let rescued=await api('sync',{token:d.token,revive:0,down:true});
+  assert.equal(rescued.self.downed,false);assert.equal(rescued.self.revive,1);
+  assert.equal(rescued.self.recoveredBy,null);
+  await sync(A,B);
+  assert.equal(A.eval('coop.done'),true);
+  // Leaving returns the exact campaign object and original save bytes.
+  A.eval("save();assert.equal(storage['renascer.coral1'],existing);leaveCoop();assert.equal(state,solo);assert.equal(storage['renascer.coral1'],existing);assert.equal(mode,'home')");
+  B.eval("save();assert.equal(storage['renascer.coral1'],existing);leaveCoop();assert.equal(state,solo);assert.equal(storage['renascer.coral1'],existing);assert.equal(mode,'home')");
+  assert.equal(A.storage['renascer.coral1'],old);assert.equal(B.storage['renascer.coral1'],oldB);
+  await new Promise(r=>setTimeout(r,50));
+  assert.equal((await get(AToken)).status,401);
+  assert.equal((await get(BToken)).status,401);
+  console.log('Cooperação: HTTP real, dois jogos independentes, presença/avatares, concorrência, resgate, extração, isolamento e saves preservados');
+ }finally{await new Promise(resolve=>server.close(resolve))}
+})().catch(e=>{console.error(e);process.exitCode=1});

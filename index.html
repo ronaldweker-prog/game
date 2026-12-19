@@ -67,7 +67,7 @@ h2{margin:0 0 12px}
 </style></head><body>
 <canvas id="view"></canvas><div id="shade"></div>
 <div id="cover"><small>Crônicas do degelo</small><h1>RENASCER</h1><div id="sub">NOVO MUNDO</div>
-<button class="main" id="play">Iniciar história</button><button id="setup">Opções e controles</button></div>
+<button class="main" id="play">Iniciar história</button><button id="coopSetup">Expedição cooperativa</button><button id="setup">Opções e controles</button></div>
 <div id="hud" hidden>
 <div id="stats"></div><div id="goal"></div><div id="pointer"></div><div id="aim"></div>
 <div id="tools"><button hidden id="orbit" aria-label="Olhar em volta">◎</button><button id="camera" aria-label="Câmera">1ª</button><button id="bag" aria-label="Mochila e construção"><svg width="22" height="24" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="19" rx="5"/><path d="M8 5V2h8v3M6 22v-8h12v8M9 10h6"/></svg></button><button id="pause" aria-label="Pausar">Ⅱ</button></div>
@@ -2162,6 +2162,7 @@ const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 $('hud').classList.toggle('pc',!touch);
 $('play').textContent=saved?'Continuar':'Iniciar história';
 function save(){
+ if(coop)return;
  if(lia&&lia.zone===state.zone&&state.stage>=6){
   const {zone,z,yaw,waiting}=lia;
   state.escort={zone,z,yaw,waiting};
@@ -2376,6 +2377,7 @@ function coastMap(cx=0,cz=0,radius=worldRadius,step=4){
  coastTiles.set(key,coast);return coast;
 }
 function chart(){
+ if(coop)return coopPanel(true);
  if(state.zone!==0||habTransfer||roverMotion.transfer)return;
  const s=state,g=target(),radius=chartLocal?90:worldRadius;
  const cx=chartLocal?Math.round(s.x/20)*20:0,cz=chartLocal?Math.round(s.z/20)*20:0;
@@ -2644,6 +2646,7 @@ function nextStage(){
  save();scene(previous[5],previous[6],state.stage===9?choice:play);
 }
 function target(){
+ if(coop)return coopTarget();
  if(state.free)return portGoal();
  let [area,task,label,x,z]=story[state.stage];
  let id=-1;
@@ -2814,6 +2817,7 @@ function deckChest(x,z,cargo){
 }
 
 function interact(){
+ if(coop){if(mode==='game')coopInteract();return}
  if(mode!=='game'||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer)return;
  if(activeRover()||nearRover())return enterExitRover();
  if(activeAir()){if(airMotion.job)return abortAir();if(airDock(activeAir())||activeAir().grounded)return enterExitAir();return airPanel()}
@@ -4034,6 +4038,7 @@ function fieldShelter(b,layout){
 }
 
 function inventory(){
+ if(coop)return coopPanel();
  if(habTransfer||airMotion.transfer||roverMotion.transfer)return;
  if(activeRover())return roverPanel();
  if(activeAir())return airPanel();
@@ -4284,6 +4289,7 @@ function finale(){
  button('Nova partida',reset);
 }
 function reset(){
+ if(coop)return coopPanel();
  if(!confirm('Substituir o progresso local por uma nova partida?'))return;
  state=fresh();saved=false;makeWorld();start();
 }
@@ -4291,6 +4297,7 @@ function saveOptions(){
  try{localStorage.setItem('coral.options',JSON.stringify(settings))}catch{}
 }
 function options(fromHome=false){
+ if(coop)return coopPanel();
  if(!fromHome)save();
  panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear. No Talude, ↑ ou Espaço aciona o freio.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, M abre o mapa do arquipélago, V troca a câmera ao pilotar, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>A exploração é em primeira pessoa. Ao pilotar, toque em 1ª ou 3ª para mudar a vista. Na câmera externa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
  for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Balanço da câmera','bob',0,1,.05],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
@@ -4411,9 +4418,9 @@ window.onkeydown=e=>{
  if(e.code==='Tab'||e.code==='KeyI'){e.preventDefault();inventory()}
  if(e.code==='KeyM')chart();
  if(e.code==='KeyF')toggleLamp();
- if(e.code==='KeyR')changeCrew();
- if(e.code==='KeyB')$('orbit').click();
- if(e.code==='KeyV')$('camera').click();
+ if(e.code==='KeyR'&&!coop)changeCrew();
+ if(e.code==='KeyB'&&!coop)$('orbit').click();
+ if(e.code==='KeyV'&&!coop)$('camera').click();
  if(e.code==='Escape'||e.code==='KeyP')options();
 };
 window.onkeyup=e=>keys.delete(e.code);
@@ -4720,6 +4727,7 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
 }
 function update(dt){
  if(dt<=0)return;
+ if(coop&&(coop.localDown||Date.now()-coop.lastOK>3500)){state.clock+=dt;state.calendar+=dt;release();return}
  if(dt>.02){
   const steps=Math.ceil(dt/.02);
   for(let step=0;step<steps;step++)update(dt/steps);
@@ -4790,7 +4798,7 @@ function update(dt){
   motion.vx*=ratio;motion.vz*=ratio;motion.vertical*=ratio;
  }else motion.flowX=motion.flowZ=0;
  let x=state.x+(motion.vx+motion.flowX)*dt,z=state.z+(motion.vz+motion.flowZ)*dt;
- const allowed=[hypot(x,z)<worldRadius,abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
+ const allowed=[hypot(x,z)<(coop?35:worldRadius),abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
  if(activeHabitat())[x,z]=habPlayerSlide(x,z);
  else{[x,z]=resolveObstacles(x,z,true,dt);
  if(!raft&&state.zone===0&&state.sub)[x,z]=subPlayerSlide(x,z);
@@ -4863,10 +4871,11 @@ function update(dt){
    else{state.hp-=34;toast('Pule quando o pulso chegar');chime(83)}
   }
  }
- if(state.hp<=0){state.sailing=false;respawn();toast('Resgate do PAC • progresso preservado')}
+ if(state.hp<=0){if(coop){state.hp=0;coop.localDown=true;coop.action=null;coop.next=0;release();motion.vx=motion.vz=0;velocity=0;toast('PAC • Aguarde um companheiro ou o resgate automático')}else{state.sailing=false;respawn();toast('Resgate do PAC • progresso preservado')}}
  if(t-lastSave>6){save();lastSave=t}
 }
 function hud(){
+ if(coop)return coopHud();
  const g=target();
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
  if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
@@ -7073,6 +7082,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
   }
  }
  if(mode==='game'){
+  drawCoopAvatars(planes);
   const g=target();
   if(!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
   if(roverMotion.transfer)roverTransferHands(cam);
@@ -7251,6 +7261,7 @@ let refreshWorld=false,last=0,hudTime=0,nextAnimation=0,lastZone=-1,previousPose
 function frame(now){
  measure((now-last)/1000);
  const dt=min(.08,(now-last)/1000);last=now;
+ if(coop){coopPoll(now);coopInterpolate(dt)}
  if(mode==='panel'&&studio){updateStudio(dt);requestAnimationFrame(frame);return}
  if(mode==='panel'&&!refreshWorld){requestAnimationFrame(frame);return}
  refreshWorld=false;
@@ -9928,5 +9939,273 @@ function roverTransferHands(cam){
  for(let i=first+9;i<cursor;i+=10)vertices[i]+=16;
 }
 
+// Expedition sessions are deliberately isolated from the story save.
+// The optional local server is authoritative for the team inventory,
+// membership, rescues and completion. Movement uses the existing game.
+let coop=null,coopSolo=null,coopOpening=false;
+const coopGoalFiber=5,coopGoalAlloy=4,coopInterval=165;
+async function coopRequest(route,data){
+ const controller=typeof AbortController==='function'?new AbortController():null;
+ const timer=controller?setTimeout(()=>controller.abort(),4200):null;
+ try{
+  const response=await fetch('/coop/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),...(controller?{signal:controller.signal}:{})});
+  const result=await response.json();
+  if(!result||typeof result!=='object')throw Error('Resposta inválida');
+  return result;
+ }finally{if(timer!==null)clearTimeout(timer)}
+}
+const coopResumeKey='renascer.coop.session.v1';
+function coopResumeToken(){try{return sessionStorage.getItem(coopResumeKey)||''}catch{return ''}}
+function coopRemember(token){try{if(token)sessionStorage.setItem(coopResumeKey,token);else sessionStorage.removeItem(coopResumeKey)}catch{}}
+function coopMenu(){
+ if(coop)return coopPanel();
+ panel('Expedição cooperativa','<p>Reúna até quatro tripulantes para recuperar materiais na ilha e realizar resgates em equipe. A história e o inventário da campanha ficam separados.</p><label for="coopcode">Código da sala</label><input id="coopcode" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Ex.: AB3D7Q2M" style="display:block;width:100%;margin:8px 0 12px;padding:11px;color:#efffff;background:#0b3849;border:1px solid #6dadb0;border-radius:10px;font:600 18px monospace;letter-spacing:.12em;text-transform:uppercase;user-select:text;touch-action:manipulation"><p id="coopstatus" role="status">Crie uma sala ou entre pelo código. Os aparelhos devem acessar o mesmo servidor local.</p>');
+ const create=button('Criar sala',()=>coopConnect('create'),true);
+ const join=button('Entrar na sala',()=>coopConnect('join'));
+ if(coopResumeToken())button('Retomar expedição',()=>coopConnect('resume'));
+ const back=button('Voltar',()=>{if(!coopOpening)screen('home')});
+ create.disabled=join.disabled=back.disabled=coopOpening;
+}
+async function coopConnect(route){
+ if(coopOpening||coop)return false;
+ const code=String($('coopcode').value||'').trim().toUpperCase();
+ if(route==='join'&&!/^[A-Z2-9]{8}$/.test(code)){$('coopstatus').textContent='Digite o código de oito caracteres.';return false}
+ coopOpening=true;
+ $('coopstatus').textContent='Conectando…';
+ try{
+  const resume=route==='resume',token=resume?coopResumeToken():'';
+  if(resume&&!token)return false;
+  const data=await coopRequest(resume?'sync':route,resume?{token,revive:-1}:{code,look:state.look||basicLook});
+  if(data.error){if(data.expired)coopRemember('');$('coopstatus').textContent=data.error;return false}
+  if(resume){data.token=token;data.resume=true}
+  if(typeof data.token!=='string'||typeof data.code!=='string'||!data.self)throw Error('Resposta inválida');
+  launchCoop(data);coopRemember(data.token);return true;
+ }catch{
+  $('coopstatus').textContent='Servidor local indisponível. No PC, inicie node coop-server.cjs --lan e abra o endereço informado nos aparelhos.';
+  return false;
+ }finally{coopOpening=false}
+}
+function launchCoop(data){
+ // Keep the live object (including vehicles and calendar) untouched.
+ // No campaign data is sent to the room, only appearance and pose.
+ if(coop)return false;
+ coopSolo={state,saved};
+ const look={...basicLook,...(data.self.look||state.look)};
+ coop={token:data.token,code:data.code,id:data.id,slot:data.slot,next:0,pending:false,action:null,seq:data.self.lastSeq||0,peers:new Map(),revive:data.self.revive,localDown:!!data.self.downed,remaining:0,lastOK:Date.now(),status:'Conectado',totals:{fiber:0,alloy:0},done:false,rescues:0};
+ state=fresh();state.stage=3;state.look=look;state.loot=Array.from({length:resources.length-12},(_,i)=>i+12);
+ respawn();makeWorld();state.x=data.self.x;state.z=data.self.z;state.y=data.resume?data.self.y:supportAt(state.x,state.z)+1.68;
+ if(data.self.downed)state.hp=0;
+ state.yaw=data.self.yaw;state.pitch=data.self.pitch;
+ coopApply(data);beginAudio();play();
+ toast('PAC · Sala '+coop.code+' · Compartilhe o código');
+ return true;
+}
+function leaveCoop(notify=true){
+ const room=coop,solo=coopSolo;
+ if(!room||!solo)return;
+ coop=null;coopSolo=null;coopRemember('');
+ if(notify)coopRequest('leave',{token:room.token}).catch(()=>{});
+ state=solo.state;saved=solo.saved;
+ resetMotion();resetRoverMotion();resetAirMotion();resetSubMotion();habTransfer=null;centerView();velocity=0;swimming=false;
+ makeWorld();
+ $('play').textContent=saved?'Continuar':'Iniciar história';
+ screen('home');
+}
+function coopPose(){
+ return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:motion.crouch,pace:motion.pace,air:motion.air,phase:motion.phase,run:motion.run};
+}
+function coopApply(data){
+ const room=coop;if(!room||data.id!==room.id)return;
+ room.lastOK=Date.now();room.status=data.durable===false?'Armazenamento indisponível':'Conectado';
+ room.totals=data.totals;room.done=!!data.done;
+ state.loot=data.loot.concat(Array.from({length:resources.length-12},(_,i)=>i+12));
+ state.fiber=data.self.fiber;state.alloy=data.self.alloy;room.rescues=data.self.rescues;
+ state.calendar=data.calendar;
+ if(data.self.revive!==room.revive){
+  room.revive=data.self.revive;room.localDown=false;
+  state.x=data.self.x;state.z=data.self.z;
+  state.y=data.self.recoveredBy?max(supportAt(state.x,state.z)+1.68,data.self.y):supportAt(state.x,state.z)+1.68;
+  state.hp=55;state.oxygen=80;state.stamina=70;state.cold=min(state.cold,45);
+  swimming=state.y<.52;velocity=0;resetMotion();release();
+  toast(data.self.recoveredBy?'Tripulante resgatou você':'PAC · Resgate de emergência');
+ }
+ if(data.self.downed){room.localDown=true;room.action=null;}
+ room.remaining=data.self.remaining;
+ const ids=new Set();
+ for(const p of data.members){
+  ids.add(p.id);
+  let peer=room.peers.get(p.id);
+  if(!peer){peer={pose:{...p},target:p,mesh:null};room.peers.set(p.id,peer)}
+  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5)peer.pose={...p};
+  peer.target=p;
+ }
+ for(const id of room.peers.keys())if(!ids.has(id))room.peers.delete(id);
+ const ack=data.ack;
+ if(ack&&room.action&&ack.seq===room.action.seq){
+  room.action=null;
+  if(!ack.ok)toast(ack.reason||'Ação recusada');
+  else if(ack.kind==='collect'){
+   const [x,z,type]=resources[ack.id];
+   motion.meal=null;motion.pickup={type,origin:[x,supportAt(x,z)+.55,z]};motion.reach=.42;
+   chime(type?665:510,.22);toast(type?'Liga entregue à equipe':'Fibra entregue à equipe');
+  }else if(ack.kind==='rescue'){chime(686,.32);toast('Tripulante recuperado')}
+  else if(ack.kind==='deliver'){chime(880,.5);toast('Expedição concluída em equipe')}
+ }
+ const status=document.getElementById('coopstatus');
+ if(status&&mode==='panel')status.textContent=coopSummary();
+}
+function coopPoll(now){
+ const room=coop;if(!room||room.pending||now<room.next)return;
+ room.pending=true;room.next=now+coopInterval;
+ return coopRequest('sync',{token:room.token,pose:coopPose(),down:room.localDown,revive:room.revive,action:room.action}).then(data=>{
+  if(coop!==room)return;
+  if(data.expired){leaveCoop(false);coopMenu();$('coopstatus').textContent='Sessão expirada. Crie ou entre em outra sala.';return}
+  if(data.error)throw Error(data.error);
+  coopApply(data);
+ }).catch(()=>{
+  if(coop!==room)return;
+  room.status='Reconectando…';
+  if(mode==='panel'){const status=$('coopstatus');if(status)status.textContent=room.status}
+ }).finally(()=>{room.pending=false});
+}
+function coopInterpolate(dt){
+ if(!coop)return;
+ const blend=1-exp(-12*dt);
+ for(const p of coop.peers.values()){
+  const a=p.pose,b=p.target;
+  for(const k of ['x','y','z','pitch','dive','crouch','pace','air','run'])a[k]+=(b[k]-a[k])*blend;
+  for(const k of ['yaw','phase'])a[k]+=atan2(sin(b[k]-a[k]),cos(b[k]-a[k]))*blend;
+  a.downed=b.downed;a.look=b.look;
+ }
+}
+function coopSummary(){
+ const n=coop.totals;
+ return (coop.done?'Expedição concluída':('Fibras '+n.fiber+'/'+coopGoalFiber+' · Ligas '+n.alloy+'/'+coopGoalAlloy))+' · '+(coop.peers.size+1)+' na equipe · '+coop.status;
+}
+function coopReady(){return coop.totals.fiber>=coopGoalFiber&&coop.totals.alloy>=coopGoalAlloy}
+function coopRescue(){
+ if(!coop)return null;
+ let best=null,distance=3.2;
+ for(const p of coop.peers.values()){
+  if(!p.target.downed)continue;
+  const d=hypot(state.x-p.pose.x,state.y-p.pose.y,state.z-p.pose.z);
+  if(d<distance&&cameraLimit([state.x,state.y,state.z],[p.pose.x-state.x,p.pose.y-.65-state.y,p.pose.z-state.z])>.9){best=p;distance=d}
+ }
+ return best;
+}
+function coopInteraction(){
+ if(!coop||coop.localDown||coop.action||Date.now()-coop.lastOK>3500)return null;
+ const rescue=coopRescue();
+ if(rescue)return {kind:'rescue',id:rescue.target.id,label:'Resgatar'};
+ if(coop.done)return null;
+ if(coopReady()&&hypot(state.x+4,state.z-10)<3.3&&state.y>.4)return {kind:'deliver',label:'Concluir expedição'};
+ const id=nearbyMaterial();
+ if(id>=0&&id<12)return {kind:'collect',id,label:resources[id][2]?'Recolher liga':'Recolher fibra'};
+ return null;
+}
+function coopInteract(){
+ const action=coopInteraction();
+ if(!action){if(!coop.localDown&&!coop.action)toast('Aproxime-se do objetivo ou de um tripulante ferido');return}
+ coop.action={kind:action.kind,id:action.id,seq:++coop.seq};
+ coop.next=0;
+}
+function coopTarget(){
+ const n=coop.totals,ready=coopReady();
+ let x=-4,z=10,dist=Infinity,id=-1;
+ const heal=coopRescue();
+ if(heal){x=heal.pose.x;z=heal.pose.z}
+ else if(!ready&&!coop.done){
+  for(let i=0;i<12;i++){
+   const [a,b,type]=resources[i];
+   if(state.loot.includes(i)||(type?n.alloy>=coopGoalAlloy:n.fiber>=coopGoalFiber))continue;
+   const d=hypot(a-state.x,b-state.z);if(d<dist){dist=d;x=a;z=b;id=i}
+  }
+ }
+ const y=supportAt(x,z)+1.1;
+ return {area:'Expedição • sala '+coop.code,task:coop.done?'Equipe de volta em segurança':ready?'Volte ao ponto de extração':'Recolha materiais em equipe',label:heal?'Resgatar':ready?'Entregar materiais':'Recolher',x,z,y,id,dist:hypot(x-state.x,z-state.z),ready:coop.done||!!coopInteraction()};
+}
+function coopHud(){
+ const g=coopTarget(),action=coopInteraction(),room=coop;
+ $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
+ $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
+ $('camera').hidden=$('orbit').hidden=$('siteControls').hidden=true;
+ $('jump').hidden=$('dive').hidden=room.localDown;
+ $('dive').textContent=swimming?'↓':'⇣';$('dive').ariaLabel=swimming?'Mergulhar':'Agachar';$('jump').ariaLabel=swimming?'Subir':'Pular';
+ $('act').hidden=!action;$('act').textContent=(touch?'':'E   ')+(action?.label||'');
+ const a=atan2(g.x-state.x,state.z-g.z)-state.yaw,b=atan2(sin(a),cos(a));
+ $('pointer').style.left=clamp(50+b*52*innerHeight/innerWidth,10,90)+'%';
+ $('pointer').textContent=(abs(b)>.63?(b>0?'▶ ':'◀ '):'◇ ')+Math.ceil(g.dist)+' m';
+ $('pointer').hidden=room.localDown||room.done||!!action;
+ if(t>toastTimer)$('toast').hidden=true;
+}
+function coopPanel(map=false){
+ if(!coop)return coopMenu();
+ const room=coop;
+ let extra='';
+ if(map){
+  const dot=(x,z,color)=>'<circle cx="'+x+'" cy="'+z+'" r="1.2" fill="'+color+'" stroke="#072333" stroke-width=".3"/>';
+  const points=[...room.peers.values()].map(p=>dot(p.pose.x,p.pose.z,p.target.downed?'#ff8262':'#77d8fb')).join('');
+  extra='<svg viewBox="-36 -36 72 72" style="width:min(100%,40dvh);display:block;margin:auto;background:#10435b;border-radius:10px" aria-label="Mapa da equipe">'+coastMap(0,0,36,1.5).join('')+points+dot(-4,10,'#ffdb85')+dot(state.x,state.z,'#69ffc6')+'</svg><small>Verde: você · Azul: equipe · Vermelho: resgate · Amarelo: extração</small>';
+ }
+ panel('PAC • Equipe','<small>Sala '+room.code+' · Compartilhe este código</small><p id="coopstatus">'+coopSummary()+'</p>'+extra+'<p>Contribuição individual: '+state.fiber+' fibras, '+state.alloy+' ligas · '+room.rescues+' resgates.</p>');
+ for(const p of room.peers.values()){
+  const line=document.createElement('p');line.textContent='Tripulante '+(p.target.slot+1)+' · '+Math.ceil(hypot(state.x-p.pose.x,state.z-p.pose.z))+' m · '+(p.target.downed?'Solicitando resgate':'Ativo');$('panel').appendChild(line);
+ }
+ button(map?'Atualizar mapa':'Mapa da equipe',()=>coopPanel(true));
+ button('Lanterna '+(state.lamp?'ligada':'desligada'),()=>{toggleLamp();coopPanel(map)});
+ button('Continuar expedição',play,true);
+ button('Sair da sala',()=>leaveCoop());
+}
+// Remote figures reuse the actual game suit, custom head, joint and glove
+// geometry. The pose is interpolated; only the local player runs physics.
+function drawCoopAvatar(peer){
+ const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim],cy=cos(p.yaw),sy=sin(p.yaw);
+ const dive=p.dive,down=p.downed?1:0,crouch=max(p.crouch,down);
+ const root=p.y-1.68,swimLean=dive*(1.22-.35*p.pitch),bodyLean=swimLean+down*.60*(1-dive);
+ const walk=p.pace*(1-dive)*(1-down),swing=sin(p.phase);
+ let hip=.969-.39*crouch;
+ const legs=[];
+ for(const side of [-1,1]){
+  const v=side*swing*(.26+.16*p.run)*walk,u=side*.118;
+  const x=p.x+cy*u+sy*v,z=p.z+sy*u-cy*v;
+  const lift=max(0,side*cos(p.phase))*.14*walk;
+  const footY=dive>.3?.14+.11*side*sin(p.phase):max(-.26,supportAt(x,z)-root)+.103+lift+p.air*.14;
+  const {slope,roll,offset}=solePose(x,z,p.yaw,walk*.95*(1-dive),side,lift,dive>.2);
+  const ankle=[u,footY+offset-.103,v+dive*side*sin(p.phase)*.16];
+  hip=min(hip,ankle[1]+sqrt(max(0,.87**2-(ankle[0]-side*.098)**2-ankle[2]**2)));
+  legs.push({side,ankle,slope,roll});
+ }
+ for(const l of legs)drawLeg([l.side*.098,hip,0],l.ankle,l.slope,trim,dive,false,0,l.roll);
+ const upper=cursor,sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
+ if(peer.mesh?.key!==key||cursor+peer.mesh.data.length>vertices.length){
+  const head=suit(sealed,false,look)-upper;
+  if(!sealed)for(const sign of [-1,1])eyelids(sign,skinTones[look.skin],look,1);
+  peer.mesh={key,head,data:vertices.slice(upper,cursor)};
+ }else{vertices.set(peer.mesh.data,cursor);cursor+=peer.mesh.data.length}
+ tiltMesh(upper+peer.mesh.head,[0,1.56,0],clamp(p.pitch*.45,-.35,.4));
+ for(const side of [-1,1]){
+  const S=[side*.224,1.41,-side*swing*.06*walk];
+  const goal=[side*(.26+.23*dive),.92+.10*p.run+.31*dive+.15*down,.13-side*swing*.31*walk+.16*dive];
+  const {elbow,wrist}=solveArm(side,S,goal,dive);
+  drawArm(side,S,elbow,wrist,trim,0,.42,false,0);
+ }
+ for(let i=first;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
+  const torso=i>=upper,pose=torso?bodyLean:swimLean,ca=cos(pose),sa=sin(pose),pivot=torso?hip+.64*dive:.94+.64*dive;
+  const pos=j===i,x=vertices[j],y=vertices[j+1]-(pos?pivot:0)+(pos&&torso?hip-.969:0),z=vertices[j+2],v=y*sa+z*ca;
+  vertices[j]=cy*x+sy*v+(pos?p.x:0);vertices[j+1]=y*ca-z*sa+(pos?root+pivot:0);vertices[j+2]=sy*x-cy*v+(pos?p.z:0);
+ }
+ // An emissive locator is part of the rescue objective, not an invisible
+ // collision shape. It is culled together with the figure.
+ if(down)oval([p.x,max(supportAt(p.x,p.z)+1.25,p.y+.12),p.z],[.10,.16,.10],[1,.23,.08],4,8);
+}
+function drawCoopAvatars(planes){
+ if(!coop)return;
+ for(const peer of coop.peers.values()){
+  const p=peer.pose;
+  if(inView(planes,p.x,p.y-.65,p.z,1.7)&&hypot(p.x-state.x,p.z-state.z)<70)drawCoopAvatar(peer);
+ }
+}
+
+$('coopSetup').onclick=coopMenu;
 resize();precipitation();makeMarineDust();makeWorld();requestAnimationFrame(frame);
 </script></body></html>
