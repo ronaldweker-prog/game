@@ -119,7 +119,7 @@ void main(){
   gl_Position=vec4(pos.x*zoom/aspect,pos.y*zoom,pos.z*1.00032-.12002,pos.z);
   return;
  }
- if(M==10||M==35)P+=(right*norm.x+up*norm.y)*norm.z;
+ if(M==10||M==35||M==47)P+=(right*norm.x+up*norm.y)*norm.z;
  if(M==41){
   vec3 drift=vec3(time*.037,.05*sin(time*.43+pos.x),time*.026);
   vec3 span=vec3(13.,8.,13.);
@@ -178,6 +178,7 @@ in vec3 P,N,C;
 in vec2 clothUV;
 flat in int M,viewHand,clothType;
 uniform vec3 eye,sun,forward,foot,liaFoot;
+uniform vec3 waterRingA,waterRingB,waterRingC,waterRingStrength;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 climbPalmL,climbPalmR,climbPalmWeight;
 uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
@@ -518,6 +519,14 @@ void main(){
   color=vec4(mix(vec3(.19,.61,.72),vec3(.95,1.,1.),glint+.38*rim)*(.4+.6*light),opacity*C.x);
   return;
  }
+ if(M==47){
+  float r=length(N.xy);
+  if(wet||r>=1.||P.y<-.025||dist<.085)discard;
+  float rim=1.-smoothstep(.72,1.,r);
+  float glint=1.-smoothstep(.03,.36,length(N.xy-vec2(-.28,.34)));
+  color=vec4(mix(vec3(.37,.68,.76),vec3(.93,.98,1.),.28+.72*glint)*(.44+.56*light),C.x*rim*(.32+.68*glint));
+  return;
+ }
  if(M==35){
   float r=length(N.xy);
   if(r>=1.||dist<.08||wet)discard;
@@ -546,6 +555,21 @@ void main(){
  else if(M==2){
   float depth=max(0.,-C.x);
   vec2 slope=waterSlope(P.xz,dist,depth);
+  // Local expanding wave fronts, independent of the camera and ambient swell.
+  float wakeFoam=0.;
+  if(zone==0&&dist<24.&&dot(waterRingStrength,vec3(1.))>0.){
+   for(int i=0;i<3;i++){
+    float strength=waterRingStrength[i];if(strength<=0.)continue;
+    vec3 hit=i==0?waterRingA:i==1?waterRingB:waterRingC;
+    vec2 delta=P.xz-hit.xy;
+    float d=length(delta),age=hit.z;
+    float q=(d-(.09+age*1.4))/(.11+.06*age);
+    float fade=(1.-smoothstep(.5,1.6,age))*smoothstep(0.,.12,age);
+    float ring=exp(-q*q*1.9)*fade*strength;
+    slope+=delta/max(d,.03)*(.22*sin(q*3.1)*ring);
+    wakeFoam=max(wakeFoam,ring*.48);
+   }
+  }
   vec3 n=normalize(vec3(-slope.x,1.,-slope.y));
   float nv=clamp(abs(dot(n,v)),0.,1.);
   float fres=.02+.98*pow(1.-nv,5.);
@@ -574,7 +598,7 @@ void main(){
   float rim=(1.-smoothstep(.035,.33,abs(C.x+.045)))*smoothstep(.23,.62,broken);
   float whitecaps=storm*.39*smoothstep(.60,.93,length(slope)*1.44+broken*.64)*smoothstep(2.,6.,depth)*(1.-.75*unresolved);
   whitecaps*=smoothstep(.33,.72,noise(uv*.48+vec2(time*.036,0.)));
-  float foam=clamp(max(lace*.72,rim*.88)+whitecaps,0.,1.);
+  float foam=clamp(max(lace*.72,rim*.88)+whitecaps+wakeFoam,0.,1.);
   c=mix(c,vec3(.80,.91,.88)*(.35+.65*light),foam);
   alpha=clamp(.10+.76*(1.-exp(-depth*.48))+fres*.83+foam*.5,.10,.98);
   if(wet){
@@ -983,7 +1007,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -4966,7 +4990,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -5198,6 +5222,64 @@ function exhale(dt,storm){
   if(b.age>=1.55||b.y>-.04)m.bubbles.splice(i,1);
  }
 }
+// Short-lived local effects only: no changes to saved coordinates or economy.
+function waterContact(x,z,strength,splash=true){
+ const m=motion;
+ m.waterRings.push({x,z,age:0,strength:clamp(strength,0,1)});
+ if(m.waterRings.length>3)m.waterRings.shift();
+ m.waterCooldown=.22;
+ if(!splash)return;
+ const count=Math.ceil(7+strength*15);
+ for(let i=0;i<count;i++){
+  const angle=i*2.399963+state.calendar*.8,rad=.13+.22*(i%5)/4;
+  const speed=(.65+1.55*strength)*(.55+.45*(i%7)/6);
+  m.spray.push({x:x+cos(angle)*rad,y:.07,z:z+sin(angle)*rad,
+   vx:cos(angle)*speed,vz:sin(angle)*speed,vy:(1.1+3.4*strength)*(.52+.48*(i%6)/5),
+   age:0,size:.012+.016*(i%4)/3});
+ }
+ if(m.spray.length>28)m.spray.splice(0,m.spray.length-28);
+}
+function tickWaterEffects(dt){
+ const m=motion;
+ if(state.zone!==0){m.waterRings.length=m.spray.length=0;m.wakeDistance=0;return}
+ m.waterCooldown=max(0,m.waterCooldown-dt);
+ for(let i=m.waterRings.length-1;i>=0;i--){
+  const ring=m.waterRings[i];ring.age+=dt;
+  if(ring.age>=1.6)m.waterRings.splice(i,1);
+ }
+ for(let i=m.spray.length-1;i>=0;i--){
+  const p=m.spray[i];p.age+=dt;p.vy-=9.8*dt;
+  p.x+=p.vx*dt;p.z+=p.vz*dt;p.y+=p.vy*dt;
+  if(p.y<.025||p.age>1.2)m.spray.splice(i,1);
+ }
+}
+function waterMotion(oldX,oldY,oldZ,oldVelocity,dt,raft){
+ const m=motion;
+ if(state.zone!==0||raft||activeHabitat()||supportAt(state.x,state.z)>=.03){m.wakeDistance=0;return}
+ const speed=hypot(m.vx,m.vz);
+ if(oldY>1.72&&state.y<=1.72){
+  waterContact(state.x,state.z,clamp(max(0,-oldVelocity,-velocity)/10+speed*.08,.14,1));
+  m.wakeDistance=0;
+ }else if(swimming&&m.waterCooldown<=0&&((oldY<-.12&&state.y>=-.12)||(oldY>=-.12&&state.y<-.12))){
+  waterContact(state.x,state.z,.28,false);
+ }
+ if(swimming&&state.y>.05&&speed>.4){
+  m.wakeDistance+=hypot(state.x-oldX,state.z-oldZ);
+  if(m.wakeDistance>=.85&&m.waterCooldown<=0){
+   m.wakeDistance%=.85;waterContact(state.x,state.z,min(.48,.14+speed*.085),false);
+  }
+ }else m.wakeDistance=0;
+}
+function waterUniforms(){
+ const rings=state.zone===0&&mode==='game'?motion.waterRings:[];
+ const strengths=[0,0,0];
+ for(let i=0;i<3;i++){
+  const hit=rings[i];
+  gl.uniform3fv(loc['waterRing'+['A','B','C'][i]],hit?[hit.x,hit.z,hit.age]:[0,0,0]);
+  strengths[i]=hit?hit.strength:0;
+ }
+ gl.uniform3fv(loc.waterRingStrength,strengths);
+}
 function drawBreath(planes){
  if(mode!=='game')return;
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
@@ -5206,6 +5288,11 @@ function drawBreath(planes){
   const size=(.005+.009*(.5+.5*sin(b.x*25+b.z*12)))*(1+.28*b.age);
   const fade=clamp(min(b.age*13,(1.55-b.age)*3),0,1);
   for(const [u,v] of corners)point([b.x,b.y,b.z],[u,v,size],[fade,0,0],10);
+ }
+ for(const p of motion.spray){
+  if(!inView(planes,p.x,p.y,p.z,p.size))continue;
+  const fade=clamp(min(p.age*30,(1.2-p.age)*3),0,1);
+  for(const [u,v] of corners)point([p.x,p.y,p.z],[u,v,p.size],[fade,0,0],47);
  }
  // Small translucent vapor sprites only for visible, actively heated pots.
  if(state.zone===0)for(const {b,steam} of steamingCabins){
@@ -5445,7 +5532,7 @@ function update(dt){
   if(motion.transfer.elapsed>=.78)motion.transfer=null;
   return;
  }
- tickImpact(dt);
+ tickImpact(dt);tickWaterEffects(dt);
  const previousClock=state.clock;
  state.clock+=dt;
  if(state.zone===3&&state.stage===8)observeSignal(previousClock);
@@ -5497,7 +5584,7 @@ function update(dt){
  state.stamina=clamp(state.stamina+dt*(running?(state.vigorUntil>state.calendar?-4:-8):regen),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
  const raft=state.sailing&&nearRaft();
- const oldX=state.x,oldZ=state.z;
+ const oldX=state.x,oldZ=state.z,oldY=state.y,oldVelocity=velocity;
  if(raft)navigate(raft,strafe,ahead,weather,dt);
  else steer(strafe,ahead,intensity,running,dt);
  if(swimming&&!raft){
@@ -5560,6 +5647,7 @@ function update(dt){
    velocity=0;
   }
  }
+ waterMotion(oldX,oldY,oldZ,oldVelocity,dt,raft);
  motion.jumpHeld=!!key('Space');
  animateMotion(oldX,oldZ,ground,raft,dt);
  guideStep(dt);
@@ -8116,7 +8204,7 @@ function frame(now){
  }
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera(dt);
- lightShelter(cam.eye);lightHangar(cam.eye);
+ lightShelter(cam.eye);lightHangar(cam.eye);waterUniforms();
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
  gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
  gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&!roverMotion.transfer?[state.x,motion.climb?supportAt(state.x,state.z):state.y-1.68,state.z]:[0,-500,0]);
