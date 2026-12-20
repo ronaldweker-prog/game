@@ -1,0 +1,42 @@
+// Graphics profiles, image framebuffer lifecycle and rendering-only LOD.
+require('./jogo.cjs')(`
+state=fresh();state.stage=3;respawn();play();
+window.devicePixelRatio=2.6;innerWidth=840;innerHeight=390;
+assert.equal(renderProfile().id,'balanced');assert.equal(imageFilter(),true);
+assert.ok(selectGraphics('ultra'));assert.equal(renderTier,2);assert.equal(imageFilter(),true);
+assert.equal(canvas.width,1890);assert.equal(read('coral.options').profile,'ultra');
+const original=JSON.stringify(state);
+for(let i=0;i<500;i++)measure(.05);
+assert.equal(renderTier,1);assert.ok(renderRatio>=.88&&canvas.width>1600);
+assert.ok(selectGraphics('performance'));assert.equal(renderTier,0);assert.ok(canvas.width<=1280);assert.equal(imageFilter(),false);
+assert.equal(JSON.stringify(state),original);
+assert.equal(selectGraphics('__proto__'),false);
+const tile={x:0,z:0,batch:{id:1},low:{id:2}};
+assert.equal(outerDrawBatch(tile,[0,10,0]),tile.batch);
+assert.equal(outerDrawBatch(tile,[95,10,0]),tile.low);
+selectGraphics('ultra');
+assert.equal(outerDrawBatch(tile,[95,10,0]),tile.batch);
+settings.auto=false;const fixed=canvas.width;
+for(let i=0;i<25;i++)measure(.4);
+assert.ok(frameRate>0&&frameRate<5);assert.equal(canvas.width,fixed);assert.equal(renderTier,2);
+// Instrument the WebGL API in the VM to validate state transitions.
+const log=[],objects=[];
+let fbo=null,texture=null,postDraws=0,deleted=0,complete=true;
+const obj=()=>{const o={id:objects.length};objects.push(o);return o};
+gl.createFramebuffer=obj;gl.createRenderbuffer=obj;gl.createTexture=obj;gl.createShader=obj;gl.createProgram=obj;gl.createVertexArray=obj;
+gl.FRAMEBUFFER_COMPLETE=9;gl.checkFramebufferStatus=()=>complete?9:0;
+gl.bindFramebuffer=(_,v)=>{fbo=v;log.push(['fbo',v])};
+gl.bindTexture=(_,v)=>texture=v;gl.activeTexture=()=>{};
+gl.deleteFramebuffer=()=>deleted++;gl.deleteTexture=()=>deleted++;gl.deleteRenderbuffer=()=>deleted++;
+gl.useProgram=p=>log.push(['program',p]);gl.drawArrays=(_,a,n)=>{assert.equal(fbo,null);assert.equal(n,3);assert.equal(texture,imageTarget.texture);postDraws++};
+beginImagePass();assert.ok(imageActive&&imageTarget);assert.equal(fbo,imageTarget.fbo);
+const old=imageTarget;finishImagePass();assert.equal(postDraws,1);assert.equal(fbo,null);assert.equal(texture,null);
+assert.equal(log.at(-1)[1],program);beginImagePass();assert.equal(imageTarget,old);finishImagePass();
+innerWidth=800;resize();beginImagePass();assert.notEqual(imageTarget,old);assert.equal(deleted,3);finishImagePass();
+selectGraphics('performance');beginImagePass();assert.equal(imageActive,false);assert.equal(imageTarget,null);assert.equal(deleted,6);
+selectGraphics('balanced');complete=false;beginImagePass();assert.equal(imageActive,false);assert.equal(fbo,null);assert.equal(imageTarget,null);
+const count=objects.length;beginImagePass();assert.equal(objects.length,count);
+complete=true;selectGraphics('ultra');beginImagePass();assert.ok(imageActive);finishImagePass();
+settings.imageAA=false;beginImagePass();assert.equal(imageTarget,null);assert.equal(imageActive,false);
+`);
+console.log('Gráficos: presets, resolução, ecologia/estado, LOD, adaptação, FBO, fallback e restauração GL OK.');

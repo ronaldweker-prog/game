@@ -1077,6 +1077,113 @@ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
 gl.enable(gl.DEPTH_TEST);
 gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
 
+// Optional spatial anti-aliasing. The 3D scene is rendered once; the
+// final pass smooths high-contrast silhouettes, not the DOM or controls.
+// The texture is never read while attached to the active framebuffer.
+const imageVertex=`#version 300 es
+out vec2 uv;
+void main(){
+ vec2 q=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+ uv=q;gl_Position=vec4(q*2.-1.,0.,1.);
+}`;
+const imageFragment=`#version 300 es
+precision highp float;
+uniform sampler2D sceneColor;
+uniform vec2 pixel;
+uniform int imageQuality;
+in vec2 uv;
+out vec4 color;
+float lum(vec3 v){return dot(v,vec3(.299,.587,.114));}
+void main(){
+ vec3 m=texture(sceneColor,uv).rgb;
+ vec3 n=texture(sceneColor,uv+vec2(0.,pixel.y)).rgb;
+ vec3 s=texture(sceneColor,uv-vec2(0.,pixel.y)).rgb;
+ vec3 e=texture(sceneColor,uv+vec2(pixel.x,0.)).rgb;
+ vec3 w=texture(sceneColor,uv-vec2(pixel.x,0.)).rgb;
+ float lm=lum(m),ln=lum(n),ls=lum(s),le=lum(e),lw=lum(w);
+ float hi=max(lm,max(max(ln,ls),max(le,lw))),lo=min(lm,min(min(ln,ls),min(le,lw)));
+ float contrast=hi-lo;
+ vec3 c=m;
+ if(contrast>max(.035,hi*.105)){
+  // Local gradient tangent. Two subpixel samples along the edge.
+  vec2 direction=vec2(-(ln-ls),le-lw);
+  if(imageQuality==2){
+   float nw=lum(texture(sceneColor,uv+pixel*vec2(-1.,1.)).rgb);
+   float ne=lum(texture(sceneColor,uv+pixel*vec2(1.,1.)).rgb);
+   float sw=lum(texture(sceneColor,uv+pixel*vec2(-1.,-1.)).rgb);
+   float se=lum(texture(sceneColor,uv+pixel*vec2(1.,-1.)).rgb);
+   direction+=vec2(-(nw+ne-sw-se),ne+se-nw-sw)*.55;
+  }
+  vec2 delta=direction/max(.001,max(abs(direction.x),abs(direction.y)))*pixel;
+  vec3 a=.5*(texture(sceneColor,uv+delta*.52).rgb+texture(sceneColor,uv-delta*.52).rgb);
+  float localContrast=abs(lm-(ln+ls+le+lw)*.25)/max(.001,contrast);
+  c=mix(m,a,.32+.36*clamp(localContrast,0.,1.));
+ }else{
+  // Small bounded local-contrast recovery; no ringing at hard edges.
+  vec3 low=min(m,min(min(n,s),min(e,w))),high=max(m,max(max(n,s),max(e,w)));
+  c=clamp(m+(m-(n+s+e+w)*.25)*.18,low,high);
+ }
+ color=vec4(c,1.);
+}`;
+let imageTarget=null,imageProgram=null,imageLocations=null,imageVAO=null,imageFailure='',imageActive=false;
+function freeImageTarget(){
+ if(!imageTarget)return;
+ gl.deleteFramebuffer(imageTarget.fbo);gl.deleteTexture(imageTarget.texture);gl.deleteRenderbuffer(imageTarget.depth);imageTarget=null;
+}
+function ensureImageTarget(w,h){
+ if(imageTarget?.w===w&&imageTarget.h===h)return true;
+ if(imageTarget)freeImageTarget();
+ const key=w+'x'+h;if(imageFailure===key)return false;
+ const fbo=gl.createFramebuffer();
+ if(!fbo){imageFailure=key;return false}
+ const texture=gl.createTexture(),depth=gl.createRenderbuffer();
+ imageTarget={w,h,fbo,texture,depth};
+ try{
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  for(const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);
+  for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+  gl.bindRenderbuffer(gl.RENDERBUFFER,depth);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,w,h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Framebuffer incompleto');
+  if(!imageProgram){
+   const v=compile(gl.VERTEX_SHADER,imageVertex),f=compile(gl.FRAGMENT_SHADER,imageFragment);
+   const pr=gl.createProgram();
+   gl.attachShader(pr,v);gl.attachShader(pr,f);gl.linkProgram(pr);
+   gl.deleteShader(v);gl.deleteShader(f);
+   if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){gl.deleteProgram(pr);throw Error('Filtro incompatível')}
+   imageProgram=pr;imageVAO=gl.createVertexArray();
+   imageLocations=Object.fromEntries(['sceneColor','pixel','imageQuality'].map(name=>[name,gl.getUniformLocation(pr,name)]));
+  }
+  return true;
+ }catch{
+  imageFailure=key;freeImageTarget();return false;
+ }finally{
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+  gl.bindTexture(gl.TEXTURE_2D,null);gl.activeTexture(gl.TEXTURE0);
+ }
+}
+function beginImagePass(){
+ const wanted=imageFilter();
+ imageActive=wanted&&ensureImageTarget(canvas.width,canvas.height);
+ if(!wanted)freeImageTarget();
+ gl.bindFramebuffer(gl.FRAMEBUFFER,imageActive?imageTarget.fbo:null);
+}
+function finishImagePass(){
+ if(!imageActive)return;
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
+ gl.useProgram(imageProgram);gl.bindVertexArray(imageVAO);
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,imageTarget.texture);
+ gl.uniform1i(imageLocations.sceneColor,2);gl.uniform2f(imageLocations.pixel,1/imageTarget.w,1/imageTarget.h);
+ gl.uniform1i(imageLocations.imageQuality,renderProfile().id==='ultra'?2:1);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.bindTexture(gl.TEXTURE_2D,null);gl.activeTexture(gl.TEXTURE0);
+ gl.bindVertexArray(null);gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
+}
+
 // Geometry batches: opaque scenery, actors, translucent sea.
 let vertices=new Float32Array(1500000),cursor=0;
 function point(p,n,c,m){
@@ -1264,7 +1371,7 @@ function behindPanel(view,x,y,z,rx,ry,rz){
 function viewingVolume(cam){
  const {eye,forward,right,up}=cam;
  const v=1/viewZoom(),h=v*canvas.width/canvas.height;
- const planes=[];
+ const planes=[];planes.eye=eye;
  // Require the whole near plane to clear the ground. For extreme
  // aspect ratios or cameras clipping the floor, keep the normal draw.
  if(state.zone===0&&relief.length===6&&h<3&&abs(eye[0])<107&&abs(eye[2])<107){
@@ -1304,22 +1411,26 @@ function inView(planes,x,y,z,radius,rx=0,ry=0,rz=0){
  return !behindRidge(planes,x,y,z,rx+radius,ry+radius,rz+radius)&&
   !(planes.panel&&behindPanel(planes.panel,x,y,z,rx+radius,ry+radius,rz+radius));
 }
-function draw(batch,planes){
+let sceneDraws=0,sceneVertices=0;
+function submit(first,count){
+ sceneDraws++;sceneVertices+=count;gl.drawArrays(gl.TRIANGLES,first,count);
+}
+function draw(batch,planes,range=Infinity){
  if(!batch.count)return;
  bindBatch(batch);
- if(!batch.patches){gl.drawArrays(gl.TRIANGLES,0,batch.count);return}
+ if(!batch.patches){submit(0,batch.count);return}
  // Neighbouring visible patches are contiguous in the same GPU buffer.
  // Submit a run in one draw, preserving the original triangle order.
  let first=0,count=0;
  for(const p of batch.patches){
-  if(p.sky||inView(planes,p.x,p.y,p.z,p.pad,p.rx,p.ry,p.rz)){
+  if(p.sky||((!planes.eye||range===Infinity||hypot(max(0,abs(p.x-planes.eye[0])-p.rx),max(0,abs(p.z-planes.eye[2])-p.rz))<=range)&&inView(planes,p.x,p.y,p.z,p.pad,p.rx,p.ry,p.rz))){
    if(!count)first=p.first;
    count+=p.count;
   }else if(count){
-   gl.drawArrays(gl.TRIANGLES,first,count);count=0;
+   submit(first,count);count=0;
   }
  }
- if(count)gl.drawArrays(gl.TRIANGLES,first,count);
+ if(count)submit(first,count);
 }
 const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.53,.11],wood=[.42,.24,.11],basalt=[.34,.36,.34];
 function rod(a,b,r,s,color,mat=0,res=8,caps=true){
@@ -1598,9 +1709,9 @@ function drawPalms(cam,planes){
   for(const p of palmRanges){
    if(p.detail===!!i&&inView(planes,p.x,p.y,p.z,.48,p.rx,p.ry,p.rz)){
     if(!count)first=p[key+'First'];count+=p[key+'Count'];
-   }else if(count){gl.drawArrays(gl.TRIANGLES,first,count);count=0}
+   }else if(count){submit(first,count);count=0}
   }
-  if(count)gl.drawArrays(gl.TRIANGLES,first,count);
+  if(count)submit(first,count);
  }
 }
 // The original seven islands and their coordinates are unchanged.
@@ -1864,10 +1975,17 @@ function streamOuter(force=false){
   if(!force)break;
  }
 }
+function outerDrawBatch(tile,eye){
+ // Use the crack-free low mesh beyond close inspection, even if the
+ // collision-resolution tile is already cached. No simulation changes.
+ const limit=renderTier===0?32:renderTier===1?60:Infinity;
+ const d=eye?hypot(max(0,abs(eye[0]-tile.x)-27),max(0,abs(eye[2]-tile.z)-27)):0;
+ return tile.low&&d>limit?tile.low:tile.batch||tile.low;
+}
 function drawOuter(planes){
  if(state.zone!==0)return;
  for(const tile of outerTiles){
-  const batch=tile.batch||tile.low;
+  const batch=outerDrawBatch(tile,planes.eye);
   if(batch&&inView(planes,tile.x,tile.land?14:-9,tile.z,.1,27,tile.land?28:5,27))draw(batch,planes);
  }
 }
@@ -2293,9 +2411,9 @@ function drawForest(cam,planes){
   if(visible&&tree.high)high.push(tree.high);
   if(visible&&!tree.high){
    if(!count)first=tree.first;count+=tree.count;
-  }else if(count){gl.drawArrays(gl.TRIANGLES,first,count);count=0}
+  }else if(count){submit(first,count);count=0}
  }
- if(count)gl.drawArrays(gl.TRIANGLES,first,count);
+ if(count)submit(first,count);
  for(const b of high)draw(b,planes);
 }
 function outerBasalt(x,z,size,a,red=false){
@@ -2706,12 +2824,19 @@ const fresh=()=>({calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:
 function read(key,fallback){
  try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}
 }
-const defaultControls={bob:.65,size:56,sensitivity:1,quality:1,sound:true,distance:2.85,cameraHeight:.68};
+const defaultControls={profile:"balanced",bob:.65,size:56,sensitivity:1,quality:1,sound:true,distance:2.85,cameraHeight:.68};
 let state=read('renascer.coral1',fresh()),settings={...defaultControls,...read('coral.options',{})};
 let saved=!!read('renascer.coral1',null),mode='home',t=0,filmTime=0,shot,afterFilm,toastTimer=0,warning=false;
 let velocity=0,swimming=false,selected=null,lastSave=0;
 const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 if(touch&&settings.quality===.87)settings.quality=1;
+const renderProfiles={
+ performance:{id:'performance',name:'Desempenho',tier:0,floor:0,mobile:1280,pc:1600,density:1.5,minRatio:.80,low:40,high:55,aa:false,desc:'Menos detalhes distantes e efeitos; prioriza resposta e FPS.'},
+ balanced:{id:'balanced',name:'Equilibrado',tier:touch?1:2,floor:0,mobile:1440,pc:1920,density:1.65,minRatio:.76,low:28,high:42,aa:true,desc:'Nitidez, suavização e detalhes ajustáveis conforme o desempenho.'},
+ ultra:{id:'ultra',name:'Ultra',tier:2,floor:1,mobile:1920,pc:2560,density:2.25,minRatio:.88,low:28,high:45,aa:true,desc:'Materiais e modelos mais detalhados, maior resolução e suavização de bordas. Pode reduzir os FPS.'}
+};
+function renderProfile(){return Object.hasOwn(renderProfiles,settings.profile)?renderProfiles[settings.profile]:renderProfiles.balanced}
+function imageFilter(){return typeof settings.imageAA==='boolean'?settings.imageAA:renderProfile().aa}
 if(touch&&settings.showFPS===undefined)settings.showFPS=true;
 $('hud').classList.toggle('pc',!touch);
 $('play').textContent=saved?'Continuar':'Iniciar história';
@@ -4947,6 +5072,40 @@ function reset(){
  if(!confirm('Substituir o progresso local por uma nova partida?'))return;
  state=fresh();saved=false;makeWorld();start();
 }
+function resetGraphics(){
+ renderRatio=1;renderTier=renderProfile().tier;stableWindows=sampleFrames=sampleSeconds=0;
+ imageFailure='';resize();refreshWorld=true;
+}
+function selectGraphics(id){
+ if(!Object.hasOwn(renderProfiles,id))return false;
+ settings.profile=id;settings.quality=1;delete settings.imageAA;resetGraphics();saveOptions();return true;
+}
+function graphicsMenu(back){
+ const profile=renderProfile();
+ panel('Gráficos e desempenho','<p>Escolha o perfil para este aparelho. A interface e os controles mantêm sua resolução. O mundo, suas colisões e os saves não mudam.</p><p><strong>'+profile.name+'</strong> · '+profile.desc+'</p>');
+ for(const p of Object.values(renderProfiles)){
+  const b=button(p.name+(p.id===profile.id?' · ativo':''),()=>{selectGraphics(p.id);graphicsMenu(back)},p.id===profile.id);
+  b.setAttribute?.('aria-pressed',String(p.id===profile.id));
+ }
+ button('Ajuste automático '+(settings.auto===false?'desligado':'ligado'),()=>{
+  settings.auto=settings.auto===false;resetGraphics();saveOptions();graphicsMenu(back);
+ });
+ button('Suavização de bordas '+(imageFilter()?'ligada':'desligada'),()=>{
+  settings.imageAA=!imageFilter();resetGraphics();saveOptions();graphicsMenu(back);
+ });
+ const line=document.createElement('p');
+ line.innerHTML='Escala manual <input type="range" min=".65" max="1.3" step=".05" value="'+settings.quality+'"> <output>'+settings.quality+'</output>';
+ const input=line.querySelector?.('input');
+ if(input)input.oninput=e=>{settings.quality=+e.target.value;line.lastChild.textContent=e.target.value;resetGraphics();saveOptions()};
+ $('panel').appendChild(line);
+ button(settings.showFPS?'Ocultar desempenho':'Mostrar desempenho',()=>{
+  settings.showFPS=!settings.showFPS;saveOptions();graphicsMenu(back);
+ });
+ const info=document.createElement('p');
+ info.textContent='Último quadro: '+sceneDraws.toLocaleString('pt-BR')+' chamadas 3D · '+Math.round(sceneVertices/3).toLocaleString('pt-BR')+' triângulos · '+canvas.width+' × '+canvas.height+' px';
+ $('panel').appendChild(info);
+ button('Voltar',back,true);
+}
 function saveOptions(){
  try{localStorage.setItem('coral.options',JSON.stringify(settings))}catch{}
 }
@@ -4954,24 +5113,19 @@ function options(fromHome=false){
  if(coop)return coopPanel();
  if(!fromHome)save();
  panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear. No Talude, ↑ ou Espaço aciona o freio.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, M abre o mapa do arquipélago, V troca a câmera ao pilotar, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>A exploração é em primeira pessoa. Ao pilotar, toque em 1ª ou 3ª para mudar a vista. Na câmera externa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
- for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Balanço da câmera','bob',0,1,.05],['Botões','size',48,74,2],['Resolução','quality',.5,1.3,.05],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
+ button('Gráficos e desempenho · '+renderProfile().name,()=>graphicsMenu(()=>options(fromHome)),true);
+ for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Balanço da câmera','bob',0,1,.05],['Botões','size',48,74,2],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
   const line=document.createElement('p');line.innerHTML=name+' <input type="range" min="'+low+'" max="'+high+'" step="'+step+'" value="'+settings[key]+'"> <output>'+settings[key]+'</output>';
   line.querySelector('input').oninput=e=>{settings[key]=+e.target.value;line.lastChild.textContent=e.target.value;resize()};
   $('panel').appendChild(line);
  }
- button(settings.auto===false?'Resolução fixa':'Resolução adaptativa',()=>{
-  settings.auto=settings.auto===false;renderRatio=1;renderTier=touch?1:2;resize();options(fromHome);
- });
- button(settings.showFPS?'Ocultar desempenho':'Mostrar desempenho',()=>{
-  settings.showFPS=!settings.showFPS;options(fromHome);
- });
  button('Som '+(settings.sound?'ligado':'desligado'),()=>{settings.sound=!settings.sound;beginAudio();options(fromHome)});
  if(touch)button(settings.lefty?'Movimento à direita':'Movimento à esquerda',()=>{
   settings.lefty=!settings.lefty;resize();options(fromHome);
  });
  button('Tela cheia',()=>document.documentElement.requestFullscreen?.().catch(()=>{}));
  button('Restaurar ajustes',()=>{
-  renderRatio=1;renderTier=touch?1:2;settings={...defaultControls,showFPS:touch};beginAudio();resize();options(fromHome);
+  settings={...defaultControls,showFPS:touch};beginAudio();resetGraphics();saveOptions();options(fromHome);
  });
  if(saved)button('Recomeçar',reset);
  button('Voltar',()=>{
@@ -5920,7 +6074,7 @@ function hud(){
  if(impactRecovery()>.32)$('stats').insertAdjacentHTML('beforeend','<small>Recuperando equilíbrio</small>');
  if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
  if(state.hydratedUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>');
- if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+['Eco','Equilibrado','Detalhado'][renderTier]+'</small>');
+ if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>');
  $('camera').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!!motion.transfer;
  $('orbit').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
@@ -8408,9 +8562,9 @@ function camera(dt=0){
  return {eye,forward,right,up:cross(right,forward)};
 }
 // Measure wall time, independent of the physics timestep. Ignore loading and focus changes.
-let frameRate=0,renderRatio=1,renderTier=touch?1:2,sampleSeconds=0,sampleFrames=0,stableWindows=0;
+let frameRate=0,renderRatio=1,renderTier=renderProfile().tier,sampleSeconds=0,sampleFrames=0,stableWindows=0;
 function measure(seconds){
- if(mode!=='game'||seconds>.25||seconds<=0){
+ if(mode!=='game'||document.hidden||seconds>1||seconds<=0){
   sampleSeconds=0;sampleFrames=0;stableWindows=0;return;
  }
  sampleFrames++;sampleSeconds+=seconds;
@@ -8418,19 +8572,20 @@ function measure(seconds){
  frameRate=Math.round(sampleFrames/sampleSeconds);
  sampleSeconds=0;sampleFrames=0;
  if(settings.auto===false)return;
- const before=renderRatio,oldTier=renderTier;
- if(frameRate<28){
-  if(renderTier>0)renderTier--;else renderRatio=max(.76,renderRatio-.07);
+ const before=renderRatio,oldTier=renderTier,profile=renderProfile();
+ if(frameRate<profile.low){
+  if(renderTier>profile.floor)renderTier--;else renderRatio=max(profile.minRatio,renderRatio-.07);
   stableWindows=0;
- }else if(frameRate>=42){
-  if(++stableWindows>=3){if(renderRatio<.99)renderRatio=min(1,renderRatio+.06);else renderTier=min(touch?1:2,renderTier+1);stableWindows=0}
+ }else if(frameRate>=profile.high){
+  if(++stableWindows>=3){if(renderRatio<.99)renderRatio=min(1,renderRatio+.06);else renderTier=min(profile.tier,renderTier+1);stableWindows=0}
  }else stableWindows=0;
  if(before!==renderRatio||oldTier!==renderTier)resize();
 }
 function resize(){
  if(studio)studio.dirty=true;
- const density=touch?min(1.65,Number(window.devicePixelRatio)||1):1;
- const cap=touch?(renderTier===0?1152:1440):1920;
+ const profile=renderProfile();
+ const density=touch?min(profile.density,Number(window.devicePixelRatio)||1):min(profile.id==='ultra'?1.65:1.25,Number(window.devicePixelRatio)||1);
+ const cap=touch?(profile.id==='balanced'&&renderTier===0?1152:profile.mobile):profile.pc;
  const scale=min(max(.5,settings.quality*renderRatio*density),cap/max(1,innerWidth,innerHeight));
  const w=max(1,floor(innerWidth*scale)),h=max(1,floor(innerHeight*scale));
  if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
@@ -8451,14 +8606,14 @@ function frame(now){
  t+=dt;
  if(mode==='game'){
   update(dt);
-  if(t>hudTime){hud();hudTime=t+.09}
+  if(t>hudTime){hud();hudTime=t+(renderTier===0?.15:.09)}
  }
  if(mode==='film'){
   filmTime+=dt;
   if(state.stage===6)rescueCaption();
   if(filmTime>9)skip();
  }
- gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ sceneDraws=sceneVertices=0;beginImagePass();gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera(dt);
  lightShelter(cam.eye);lightHangar(cam.eye);waterUniforms();
  gl.uniform3fv(loc.suitMoisture,mode==='game'?[moistureValue(state.suitWet),moistureValue(state.bootWet),state.y-1.68]:[0,0,0]);
@@ -8530,7 +8685,8 @@ function frame(now){
  drawMarine(cam,planes);
  if(deposits.count)draw(deposits,planes);
  if(frontierDeposits.count)draw(frontierDeposits,planes);
- if(grass.count)draw(grass,planes);if(outerGrass.count)draw(outerGrass,planes);
+ const grassDistance=renderTier===0?34:renderTier===1?62:Infinity;
+ if(grass.count)draw(grass,planes,grassDistance);if(outerGrass.count)draw(outerGrass,planes,grassDistance);
  if(shelters.count)draw(shelters,planes);
  if(lia?.distant)draw(liaBatch);
  draw(moving);
@@ -8543,7 +8699,7 @@ function frame(now){
  if(precipitationLevel(storm,state.zone)>0&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
  }
- requestAnimationFrame(frame);
+ finishImagePass();requestAnimationFrame(frame);
 }
 // A small two-module pressure vessel, independent of the surface fleet.
 // All permanent properties belong to the save. Velocity and camera offsets do not.
@@ -11561,7 +11717,7 @@ function coopTarget(){
 function coopHud(){
  const g=coopTarget(),action=coopInteraction(),room=coop;
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
- if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+['Eco','Equilibrado','Detalhado'][renderTier]+'</small>');
+ if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>');
  $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes · '+room.credits+' fichas</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
  $('camera').hidden=$('orbit').hidden=$('siteControls').hidden=true;
  $('jump').hidden=$('dive').hidden=room.localDown;
@@ -11588,6 +11744,7 @@ function coopPanel(map=false){
  }
  button(map?'Atualizar mapa':'Mapa da equipe',()=>coopPanel(true));
  button('Terminal de suprimentos',coopSupplyPanel);
+ button('Gráficos e desempenho · '+renderProfile().name,()=>graphicsMenu(()=>coopPanel(map)));
  button('Lanterna '+(state.lamp?'ligada':'desligada'),()=>{toggleLamp();coopPanel(map)});
  button('Continuar expedição',play,true);
  button('Sair da sala',()=>leaveCoop());
