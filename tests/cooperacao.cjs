@@ -119,10 +119,10 @@ function game(origin,session={}){
   await sync(A,B);
   assert.equal(A.eval('coop.done'),true);
   // Leaving returns the exact campaign object and original save bytes.
-  A.eval("save();assert.equal(storage['renascer.coral1'],existing);leaveCoop();assert.equal(state,solo);assert.equal(storage['renascer.coral1'],existing);assert.equal(mode,'home')");
-  B.eval("save();assert.equal(storage['renascer.coral1'],existing);leaveCoop();assert.equal(state,solo);assert.equal(storage['renascer.coral1'],existing);assert.equal(mode,'home')");
+  const leaveA=A.eval("save();assert.equal(storage['renascer.coral1'],existing);const leaving=leaveCoop();assert.equal(state,solo);assert.equal(storage['renascer.coral1'],existing);assert.equal(mode,'home');leaving");
+  const leaveB=B.eval("save();assert.equal(storage['renascer.coral1'],existing);const leaving=leaveCoop();assert.equal(state,solo);assert.equal(storage['renascer.coral1'],existing);assert.equal(mode,'home');leaving");
   assert.equal(A.storage['renascer.coral1'],old);assert.equal(B.storage['renascer.coral1'],oldB);
-  await new Promise(r=>setTimeout(r,50));
+  const leaves=await Promise.all([leaveA,leaveB]);assert.ok(leaves.every(x=>x?.left));
   assert.equal((await get(AToken)).status,401);
   assert.equal((await get(BToken)).status,401);
   console.log('Cooperação: HTTP real, dois jogos independentes, presença/avatares, concorrência, resgate, extração, isolamento e saves preservados');

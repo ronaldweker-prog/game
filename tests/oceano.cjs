@@ -3,7 +3,7 @@ require('./jogo.cjs')(`
 state=fresh();state.stage=4;state.calendar=240;respawn();play();
 assert.equal(marineSites.length,6);
 assert.equal(marinePatches.length,12);
-assert.equal(resources.length,42);
+assert.equal(resources.length,78);
 assert.ok(floorAt(trench.x,trench.z)<-23&&floorAt(trench.x,trench.z)>-27);
 assert.ok(frontierTiles.some(tile=>tile.deep));
 assert.ok(marineScenery.every(b=>b.count>0));

@@ -236,25 +236,26 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
  float strata=P.y*8.7+dot(P.xz,vec2(.91,.38))+broad*3.+chips*.86;
  float seam=smoothstep(.68,.99,sin(strata)+grit*.23)*nearby*stone;
  if(zone==0){
-  // Weathered basalt gives way to moss and wind-combed beach sand.
+  // The distant biomes use their own geology and palette.
+  float frontier=smoothstep(245.,255.,length(P.xz));
   if(!boulder){
    float exposed=stone*smoothstep(.12,1.7,P.y);
-   base=mix(base,vec3(.255,.267,.258)+vec3(.11,.075,.047)*broad,exposed*.84);
+   base=mix(base,vec3(.255,.267,.258)+vec3(.11,.075,.047)*broad,exposed*.84*(1.-.72*frontier));
    float cloud=noise(P.xz*.14+time*.012);
    base*=1.-.22*smoothstep(.8,2.2,P.y)*(1.-cloud);
   }
-  float sand=(1.-stone)*(1.-smoothstep(.67,1.56,P.y));
+  float sand=(1.-stone)*max(1.-smoothstep(.67,1.56,P.y),frontier*smoothstep(.10,.29,base.r-base.g));
   float ripple=sin(dot(P.xz,vec2(9.,39.))+broad*12.+chips*2.);
   variation=mix(variation,.11*broad+.12*chips+.15*grit+.27*detail+nearby*ripple*.058,sand);
   if(!boulder){
    float soil=smoothstep(1.4,2.12,P.y)*(1.-stone);
    float moss=smoothstep(-.24,.29,broad+.68*chips+.44*grit);
    vec3 turf=mix(vec3(.303,.313,.145),vec3(.214,.413,.127),moss);
-   base=mix(base,turf,.82*soil);
+   base=mix(base,turf,.82*soil*(1.-frontier));
    variation=mix(variation,.18*broad+.12*chips+.31*grit+.32*detail,soil);
    float path=1.-smoothstep(.43,1.64,abs(P.x+.41*sin(P.z*.68))+.35*broad+.28*chips);
    path*=smoothstep(3.,9.,P.z)*(1.-smoothstep(17.,20.,P.z));
-   base=mix(base,vec3(.51,.385,.227),path*soil*.85);
+   base=mix(base,vec3(.51,.385,.227),path*soil*.85*(1.-frontier));
   }
   float wetLine=.24+.105*storm+.075*broad+.04*chips;
   float damp=1.-smoothstep(wetLine-.12,wetLine+.18,P.y);
@@ -960,8 +961,8 @@ function upload(batch){
 // Group nearby triangles and skip patches outside the viewing frustum.
 function spatialUpload(batch=scenery){
  const tiles=new Map();
- const cell=batch===ocean||batch===frontierSea?30:batch===grass?5:batch===deposits||batch===frontierDeposits?3:batch===shelters?6:12;
- const pad=batch===ocean||batch===frontierSea?.48:marineScenery.includes(batch)?.72:.32;
+ const cell=batch===ocean||batch===frontierSea||batch===outerSea?30:batch===grass||batch===outerGrass?5:batch===deposits||batch===frontierDeposits?3:batch===shelters?6:12;
+ const pad=batch===ocean||batch===frontierSea||batch===outerSea?.48:marineScenery.includes(batch)?.72:.32;
  for(let offset=0;offset<cursor;offset+=30){
   const key=batch===scenery&&offset===0?'sky':
    floor(vertices[offset]/cell)*1024+floor(vertices[offset+2]/cell);
@@ -1434,7 +1435,7 @@ function drawPalms(cam,planes){
  }
 }
 // The original seven islands and their coordinates are unchanged.
-const worldRadius=240,frontierStep=54;
+const worldRadius=540,frontierStep=54,innerExtent=270,outerExtent=594;
 // Secondary locations on the expanded coast, independent of the campaign
 // reef and the confirmed names of historical creatures.
 const marineSites=[
@@ -1457,8 +1458,66 @@ const frontierIslands=[
  {name:'Arco do Silêncio',x:151,z:-146,r:20,h:12},
  {name:'Baía das Cinzas',x:-130,z:145,r:21,h:14}
 ].map((o,i)=>({...o,campX:o.x-cos(.43+i*1.29)*o.r*.34,campZ:o.z-sin(.43+i*1.29)*o.r*.34}));
+// The old twelve islands and their resource IDs remain at the same indices.
+const outerIslands=[
+ {id:'rubro',name:'Caldeira Rubra',biome:'basalto',x:329,z:18,r:42,h:29,angle:2.1,temp:31,food:36,note:'Estratos de lava solidificada, escória avermelhada e vestígios de calor geotérmico.'},
+ {id:'orvalho',name:'Bosque do Orvalho',biome:'mata',x:-335,z:-87,r:45,h:24,angle:.7,temp:20,food:91,note:'Bosque úmido, árvores de copas em camadas e solos ricos em matéria orgânica.'},
+ {id:'espelho',name:'Atol do Espelho',biome:'atol',x:64,z:365,r:49,h:8,angle:2.4,temp:28,food:62,note:'Anel de areia clara, lagoa marítima e passagem aberta para o oceano.'},
+ {id:'ambar',name:'Dunas de Âmbar',biome:'dunas',x:-310,z:302,r:44,h:17,angle:-.7,temp:34,food:27,note:'Cristas arenosas, barrancos de arenito e vegetação resistente à aridez.'},
+ {id:'nevoa',name:'Montes da Névoa',biome:'serra',x:37,z:-384,r:56,h:37,angle:1.8,temp:13,food:48,note:'Vales escavados, cristas rochosas e gelo nos pontos mais elevados.'},
+ {id:'mangues',name:'Ilha dos Mangues',biome:'mangue',x:359,z:-268,r:37,h:9,angle:2.7,temp:27,food:88,note:'Costa recortada, lama de maré, canais rasos e árvores com raízes aéreas.'}
+].map(o=>({...o,campX:o.x+cos(o.angle)*o.r*.65,campZ:o.z+sin(o.angle)*o.r*.65,campY:o.h*(o.biome==='atol'?.47:o.biome==='mangue'?.36:.32)}));
 const islands=[[0,0,21,4.2],[37,-28,14,5],[-45,-33,23,16],[58,32,18,11],[-55,32,26,18],[6,-86,28,24],[82,-77,32,19],
- ...frontierIslands.map(({x,z,r,h})=>[x,z,r,h])];
+ ...frontierIslands.map(({x,z,r,h})=>[x,z,r,h]),...outerIslands.map(({x,z,r,h})=>[x,z,r,h])];
+const outerFirst=7+frontierIslands.length;
+function outerBiome(x,z,margin=1.3){
+ for(const o of outerIslands)if(abs(x-o.x)<o.r*margin&&abs(z-o.z)<o.r*margin&&hypot(x-o.x,z-o.z)<o.r*margin)return o;
+ return null;
+}
+function outerHeight(x,z,o){
+ const dx=x-o.x,dz=z-o.z,a=atan2(dz,dx),d=hypot(dx,dz)/o.r;
+ // Organic coastlines; shape by geology rather than recoloring one mesh.
+ const q=d/(1+.095*sin(a*3+o.angle)+.055*cos(a*5-o.angle));
+ const rise=clamp(1-q,0,1);
+ let y=q>1?-(q-1)*21:o.h*(.23*rise+.77*smoothPart(rise));
+ if(q<1.12){
+  const envelope=sin(PI*clamp(rise,0,1));
+  if(o.biome==='basalto')y+=envelope*(3.4*sin(dx*.19+dz*.14)+1.3*cos(dz*.48))-6.2*smoothPart((.30-d)/.3);
+  else if(o.biome==='mata')y+=envelope*(1.9*sin(dx*.19)+1.4*cos(dz*.24));
+  else if(o.biome==='atol'){
+   const reef=o.h*(1-smoothPart(abs(q-.66)/.42));
+   const channel=smoothPart((.19-abs(atan2(sin(a-o.angle-PI),cos(a-o.angle-PI))))/.19);
+   y=mix([reef-3.6-3.6*channel*(1-smoothPart((.19-q)/.19))],[y],smoothPart((q-.96)/.16))[0];
+  }else if(o.biome==='dunas')y+=envelope*(2.3*sin(dx*.26+dz*.11+1.3*sin(dz*.14))+.7*sin(dx*.54-dz*.17));
+  else if(o.biome==='serra')y+=envelope*(6.4*sin(dx*.17+sin(dz*.16))+3.1*cos(dz*.25))-5.5*envelope*exp(-(((dx+.3*dz)/7)**2));
+  else if(o.biome==='mangue')y+=envelope*(1.5*sin(dz*.23)*cos(dx*.3))-5.4*smoothPart((.26-abs(dx/o.r+.22*sin(dz*.13)))/.26)*(1-smoothPart((.95-q)/.21))*(1-smoothPart((q-.98)/.14));
+ }
+ const clearing=smoothPart((13-hypot(x-o.campX,z-o.campZ))/6);
+ y+=clearing*(o.campY-y);
+ const route=outerRoute(o,x,z),slope=clamp((route.along-o.r*.65-4)/(o.r*.54-4),0,1);
+ const roadY=o.campY*(1-slope)-1.25*slope;
+ return y+(roadY-y)*route.weight;
+}
+function outerRoute(o,x,z){
+ const u=x-o.x,v=z-o.z,along=u*cos(o.angle)+v*sin(o.angle),across=-u*sin(o.angle)+v*cos(o.angle);
+ const weight=(1-smoothPart((abs(across)-2.3)/3.6))*smoothPart((along-o.r*.52)/(o.r*.12))*(1-smoothPart((along-o.r*1.10)/(o.r*.12)));
+ return {along,across,weight};
+}
+function outerColor(o,x,z,h,n){
+ const micro=.5+.5*sin(x*.81+sin(z*.57)*2.4),slope=1-clamp(n[1],0,1);
+ const shore=smoothPart((h+.45)/1.6);
+ let tint;
+ if(o.biome==='basalto')tint=mix([.105,.105,.115],[.48,.22,.115],smoothPart((sin(h*1.22+x*.08)*.5+.5)*(.4+micro*.6)));
+ else if(o.biome==='mata')tint=mix([.14,.29,.115],[.32,.43,.19],micro*(1-slope));
+ else if(o.biome==='atol')tint=mix([.71,.77,.67],[.95,.86,.66],micro);
+ else if(o.biome==='dunas')tint=mix([.65,.42,.22],[.91,.70,.40],micro);
+ else if(o.biome==='serra')tint=mix(mix([.24,.34,.27],[.35,.37,.39],slope),[.81,.87,.89],smoothPart((h-20)/12)*(1-slope*.45));
+ else tint=mix([.30,.23,.16],[.19,.38,.19],smoothPart(h/2)*(1-slope*.5));
+ const trail=outerRoute(o,x,z);
+ if(trail.along>o.r*.64)tint=mix(tint,mul(tint,1.18),trail.weight*.68);
+ return mix(h<0?[.15,.43,.42]:[.75,.68,.49],tint,shore);
+}
+
 function height(x,z){
  if(state.zone===1)return .35*sin(x*.5)*cos(z*.36)*smoothPart((hypot(x,z+17)-5)/2.5);
  if(state.zone===2)return .08;
@@ -1490,6 +1549,10 @@ function height(x,z){
   const clearing=smoothPart((11-hypot(x-campX,z-campZ))/5);
   surface+=clearing*(h*.72-surface);
   y=max(y,surface);
+ }
+ for(const o of outerIslands){
+  if(abs(x-o.x)>=o.r*1.75||abs(z-o.z)>=o.r*1.75||hypot(x-o.x,z-o.z)>=o.r*1.75)continue;
+  y=max(y,outerHeight(x,z,o));
  }
  // The depression is smooth at its edge and has gently sloping shoulders.
  const d=hypot(x-trench.x,z-trench.z)/trench.r;
@@ -1524,24 +1587,28 @@ function grid(size,step,sea=false){
  const axis=coordinates(-size,size,step);
  gridRegion(axis,axis,sea,!sea&&size===108&&step===1.5&&state.zone===0);
 }
+function terrainVertex(x,z,sea=false){
+ const h=height(x,z);
+ if(sea)return [[x,0,z],[0,1,0],[h,0,0]];
+ const n=unit([height(x-.4,z)-height(x+.4,z),.8,height(x,z-.4)-height(x,z+.4)]);
+ let c=mix([.93,.81,.6],[.19,.46,.16],clamp((h-1.35)*1.6+sin(x*2+z)*.2,0,1));
+ if(h>5)c=mix(c,basalt,clamp((h-5)*.23,0,1));
+ if(h<-.4)c=mix(c,[.11,.48,.49],min(1,-h*.21));
+ if(state.zone===1)c=[.21,.28,.38];
+ if(state.zone===3)c=[.84,.94,1];
+ if(h>.5&&state.zone===0){
+  const contact=min(hypot(x+4,z-10)/3.6,hypot(x-6,z+3)/4);
+  c=mul(c,clamp(contact,.3,1));
+ }
+ if(state.zone===0&&h>-.4){const biome=outerBiome(x,z);if(biome)c=outerColor(biome,x,z,h,n)}
+ return [[x,h,z],n,c];
+}
 function gridRegion(xs,zs,sea=false,record=false){
  let prev=[];
  for(let j=0;j<zs.length;j++){
   const z=zs[j];let row=[];
   for(const x of xs){
-   const h=height(x,z);
-   if(sea){row.push([[x,0,z],[0,1,0],[h,0,0]]);continue}
-   const n=unit([height(x-.4,z)-height(x+.4,z),.8,height(x,z-.4)-height(x,z+.4)]);
-   let c=mix([.93,.81,.6],[.19,.46,.16],clamp((h-1.35)*1.6+sin(x*2+z)*.2,0,1));
-   if(h>5)c=mix(c,basalt,clamp((h-5)*.23,0,1));
-   if(h<-.4)c=mix(c,[.11,.48,.49],min(1,-h*.21));
-   if(state.zone===1)c=[.21,.28,.38];
-   if(state.zone===3)c=[.84,.94,1];
-   if(!sea && h>.5 && state.zone===0){
-    const contact=min(hypot(x+4,z-10)/3.6,hypot(x-6,z+3)/4);
-    c=mul(c,clamp(contact,.3,1));
-   }
-   row.push([[x,h,z],n,c]);
+   row.push(terrainVertex(x,z,sea));
   }
   if(record)buildRelief(row,j);
   if(prev.length)for(let i=1;i<row.length;i++){
@@ -1555,10 +1622,92 @@ function gridRegion(xs,zs,sea=false,record=false){
 // around possible camera travel, including the third-person boom.
 // None of the collision or simulation queries depends on this cache.
 const frontierSea=buffer(),frontierScenery=buffer(),frontierTiles=[],frontierPool=[];
+const outerSea=buffer(),outerTiles=[],outerPool=[],outerLowPool=[];
+let outerSector='',outerQueue=[];
+function clearOuter(){
+ // Immutable surface meshes survive another load of the same zone.
+ if(state.zone===0&&outerTiles.length&&outerSea.count){outerSector='';outerQueue=[];return}
+ for(const tile of outerTiles){
+  if(tile.batch)outerPool.push(tile.batch);
+  if(tile.low)outerLowPool.push(tile.low);
+ }
+ outerTiles.length=0;outerQueue=[];outerSector='';outerSea.count=0;
+ if(state.zone!==0){
+  for(const b of [...outerPool,...outerLowPool])gl.deleteBuffer(b.id);
+  outerPool.length=outerLowPool.length=0;
+  gl.bindBuffer(gl.ARRAY_BUFFER,outerSea.id);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
+ }
+}
+// Coarse tiles keep the exact fine-grid samples along shared borders.
+// The fan uses the same winding as gridRegion; no cracks when one tile
+// is replaced by a collision-resolution tile and the next remains coarse.
+function coarseTile(x,z,sea=false){
+ const stride=9,edge=sea?3:1.5,endX=x+54,endZ=z+54;
+ for(let a=x;a<endX;a+=stride)for(let b=z;b<endZ;b+=stride){
+  const ring=[],center=terrainVertex(a+stride/2,b+stride/2,sea);
+  function side(dx,dz,step,axis){
+   for(let u=0;u<stride;u+=step)ring.push(terrainVertex(a+dx+(axis===0?u:axis===2?-u:0),b+dz+(axis===1?u:axis===3?-u:0),sea));
+  }
+  side(0,0,b===z?edge:stride,0);side(stride,0,a+stride===endX?edge:stride,1);
+  side(stride,stride,b+stride===endZ?edge:stride,2);side(0,stride,a===x?edge:stride,3);
+  for(let i=0;i<ring.length;i++){point(...center,sea?2:1);point(...ring[(i+1)%ring.length],sea?2:1);point(...ring[i],sea?2:1)}
+ }
+}
+function generateOuter(){
+ if(outerTiles.length&&outerSea.count){streamOuter(true);return}
+ for(let z=-outerExtent;z<outerExtent;z+=54)for(let x=-outerExtent;x<outerExtent;x+=54){
+  if(x>=-innerExtent&&x<innerExtent&&z>=-innerExtent&&z<innerExtent)continue;
+  if(hypot(x+27,z+27)>worldRadius+92)continue;
+  const land=outerIslands.some(o=>hypot(o.x-clamp(o.x,x,x+54),o.z-clamp(o.z,z,z+54))<o.r*1.18+3);
+  const tile={x:x+27,z:z+27,land,batch:null,low:null};outerTiles.push(tile);
+  if(land){
+   tile.low=outerLowPool.pop()||buffer();
+   coarseTile(x,z);upload(tile.low);
+  }
+ }
+ // The sea is tiled separately, with 3 m samples at every land coast
+ // and shared edges. The remainder reaches the far plane from any shore.
+ for(let z=-outerExtent;z<outerExtent;z+=54)for(let x=-outerExtent;x<outerExtent;x+=54){
+  if(x>=-innerExtent&&x<innerExtent&&z>=-innerExtent&&z<innerExtent)continue;
+  const land=outerTiles.some(t=>t.land&&t.x===x+27&&t.z===z+27);
+  if(land)gridRegion(coordinates(x,x+54,3),coordinates(z,z+54,3),true);
+  else coarseTile(x,z,true);
+ }
+ const wing=coordinates(outerExtent,1026,27),west=wing.map(x=>-x).reverse(),mid=coordinates(-outerExtent,outerExtent,27);
+ const full=[...west.slice(0,-1),...mid,...wing.slice(1)];
+ gridRegion(west,full,true);gridRegion(wing,full,true);gridRegion(mid,west,true);gridRegion(mid,wing,true);
+ spatialUpload(outerSea);
+ streamOuter(true);
+}
+function streamOuter(force=false){
+ if(state.zone!==0)return;
+ const sx=floor(state.x/27),sz=floor(state.z/27),key=sx+':'+sz;
+ if(force||key!==outerSector){
+  outerSector=key;
+  const distance=tile=>hypot(max(0,abs(tile.x-(sx+.5)*27)-27),max(0,abs(tile.z-(sz+.5)*27)-27));
+  for(const tile of outerTiles)if(tile.batch&&distance(tile)>94){outerPool.push(tile.batch);tile.batch=null}
+  outerQueue=outerTiles.filter(tile=>!tile.batch&&distance(tile)<67).sort((a,b)=>distance(a)-distance(b));
+ }
+ while(outerQueue.length){
+  const tile=outerQueue.shift();
+  tile.batch=outerPool.pop()||buffer();
+  gridRegion(coordinates(tile.x-27,tile.x+27,1.5),coordinates(tile.z-27,tile.z+27,1.5));spatialUpload(tile.batch);
+  if(!force)break;
+ }
+}
+function drawOuter(planes){
+ if(state.zone!==0)return;
+ for(const tile of outerTiles){
+  const batch=tile.batch||tile.low;
+  if(batch&&inView(planes,tile.x,tile.land?14:-9,tile.z,.1,27,tile.land?28:5,27))draw(batch,planes);
+ }
+}
+
 let frontierSector='',frontierQueue=[];
 function clearFrontier(){
  for(const tile of frontierTiles)if(tile.batch)frontierPool.push(tile.batch);
  frontierTiles.length=0;frontierQueue=[];frontierSector='';frontierSea.count=0;frontierScenery.count=0;
+ clearOuter();
  if(state.zone!==0){
   for(const b of frontierPool)gl.deleteBuffer(b.id);
   frontierPool.length=0;
@@ -1578,7 +1727,7 @@ function generateFrontier(){
  // The original water sheet ends at 150 m. The new ring shares every
  // edge vertex with it. Beyond playable waters, use gradually wider
  // spacing to reach the camera's far clip without an expensive ocean grid.
- const wing=[...coordinates(150,270,3),...coordinates(276,306,6),...coordinates(318,354,12),...coordinates(378,642,24)];
+ const wing=coordinates(150,270,3);
  const west=wing.map(x=>-x).reverse(),mid=coordinates(-150,150,3);
  const full=[...west.slice(0,-1),...mid,...wing.slice(1)];
  gridRegion(west,full,true);gridRegion(wing,full,true);
@@ -1862,6 +2011,144 @@ function frontierLandmarks(){
  }
  seed=before;
 }
+// Original biome geometry; all collision proxies are generated even if
+// terrain detail has not yet streamed. Placement never changes old seeds.
+function groveLeafCluster(center,width,angle,tint){
+ for(let i=0;i<13;i++){
+  const a=angle+i*2.39996,phase=sin(i*3.11+angle),u=cos(a),v=sin(a);
+  const root=add(center,[u*width*.18,phase*width*.27,v*width*.18]);
+  const mid=add(root,[u*width*.58,width*(.09+.24*cos(i)),v*width*.58]);
+  const tip=add(root,[u*width*(.82+.18*phase),width*(-.06+.12*cos(i)),v*width*(.82+.18*phase)]);
+  const w=width*(.11+.06*sin(i*2.8)**2),c=mul(tint,.82+.28*(.5+.5*phase));
+  for(const side of [-1,1]){
+   const edge=add(mid,[-v*w*side,-width*.026,u*w*side]);
+   const n1=unit(cross(sub(edge,root),sub(mid,root))),n2=unit(cross(sub(edge,mid),sub(tip,mid)));
+   for(const [p,n,weight] of [[root,n1,.1],[edge,n1,.48],[mid,n1,.48],[mid,n2,.48],[edge,n2,.48],[tip,n2,.84]])point(p,mul(n,1+weight),c,44);
+  }
+ }
+}
+function forestTree(x,z,h,a,mangrove=false){
+ const y=floorAt(x,z),root=[x,y+(mangrove?.7:0),z],woodColor=[.30,.225,.145];
+ const crown=[x+.25*cos(a),y+h,z+.25*sin(a)],middle=mix(root,crown,.52);
+ for(let i=0;i<(mangrove?6:4);i++){
+  const b=a+i*TAU/(mangrove?6:4),r=h*(mangrove?.25:.15),px=x+r*cos(b),pz=z+r*sin(b);
+  const foot=[px,floorAt(px,pz)-.08,pz];
+  const joint=mix(foot,root,.45);joint[1]+=mangrove?.40:.08;
+  rod(foot,joint,h*.021,h*.029,woodColor,33,7);rod(joint,add(root,[0,h*.22,0]),h*.029,h*.037,woodColor,33,7);
+ }
+ rod(root,middle,h*.063,h*.043,woodColor,33,10);rod(middle,crown,h*.043,h*.012,woodColor,33,8);
+ const leaf=mangrove?[.21,.43,.18]:[.14,.33,.135];
+ for(let i=0;i<6;i++){
+  const b=a+i*2.39996,q=.53+.08*i;
+  const branch=mix(root,crown,q),tip=[branch[0]+cos(b)*h*(.21-.016*i),branch[1]+h*.16,branch[2]+sin(b)*h*(.21-.016*i)];
+  rod(branch,tip,h*.024,h*.008,woodColor,33,7);
+  const width=h*(.135-.006*i);
+  oval(tip,[width*.81,width*.48,width*.72],mul(leaf,.86+.09*i),44,10,.32);
+  groveLeafCluster(tip,width,a+i,leaf);
+  for(let k=0;k<3;k++){
+   const d=b+k*2.1,p=[tip[0]+cos(d)*width*.68,tip[1]+.18*width,tip[2]+sin(d)*width*.68];
+   oval(p,[width*.43,width*.31,width*.41],mul(leaf,.93+.08*k),44,8,.28);
+   groveLeafCluster(p,width*.62,b+k,leaf);
+  }
+ }
+ oval(crown,[h*.13,h*.115,h*.12],mul(leaf,1.2),44,10,.2);
+ block(x,z,h*.078,min(y,root[1])-.15,y+h*.73);
+}
+function outerBasalt(x,z,size,a,red=false){
+ const y=floorAt(x,z),shade=red?[.24,.15,.105]:[.17,.20,.205];
+ for(let i=0;i<4;i++){
+  const b=a+i*2.39,px=x+cos(b)*size*.43,pz=z+sin(b)*size*.43,py=floorAt(px,pz);
+  const r=size*(.23+.07*sin(i*7+a)**2),h=size*(.38+.6*cos(i*2+a)**2);
+  const base=[px,py-.18,pz],top=[px+.14*r*cos(b),py+h,pz+.14*r*sin(b)];
+  rod(base,top,r,r*.82,mul(shade,.91+i*.08),6,6);
+  rod(add(base,[0,h*.31,0]),add(base,[0,h*.37,0]),r*1.018,r*1.012,red?[.43,.23,.13]:[.31,.33,.34],6,6,false);
+  block(px,pz,r,py-.23,top[1]);
+ }
+}
+function outerSurveyStation(o){
+ const x=o.campX,z=o.campZ,y=floorAt(x,z),c=cos(o.angle),s=sin(o.angle);
+ const at=(u,h,v)=>[x+v*c-u*s,y+h,z+v*s+u*c];
+ rod(at(0,-.11,0),at(0,.16,0),.85,.79,[.37,.40,.37],6,12);
+ rod(at(0,.12,0),at(0,2.45,0),.14,.115,metal,0,10);
+ for(const u of [-.51,.51]){
+  rod(at(u,.1,0),at(0,1.07,0),.055,.055,metal,0,8);
+  rod(at(u,1.12,-.22),at(u,1.55,.15),.047,.047,metal,0,7);
+ }
+ // Angled durable display and photovoltaic panel with individual cells.
+ const glass=[.09,.27,.30];
+ quad(at(-.6,1.07,-.22),at(.6,1.07,-.22),at(.6,1.59,.25),at(-.6,1.59,.25),metal,8);
+ for(const u of [-.62,.62])rod(at(u,1.07,-.22),at(u,1.60,.25),.045,.045,porcelain,0,8);
+ rod(at(-.62,1.07,-.22),at(.62,1.07,-.22),.045,.045,porcelain,0,8);
+ rod(at(-.62,1.60,.25),at(.62,1.60,.25),.045,.045,porcelain,0,8);
+ quad(at(-.23,1.08,.33),at(.23,1.08,.33),at(.23,1.37,.33),at(-.23,1.37,.33),[.035,.12,.14],37);
+ for(let q=0;q<3;q++)rod(at(-.16,1.13+.075*q,.345),at(.12-.035*q,1.13+.075*q,.345),.009,.009,aqua,4,5);
+ for(let i=0;i<4;i++)for(let j=0;j<3;j++){
+  const u=-.54+i*.275,v=-.17+j*.14;
+  const pos=(u,v)=>at(u,1.10+(v+.22)*1.106,v);
+  quad(pos(u,v),pos(u+.245,v),pos(u+.245,v+.116),pos(u,v+.116),glass,37);
+ }
+ rod(at(0,2.22,0),at(0,2.54,0),.265,.21,metal,0,12);
+ oval(at(0,2.64,0),[.13,.14,.13],amber,4,10);
+ for(let i=0;i<3;i++){
+  const b=i*TAU/3,px=.36*cos(b),pz=.36*sin(b);
+  rod(at(0,2.46,0),at(px,2.70,pz),.025,.012,metal,0,6);
+ }
+ // Each station carries an instrument specific to the terrain.
+ if(o.biome==='serra'){
+  const p=at(0,2.82,0);
+  rod(at(0,2.5,0),p,.075,.055,metal,0,8);
+  rod(p,at(0,2.82,.23),.30,.47,porcelain,0,16);
+  rod(at(0,2.82,.23),at(0,2.82,.75),.03,.017,metal,0,7);
+  oval(at(0,2.82,.76),[.06,.06,.06],aqua,4,8);
+ }else if(o.biome==='mata'||o.biome==='mangue'){
+  rod(at(0,2.48,0),at(0,2.97,0),.034,.029,metal,0,7);
+  for(let j=0;j<3;j++){
+   const a=j*TAU/3,tip=at(.38*cos(a),2.96,.38*sin(a));
+   rod(at(0,2.96,0),tip,.024,.02,metal,0,6);
+   oval(tip,[.16,.085,.14],porcelain,0,10);
+  }
+ }else{
+  const hue=o.biome==='basalto'?[.56,.26,.12]:o.biome==='dunas'?[.58,.48,.28]:[.25,.55,.60];
+  for(const u of [-.42,.42]){
+   rod(at(u,.2,-.15),at(u,.92,-.15),.19,.18,hue,8,10);
+   for(const h of [.25,.84])hoop(at(u,h,-.15)[0],y+h,at(u,h,-.15)[2],.19,.025,metal,0,false);
+  }
+ }
+ block(x,z,.78,y-.13,y+3.0);
+}
+function outerLandmarks(){
+ const before=seed;
+ for(const [i,o] of outerIslands.entries()){
+  seed=72293+i*1021;
+  const isForest=o.biome==='mata',mangrove=o.biome==='mangue',atoll=o.biome==='atol',dry=o.biome==='dunas',red=o.biome==='basalto';
+  const count=isForest?55:mangrove?42:atoll?21:35;
+  const sites=[];
+  for(let j=0;j<count;j++){
+   const a=j*2.39996+random()*.38,d=o.r*(atoll?.58+random()*.26:.24+random()*.64);
+   const x=o.x+cos(a)*d,z=o.z+sin(a)*d,y=floorAt(x,z);
+   if(hypot(x-o.campX,z-o.campZ)<10||outerRoute(o,x,z).weight>.27||y<(mangrove?-.65:.52)||sites.some(p=>hypot(p[0]-x,p[1]-z)<2.8))continue;
+   const grade=hypot(floorAt(x+.75,z)-floorAt(x-.75,z),floorAt(x,z+.75)-floorAt(x,z-.75));
+   if(grade>2.1)continue;
+   sites.push([x,z]);
+   if(isForest||mangrove){forestTree(x,z,(mangrove?3.4:5.1)+random()*(mangrove?2.2:3.8),a,mangrove)}
+   else if(atoll&&j%2===0)recordPalm(x,z,4.2+random()*2.7);
+   else if(red||o.biome==='serra')outerBasalt(x,z,1.35+random()*2.1,a,red);
+   else{
+    const w=.55+random()*.77;
+    oval([x,y-.13,z],[w,w*.34,w*.7],dry?[.52,.32,.15]:[.68,.64,.49],6,8,.39);
+    if(w>.9)block(x,z,w*.64,y-.2,y+w*.27);
+   }
+   if(!red)for(let k=0;k<(isForest?19:12);k++){
+    const b=a+k*2.4,r=.75+random()*1.2,px=x+cos(b)*r,pz=z+sin(b)*r,py=floorAt(px,pz);
+    if(py<.2)continue;
+    const color=dry?[.50+random()*.13,.43+random()*.1,.18]:[.18+random()*.16,.39+random()*.21,.095];
+    islandBlade(px,py,pz,b,.17+random()*(isForest?.55:.37),color);
+   }
+  }
+  outerSurveyStation(o);
+ }
+ seed=before;
+}
 // Match the polygon and taper of the raised terminal, including the rim.
 // The rest of the scene still uses the triangulated floor underneath.
 let platform=null;
@@ -1933,10 +2220,25 @@ function islandBlade(x,y,z,a,l,tint){
   put(rib,0,.52);put(edge,sign,.52);put(tip,0,1);
  }
 }
-const grass=buffer();
-let tufts=null;
-function trimGrass(){
- if(!tufts||state.zone!==0){grass.count=0;return}
+const grass=buffer(),outerGrass=buffer();
+let tufts=null,outerTufts=null;
+function makeOuterGrass(){
+ const before=seed;
+ for(const [i,o] of outerIslands.entries()){
+  seed=9927+i*587;const lush=o.biome==='mata'||o.biome==='mangue',dry=o.biome==='dunas'||o.biome==='basalto';
+  for(let j=0;j<(lush?410:dry?145:260);j++){
+   const a=random()*TAU,r=j<90?9+random()*13:o.r*(.26+random()*.67);
+   const x=(j<90?o.campX:o.x)+r*cos(a),z=(j<90?o.campZ:o.z)+r*sin(a),y=floorAt(x,z);
+   if(y<.32||hypot(x-o.campX,z-o.campZ)<7.5||hypot(x-o.x,z-o.z)>o.r*1.01||outerRoute(o,x,z).weight>.43||resources.some(p=>hypot(x-p[0],z-p[1])<.9))continue;
+   const tint=dry?[.39+random()*.17,.31+random()*.13,.12]:[.13+random()*.09,.32+random()*.23,.09];
+   for(let k=0;k<7;k++)islandBlade(x,y,z,a+k*2.4,.13+random()*(lush?.56:dry?.23:.37),tint);
+  }
+ }
+ outerTufts=vertices.slice(0,cursor);cursor=0;seed=before;
+}
+function trimGrass(){trimTufts(tufts,grass);trimTufts(outerTufts,outerGrass)}
+function trimTufts(tufts,batch){
+ if(!tufts||state.zone!==0){batch.count=0;return}
  const floats=7*12*10;
  for(let i=0;i<tufts.length;i+=floats){
   const x=tufts[i],z=tufts[i+2],margin=tufts[i+3]===-1?1.05:.52;
@@ -1947,7 +2249,7 @@ function trimGrass(){
   }
   if(!clear){vertices.set(tufts.subarray(i,i+floats),cursor);cursor+=floats}
  }
- spatialUpload(grass);
+ spatialUpload(batch);
 }
 let palms=[];
 // Shielded radiator, built once in the static scenery batch.
@@ -1997,7 +2299,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
- ecoRouteCache.clear();ecology();obstacles.length=0;palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;platform=null;clearFrontier();
+ ecoRouteCache.clear();ecology();obstacles.length=0;palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -2105,12 +2407,12 @@ function makeWorld(){
  placeLia();
  spatialUpload();
  if(zone===0){
-  frontierLandmarks();spatialUpload(frontierScenery);uploadPalms();
+  frontierLandmarks();outerLandmarks();spatialUpload(frontierScenery);uploadPalms();
   for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
   grid(150,3,true);
  }
  spatialUpload(ocean);
- if(zone===0)generateFrontier();
+ if(zone===0){generateFrontier();generateOuter();makeOuterGrass();}
  marineWorld();
  rebuildShelters();trimGrass();
 }
@@ -2147,6 +2449,10 @@ const resources=[[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-
  ...frontierIslands.flatMap(({x,z,r},i)=>Array.from({length:6},(_,j)=>{
   const a=j*TAU/6+i*.43,d=r*.58;
   return [x+d*cos(a),z+d*sin(a),j%2];
+ })),
+ ...outerIslands.flatMap(o=>Array.from({length:6},(_,j)=>{
+  const a=j*TAU/6+o.angle,d=5.7+(j%2)*.7;
+  return [o.campX+d*cos(a),o.campZ+d*sin(a),j%2];
  }))
 ];
 const spawns=[[0,18],[0,16],[0,16],[0,17]];
@@ -2300,6 +2606,14 @@ function forecast(at,zone){
  const intensity=previous+(forecastCycle[index]-previous)*blend*blend*(3-2*blend);
  return zone===3?.18+.82*intensity:intensity;
 }
+function localWeather(at,zone,x=state.x,z=state.z){
+ const base=forecast(at,zone);
+ if(zone!==0)return base;
+ const o=outerBiome(x,z,1.42);if(!o)return base;
+ const weight=smoothPart((1.42-hypot(x-o.x,z-o.z)/o.r)/.35);
+ const regional=o.biome==='dunas'?base*.18:o.biome==='basalto'?base*.62:o.biome==='mata'||o.biome==='mangue'?min(1,.19+base*1.08):o.biome==='serra'?min(1,.12+base*1.05):base*.82;
+ return base+(regional-base)*weight;
+}
 function weatherLabel(intensity,zone){
  if(zone===1)return 'Galeria protegida';
  if(zone===3)return intensity>.75?'Nevasca':'Neve';
@@ -2328,11 +2642,13 @@ function weatherPanel(){
  const at=state.calendar,zone=state.zone;
  const next=weatherInterval-at%weatherInterval;
  let copy='<small>Dia '+(1+floor(at/secondsPerDay))+' · '+skyClock()+'</small>';
- copy+='<p>'+weatherLabel(forecast(at,zone),zone)+'</p>';
+ copy+='<p>'+weatherLabel(localWeather(at,zone),zone)+'</p>';
+ const biome=zone===0?outerBiome(state.x,state.z,1.04):null;
+ if(biome)copy+='<p>'+biome.name+' · '+outerTemperature(biome,state.x,state.z,localWeather(at,zone)).toFixed(1)+' °C na superfície</p>';
  if(zone!==1){
   for(let i=0;i<3;i++){
    const delay=next+i*weatherInterval;
-   copy+='<p>Em '+Math.ceil(delay)+' s · '+weatherLabel(forecast(at+delay+10,zone),zone)+'</p>';
+   copy+='<p>Em '+Math.ceil(delay)+' s · '+weatherLabel(localWeather(at+delay+10,zone),zone)+'</p>';
   }
   copy+='<p>Mar agitado reduz a velocidade da jangada. Os flutuadores do catamarã reduzem esse efeito.</p>';
  }
@@ -2384,14 +2700,14 @@ function chart(){
  const pad=radius/15,extent=2*(radius+pad),factor=radius/90;
  const shown=p=>hypot(p.x-cx,p.z-cz)<radius+2;
  const dot=(p,color,r)=>shown(p)?'<circle cx="'+p.x+'" cy="'+p.z+'" r="'+(r*factor)+'" stroke="#05202d" stroke-width="'+(.7*factor)+'" fill="'+color+'"/>':'';
- let map='<svg id="chart" viewBox="'+(cx-radius-pad)+' '+(cz-radius-pad)+' '+extent+' '+extent+'" style="display:block;margin:auto;width:min(100%,48dvh);cursor:crosshair" aria-label="Mapa do arquipélago"><circle cx="'+cx+'" cy="'+cz+'" r="'+radius+'" fill="#082e48"/>'+coastMap(cx,cz,radius,chartLocal?2:4);
- const spacing=chartLocal?20:60;
+ let map='<svg id="chart" viewBox="'+(cx-radius-pad)+' '+(cz-radius-pad)+' '+extent+' '+extent+'" style="display:block;margin:auto;width:min(100%,48dvh);cursor:crosshair" aria-label="Mapa do arquipélago"><circle cx="'+cx+'" cy="'+cz+'" r="'+radius+'" fill="#082e48"/>'+coastMap(cx,cz,radius,chartLocal?2:9);
+ const spacing=chartLocal?20:135;
  for(let k=-radius+spacing;k<radius;k+=spacing){
   const v=sqrt(radius*radius-k*k);
   map+='<path stroke="#c0fff63b" stroke-width="'+(.35*factor)+'" d="M'+(cx+k)+' '+(cz-v)+'V'+(cz+v)+'M'+(cx-v)+' '+(cz+k)+'H'+(cx+v)+'"/>';
  }
  map+='<text x="'+cx+'" y="'+(cz-radius)+'" text-anchor="middle" fill="white" font-size="'+(6*factor)+'">N</text>';
- for(const o of frontierIslands)if(shown(o))map+='<text x="'+o.x+'" y="'+(o.z+o.r+4)+'" text-anchor="middle" fill="#cbdedb" font-size="'+(chartLocal?4:6)+'">'+o.name+'</text>';
+ for(const o of [...frontierIslands,...outerIslands])if(shown(o))map+='<text x="'+o.x+'" y="'+(o.z+o.r+4)+'" text-anchor="middle" fill="#cbdedb" font-size="'+(chartLocal?5.5:22)+'">'+o.name+'</text>';
  if(s.free)ports.forEach(p=>map+=dot(p,'#e9fff3',2));
  if(s.stage>=3)marineSites.forEach((p,i)=>map+=dot(p,marineRecord(i)?.seenAt!=null?'#55d8ff':'#45789f',2.2));
  s.builds.forEach(b=>map+=dot(b,b.kind==='Jangada'?'#ffaa58':'#d299ff',2.6));
@@ -2413,6 +2729,7 @@ function chart(){
  };
  button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
  if(s.stage>=3){button('Carta batimétrica',marinePanel);button('Observatório natural',ecologyPanel)}
+ if(s.stage>=3)button('Atlas de fronteira',outerAtlas);
  if(s.rover)button('Talude 6×6 · '+floor(s.rover.charge)+'%',roverPanel);
  if(s.sub)button('Submersível · '+floor(s.sub.charge)+'%',subPanel);
  if(s.stage>=3){button('Habitats Pelágia',()=>habitatPanel());button('Hangar Vértice',airPanel);}
@@ -2434,6 +2751,29 @@ function chart(){
   });
  });
  button('Voltar ao PAC',inventory);
+}
+function outerSurveyReady(o){
+ return !coop&&state.stage>=3&&state.zone===0&&!state.sailing&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&hypot(state.x-o.campX,state.z-o.campZ)<3.2&&abs(state.y-o.campY-1.68)<1.5;
+}
+function surveyOuter(o){
+ if(!outerIslands.includes(o)||!outerSurveyReady(o)||state.outerSurvey?.[o.id])return false;
+ state.outerSurvey??={};state.outerSurvey[o.id]={at:state.calendar,temperature:outerTemperature(o,state.x,state.z,localWeather(state.calendar,0))};
+ motion.scan=.85;chime(784,.28);save();toast('PAC • '+o.name+' catalogada');return true;
+}
+function outerTemperature(o,x,z,weather){return o.temp-3*weather-max(0,floorAt(x,z)-o.campY)*.27}
+function outerAtlas(){
+ if(coop||state.zone!==0)return;
+ const entries=outerIslands.map(o=>{
+  const known=state.outerSurvey?.[o.id],d=Math.round(hypot(state.x-o.campX,state.z-o.campZ));
+  return '<p><strong>'+o.name+'</strong> · '+d+' m<br><small>'+(known?o.note+' Temperatura registrada: '+known.temperature.toFixed(1)+' °C.':'Sinal de estação de levantamento; visite o marco para identificar o bioma.')+'</small></p>';
+ });
+ panel('PAC • Atlas de fronteira','<p>'+Object.keys(state.outerSurvey||{}).filter(id=>outerIslands.some(o=>o.id===id)).length+'/'+outerIslands.length+' regiões catalogadas. Os marcos estão em áreas de pouso e construção.</p>');
+ for(const [i,o] of outerIslands.entries()){
+  $('panel').insertAdjacentHTML('beforeend',entries[i]);
+  button('Marcar '+o.name,()=>{state.pin={x:o.campX,z:o.campZ};save();play()});
+  if(!state.outerSurvey?.[o.id])button('Ler estação de '+o.name,()=>{if(surveyOuter(o))play();else outerAtlas()}).disabled=!outerSurveyReady(o);
+ }
+ button('Voltar ao mapa',chart);button('Continuar',play,true);
 }
 const integrity=b=>b.hull??100;
 function damageHull(b,speed){
@@ -2918,11 +3258,11 @@ function bedStage(g){
 }
 // Integrate whole seconds only, using the surface forecast even in other zones.
 // Stop at maturity with a full reservoir. Sleeping cannot stack harvests.
-function tend(g){
+function tend(g,home=null){
  const now=floor(state.calendar),before=bedStage(g),water=floor(g.water/15);
  for(let i=g.tick;i<now;i++){
   if(g.growth>=90&&g.water>=60)break;
-  const rain=forecast(i+.5,0);
+  const rain=localWeather(i+.5,0,home?.x??0,home?.z??0);
   if(rain>.25)g.water=min(60,g.water+rain*3);
   const used=min(.5,g.water,(90-g.growth)*.5);
   g.water-=used;g.growth+=used*2;
@@ -2931,11 +3271,11 @@ function tend(g){
  return before!==bedStage(g)||water!==floor(g.water/15);
 }
 // One unit is one flask. Only finished batches enter the drinking supply.
-function waterTick(p){
+function waterTick(p,home=null){
  const now=floor(state.calendar),old=p.clean,status=p.source;
  for(let i=p.tick;i<now;i++){
   if(p.clean>=4&&p.rain>=4)break;
-  const rain=forecast(i+.5,0);
+  const rain=localWeather(i+.5,0,home?.x??0,home?.z??0);
   if(rain>.25)p.rain=min(4,p.rain+rain/12);
   if(p.clean>=4)continue;
   if(!p.source){
@@ -3213,10 +3553,10 @@ function shelterPower(home){
  }
  return home.power;
 }
-function solarReading(at){
+function solarReading(at,home=null){
  const a=TAU*(at/secondsPerDay-.25),s=sin(a);
  const elevation=.82*s/hypot(cos(a),.82*s,.62*s);
- const cloud=forecast(at,0);
+ const cloud=localWeather(at,0,home?.x??0,home?.z??0);
  return {generation:roofWatts*max(0,elevation)*(1-.82*cloud),
   daylight:clamp((elevation+.19)*2.75,0,1)*(1-.76*cloud)};
 }
@@ -3229,7 +3569,7 @@ function requestedLamp(p,reading){
 function actualLamp(home,at=state.calendar){
  const p=shelterPower(home);
  if(p.cut||p.charge<=0)return 0;
- return requestedLamp(p,solarReading(floor(at)+.5))*smoothPart(p.charge/1.5);
+ return requestedLamp(p,solarReading(floor(at)+.5,home))*smoothPart(p.charge/1.5);
 }
 function advanceShelterPower(home){
  const p=shelterPower(home),now=floor(state.calendar),k=home.kitchen;
@@ -3238,7 +3578,7 @@ function advanceShelterPower(home){
  // Integrate across sleep and scripted time jumps as well as regular play.
  // Each integer second is billed once, including when the roof is off-screen.
  for(let j=p.tick;j<now;j++){
-  const reading=solarReading(j+.5);
+  const reading=solarReading(j+.5,home);
   const demand=p.cut?0:lampWatts*requestedLamp(p,reading)*smoothPart(p.charge/1.5);
   const hours=24/secondsPerDay;
   let available=max(0,p.charge+(reading.generation-demand)*hours);
@@ -3259,7 +3599,7 @@ function advanceShelterPower(home){
 }
 function shelterPowerMenu(home){
  const p=shelterPower(home);advanceShelterPower(home);
- const reading=solarReading(state.calendar);
+ const reading=solarReading(state.calendar,home);
  const pct=Math.round(100*p.charge/shelterCapacity),modeLabel={auto:'Automática',on:'Ligada',off:'Desligada'};
  const output=actualLamp(home);
  const kitchen=home.kitchen?cookingStatus(home.kitchen):'Não instalada';
@@ -3289,8 +3629,8 @@ function tendAll(previous=floor(state.calendar)-1){
  let changed=false;
  for(const b of state.builds){
   if(b.kind==='Abrigo'&&advanceShelterPower(b))changed=true;
-  if(b.bed&&tend(b.bed))changed=true;
-  if(b.purifier&&waterTick(b.purifier))changed=true;
+  if(b.bed&&tend(b.bed,b))changed=true;
+  if(b.purifier&&waterTick(b.purifier,b))changed=true;
   const end=b.kitchen?.readyAt;
   if(end!=null&&end>previous&&end<=state.calendar)changed=true;
  }
@@ -4059,7 +4399,7 @@ function inventory(){
   if(state.fruit<1||state.hp>=100&&state.stamina>=100)return;
   state.fruit--;state.hp=min(100,state.hp+15);state.stamina=min(100,state.stamina+30);eatGesture(false);save();play();
  }).disabled=state.hp>=100&&state.stamina>=100;
- if(state.zone===0){button('Mapa e frota · M',chart,true);if(state.stage>=3)button('Carta batimétrica',marinePanel);}
+ if(state.zone===0){button('Mapa e frota · M',chart,true);if(state.stage>=3){button('Carta batimétrica',marinePanel);const region=outerIslands.find(o=>outerSurveyReady(o)&&!state.outerSurvey?.[o.id]);if(region)button('Ler estação de '+region.name,()=>{if(surveyOuter(region))play()});}}
  button('Clima · '+skyClock(),weatherPanel);
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
  button('Personalizar tripulante',characterMenu);
@@ -4504,9 +4844,10 @@ function thermalStep(dt,weather,sheltered){
   return;
  }
  const water=swimming&&!state.sailing&&state.zone===0;
- const temperature=water?reefTemperature(state.y,weather):26;
+ const o=state.zone===0&&!water&&!state.sailing?outerBiome(state.x,state.z,1.04):null;
+ const temperature=water?reefTemperature(state.y,weather):o?outerTemperature(o,state.x,state.z,weather):26;
  const chill=clamp((21-temperature)/10,0,1);
- const rate=chill>0?chill*(state.liner?1.1:4.6):-(sheltered?12:water?2:5);
+ const rate=o&&sheltered?-12:chill>0?chill*(state.liner?1.1:4.6):-(sheltered?12:water?2:5);
  state.cold=clamp((state.cold||0)+dt*rate,0,100);
 }
 function oxygenRate(effort,y){
@@ -4522,7 +4863,7 @@ function needsAscent(depth){
 function diveReading(){
  if(!swimming||state.sailing||state.zone!==0||state.y>=-.12)return null;
  const m=motion,depth=-state.y;
- const temperature=reefTemperature(state.y,forecast(state.calendar,0));
+ const temperature=reefTemperature(state.y,localWeather(state.calendar,0));
  const pressure=waterPressure(state.y);
  const seconds=floor(state.oxygen/oxygenRate(m.effort,state.y));
  const urgent=needsAscent(depth);
@@ -4741,11 +5082,11 @@ function update(dt){
  const previousClock=state.clock;
  state.clock+=dt;
  if(state.zone===3&&state.stage===8)observeSignal(previousClock);
- const before=forecast(state.calendar,state.zone);
+ const before=localWeather(state.calendar,state.zone);
  const previousSecond=floor(state.calendar);
  state.calendar+=dt;
  if(floor(state.calendar)!==previousSecond)tendAll();
- const weather=forecast(state.calendar,state.zone);
+ const weather=localWeather(state.calendar,state.zone);
  tickWildlife(dt);
  motion.scan=max(0,(motion.scan||0)-dt);
  if(before<=.74&&weather>.74)toast('PAC • '+weatherLabel(weather,state.zone)+' à vista');
@@ -7283,7 +7624,7 @@ function frame(now){
  gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&!roverMotion.transfer?[state.x,state.y-1.68,state.z]:[0,-500,0]);
  const phase=TAU*(state.calendar/secondsPerDay-.25);
  const sun=unit([cos(phase),.82*sin(phase),-.62*sin(phase)]);
- const storm=forecast(state.calendar,state.zone);
+ const storm=localWeather(state.calendar,state.zone);
  gl.uniform3fv(loc.sun,sun);
  gl.uniform1f(loc.light,clamp((sun[1]+.19)*2.75,0,1));
  gl.uniform1f(loc.storm,storm);
@@ -7334,19 +7675,19 @@ function frame(now){
   }
   nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
  }
- streamFrontier();
+ streamFrontier();streamOuter();
  updateDeposits();
- draw(scenery,planes);drawFrontier(planes);if(state.zone===0)drawPalms(cam,planes);
+ draw(scenery,planes);drawFrontier(planes);drawOuter(planes);if(state.zone===0)drawPalms(cam,planes);
  if(frontierScenery.count)draw(frontierScenery,planes);
  drawMarine(cam,planes);
  if(deposits.count)draw(deposits,planes);
  if(frontierDeposits.count)draw(frontierDeposits,planes);
- if(grass.count)draw(grass,planes);
+ if(grass.count)draw(grass,planes);if(outerGrass.count)draw(outerGrass,planes);
  if(shelters.count)draw(shelters,planes);
  if(lia?.distant)draw(liaBatch);
  draw(moving);
  if(habGlass.count){gl.enable(gl.BLEND);gl.depthMask(false);draw(habGlass);gl.depthMask(true);gl.disable(gl.BLEND)}
- if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);draw(frontierSea,planes);gl.disable(gl.BLEND)}
+ if(ocean.count){gl.enable(gl.BLEND);draw(ocean,planes);draw(frontierSea,planes);draw(outerSea,planes);gl.disable(gl.BLEND)}
  if(state.zone===0&&cam.eye[1]<-.22&&!activeHabitat()&&!habTransfer){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(marineDust);gl.depthMask(true);gl.disable(gl.BLEND);
  }
@@ -7885,14 +8226,19 @@ const ecoStepSeconds=20,ecoRouteCache=new Map();
 let ecoRouteBuilds=null,ecoRouteLength=-1;
 const wildShadows=[];
 const ecoMarineCounts=[25,28,28,21,24,13];
-const landNames=['Ilha das Marés','Ilha Leste','Desfiladeiro','Baía Sul','Ilha Oeste','Ilha Norte','Costa Alta',...frontierIslands.map(i=>i.name)];
+const landNames=['Ilha das Marés','Ilha Leste','Desfiladeiro','Baía Sul','Ilha Oeste','Ilha Norte','Costa Alta',...frontierIslands.map(i=>i.name),...outerIslands.map(i=>i.name)];
 function ecoInitial(){
  return {version:1,at:floor(state.calendar/ecoStepSeconds)*ecoStepSeconds,
   marine:marineSites.map((site,i)=>({food:site.kind==='deep'?58:78,fish:ecoMarineCounts[i],rays:site.kind==='deep'?0:2,stress:0})),
-  land:islands.map((_,i)=>({food:75,herd:4+(i%3),birds:5+(i%4),stress:0,seen:{},trails:{}}))};
+  land:islands.map((_,i)=>ecoLandDefault(i))};
+}
+function ecoLandDefault(i){
+ const o=outerIslands[i-outerFirst];
+ return {food:o?.food??75,herd:o?2+o.food/22:4+(i%3),birds:o?3+o.food/20:5+(i%4),stress:0,seen:{},trails:{}};
 }
 function ecology(){
- if(!state.ecology||state.ecology.version!==1||state.ecology.marine?.length!==marineSites.length||state.ecology.land?.length!==islands.length)state.ecology=ecoInitial();
+ if(!state.ecology||state.ecology.version!==1||state.ecology.marine?.length!==marineSites.length||!Array.isArray(state.ecology.land)||state.ecology.land.length<outerFirst)state.ecology=ecoInitial();
+ else for(let i=state.ecology.land.length;i<islands.length;i++)state.ecology.land.push(ecoLandDefault(i));
  return state.ecology;
 }
 function ecoRecord(marine,i){return ecology()[marine?'marine':'land'][i]}
@@ -7924,9 +8270,10 @@ function advanceEcology(){
   const birdDelta=e.land.map(()=>0);
   for(const [i,m] of e.land.entries()){
    m.stress*=.76;
-   m.food=clamp(m.food+.105*(100-m.food)-.45*m.herd+.5*storm-1.2*m.stress,5,100);
+   const o=outerIslands[i-outerFirst],capacity=o?min(100,o.food+14):100,local=o?localWeather(e.at,0,o.x,o.z):storm;
+   m.food=clamp(m.food+.105*(capacity-m.food)-.45*m.herd+.5*local-1.2*m.stress,5,100);
    m.herd=clamp(m.herd+.075*m.herd*(1-m.herd/(2+5*m.food/100))-.075*m.stress*m.herd,.4,8);
-   m.birds=clamp(m.birds+.065*m.birds*(1-m.birds/(3+7*m.food/100))-.065*storm*m.birds,.6,11);
+   m.birds=clamp(m.birds+.065*m.birds*(1-m.birds/(3+7*m.food/100))-.065*local*m.birds,.6,11);
    for(let j=i+1;j<islands.length;j++){
     const d=hypot(islands[i][0]-islands[j][0],islands[i][1]-islands[j][1]);
     if(d>80)continue;
@@ -7973,13 +8320,13 @@ function landRoute(i){
  if(state.zone!==0)return null;
  if(ecoRouteBuilds!==state.builds||ecoRouteLength!==state.builds.length){ecoRouteCache.clear();ecoRouteBuilds=state.builds;ecoRouteLength=state.builds.length}
  const key=i;if(ecoRouteCache.has(key))return ecoRouteCache.get(key);
- const [x,z,r]=islands[i];
+ const [x,z,r]=islands[i],site=outerIslands[i-outerFirst];
  let result=null;
  // Search smooth closed routes, sampling actual collision terrain and
  // static objects. This is a small precomputed habitat circuit, not a navmesh.
  outer:for(const rad of [4.2,3.1,2.2,1.5])for(let k=0;k<17;k++){
   const a=k*2.39996,d=k===0?0:k<9?r*.29:r*.52;
-  const cx=x+d*cos(a),cz=z+d*sin(a);let valid=true,last=null,first=null;
+  const cx=site&&k===0?site.campX+3.5*cos(site.angle):x+d*cos(a),cz=site&&k===0?site.campZ+3.5*sin(site.angle):z+d*sin(a);let valid=true,last=null,first=null;
   for(let j=0;j<49;j++){
    const u=j*TAU/48,px=cx+rad*cos(u),pz=cz+rad*sin(u),py=floorAt(px,pz);
    if(!animalClear(px,pz)||(last!==null&&abs(last-py)>.24)){valid=false;break}
@@ -8029,7 +8376,7 @@ function tickWildlife(dt){
  }
 }
 function birdPose(i,j,clock=state.calendar){
- const [cx,cz,r,h]=islands[i],weather=forecast(clock,0);
+ const [cx,cz,r,h]=islands[i],weather=localWeather(clock,0,cx,cz);
  const a=clock*(.19+.018*j)+i*1.57+j*2.11,rad=r*(j===0?.85:.65+.045*j);
  const x=cx+rad*cos(a),z=cz+rad*sin(a);
  const y=max(floorAt(x,z)+3.5,h*(j===0?.56:.72)+(j===0?5.8:9)+sin(a*2+i)*1.3+weather*.8);
@@ -8301,7 +8648,7 @@ function tickHabitats(){
   const occupied=activeHabitat()===h;
   for(let i=0;i<passes;i++){
    const at=state.calendar-elapsed+(i+.5)*step,daylight=max(0,sin(TAU*(at/secondsPerDay-.25)));
-   h.charge=clamp(h.charge+step*(.55*daylight*(1-.66*forecast(at,0))-(occupied?.265:.105)),0,100);
+   h.charge=clamp(h.charge+step*(.55*daylight*(1-.66*localWeather(at,0,h.x,h.z))-(occupied?.265:.105)),0,100);
    h.air=clamp(h.air+step*(h.charge>.05?1.4:occupied?-.82:-.025),0,100);
    if(h.dock)dockPower(h,step);
   }
@@ -8987,7 +9334,7 @@ function tickAirPads(){
   const a=airFleet().find(x=>airDock(x)===p&&integrity(x)>0),n=max(1,Math.ceil(elapsed/15)),step=elapsed/n;
   for(let i=0;i<n;i++){
    const at=state.calendar-elapsed+(i+.5)*step,daylight=max(0,sin(TAU*(at/secondsPerDay-.25)));
-   p.charge=clamp(p.charge+step*(.72*daylight*(1-.70*forecast(at,p.zone))-.07-(p.hangar?.lamp ? .065 : 0)),0,100);
+   p.charge=clamp(p.charge+step*(.72*daylight*(1-.70*localWeather(at,p.zone,p.x,p.z))-.07-(p.hangar?.lamp ? .065 : 0)),0,100);
    if(a){const charge=max(0,min(100-a.charge,step*1.07,(p.charge-18)*.86));p.charge-=charge/.86;a.charge+=charge}
   }
  }
@@ -9688,7 +10035,7 @@ function tickRover(){
  const n=clamp(Math.ceil(elapsed/8),1,256),step=elapsed/n;
  for(let i=0;i<n;i++){
   const time=state.calendar-elapsed+(i+.5)*step,light=max(0,sin(TAU*(time/secondsPerDay-.25)));
-  r.charge=clamp(r.charge+step*.27*light*(1-.75*forecast(time,0)),0,100);
+  r.charge=clamp(r.charge+step*.27*light*(1-.75*localWeather(time,0,r.x,r.z)),0,100);
  }
 }
 function roverService(r){return !!r&&r===localRover()&&!activeRover()&&!roverMotion.transfer&&!state.sailing&&!swimming&&!activeAir()&&!activeSub()&&!activeHabitat()&&hypot(state.x-r.x,state.z-r.z)<3.6&&cameraLimit([state.x,state.y,state.z],sub(roverPoint(roverFootprint(r),0,.45,0),[state.x,state.y,state.z]),null,true)>.95}
@@ -9945,10 +10292,10 @@ function roverTransferHands(cam){
 let coop=null,coopSolo=null,coopOpening=false;
 const coopGoalFiber=5,coopGoalAlloy=4,coopInterval=165;
 async function coopRequest(route,data){
- const controller=typeof AbortController==='function'?new AbortController():null;
+ const controller=route!=='leave'&&typeof AbortController==='function'?new AbortController():null;
  const timer=controller?setTimeout(()=>controller.abort(),4200):null;
  try{
-  const response=await fetch('/coop/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),...(controller?{signal:controller.signal}:{})});
+  const response=await fetch('/coop/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),...(route==='leave'?{keepalive:true}:{}),...(controller?{signal:controller.signal}:{})});
   const result=await response.json();
   if(!result||typeof result!=='object')throw Error('Resposta inválida');
   return result;
@@ -10004,12 +10351,12 @@ function leaveCoop(notify=true){
  const room=coop,solo=coopSolo;
  if(!room||!solo)return;
  coop=null;coopSolo=null;coopRemember('');
- if(notify)coopRequest('leave',{token:room.token}).catch(()=>{});
+ const request=notify?coopRequest('leave',{token:room.token}).catch(()=>null):Promise.resolve(null);
  state=solo.state;saved=solo.saved;
  resetMotion();resetRoverMotion();resetAirMotion();resetSubMotion();habTransfer=null;centerView();velocity=0;swimming=false;
  makeWorld();
  $('play').textContent=saved?'Continuar':'Iniciar história';
- screen('home');
+ screen('home');return request;
 }
 function coopPose(){
  return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:motion.crouch,pace:motion.pace,air:motion.air,phase:motion.phase,stroke:motion.stroke,effort:motion.effort,vertical:motion.vertical,run:motion.run};

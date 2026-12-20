@@ -1,9 +1,9 @@
 // node tests/exploracao.cjs
 require('./jogo.cjs')(`
 state=fresh();state.stage=4;respawn();play();
-assert.equal(worldRadius,240);
+assert.equal(worldRadius,540);
 assert.equal(frontierIslands.length,5);
-assert.equal(resources.length,42);
+assert.equal(resources.length,78);
 assert.deepEqual(resources.slice(0,12),[[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-7,1,0],[8,1,1],[0,-2,0],[-2,-5,0],[8,-6,1]]);
 // Legacy topography and collision grid seam are unchanged.
 for(let z=-89;z<90;z+=3)for(let x=-89;x<90;x+=3){
@@ -71,7 +71,7 @@ function mark(x,z,cx,cz,r){
  $('chart').onclick({clientX:10+400*(.5+(x-cx)/ext),clientY:20+400*(.5+(z-cz)/ext)});
  assert.deepEqual(state.pin,{x,z});assert.deepEqual(read('renascer.coral1').pin,{x,z});
 }
-mark(151,-146,0,0,240);
+mark(151,-146,0,0,worldRadius);
 chartLocal=true;chart();mark(190,32,180,20,90);
 // Pilot across the former limit and keep position after save/load.
 state.x=90;state.z=45;state.y=2;state.yaw=PI/2;state.sailing=true;state.vessel=0;
