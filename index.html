@@ -1572,14 +1572,17 @@ function draw(batch,planes,range=Infinity){
  if(count)submit(first,count,batch);
 }
 const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.53,.11],wood=[.42,.24,.11],basalt=[.34,.36,.34];
+const rodAngles=new Map();
 function rod(a,b,r,s,color,mat=0,res=8,caps=true){
  const delta=sub(b,a),length=hypot(...delta),axis=unit(delta),side=unit(cross(axis,abs(axis[1])>.9?[1,0,0]:[0,1,0])),front=cross(axis,side);
- const dir=t=>add(mul(side,cos(t)),mul(front,sin(t)));
+ let angles=rodAngles.get(res);
+ if(!angles){angles=Array.from({length:res+1},(_,i)=>[cos(i*TAU/res),sin(i*TAU/res)]);if(rodAngles.size>=32)rodAngles.delete(rodAngles.keys().next().value);rodAngles.set(res,angles)}
+ const dir=i=>add(mul(side,angles[i][0]),mul(front,angles[i][1]));
  const round=res>=8&&length>.00001&&(mat===0||mat===8||mat===37||mat===39||mat===46);
  const slope=round?mul(axis,(r-s)/length):null;
  let u=side,nu=round?unit(add(u,slope)):null;
  for(let i=1;i<=res;i++){
-  let v=dir(i*TAU/res);
+  let v=dir(i);
   const p=add(a,mul(u,r)),q=add(a,mul(v,r)),k=add(b,mul(v,s)),l=add(b,mul(u,s));
   if(round){
    const nv=unit(add(v,slope));
@@ -1591,21 +1594,50 @@ function rod(a,b,r,s,color,mat=0,res=8,caps=true){
   u=v;
  }
 }
-function oval(center,radii,color,mat=0,segments=12,rough=0){
- let last=[];
- const rows=segments/2;
- for(let i=0;i<=rows;i++){
-  const t=i*PI/rows-PI/2,line=[];
+// Reuse unit ellipsoid topology and trigonometry across actors, foliage and
+// equipment. Recompute the actual dimensions/normals, never world-space
+// positions, so all animation and variation are unchanged.
+const ovalTemplates=new Map();
+function ovalTemplate(segments){
+ let template=ovalTemplates.get(segments);
+ if(template)return template;
+ const rows=segments/2,ringCount=floor(rows)+1,angles=new Float64Array(ringCount*segments*5);
+ for(let i=0;i<ringCount;i++){
+  const t=i*PI/rows-PI/2,ct=cos(t),st=sin(t);
   for(let j=0;j<segments;j++){
-   const a=j*TAU/segments,n=[cos(t)*cos(a),sin(t),cos(t)*sin(a)];
-   const scale=1+rough*(sin(a*3+t*4)+sin(a*5-t*8))*.5*cos(t);
-   line.push([add(center,n.map((v,k)=>v*radii[k]*scale)),unit(n.map((v,k)=>v/radii[k]))]);
+   const a=j*TAU/segments,k=(i*segments+j)*5;
+   angles[k]=ct*cos(a);angles[k+1]=st;angles[k+2]=ct*sin(a);
+   angles[k+3]=sin(a*3+t*4)+sin(a*5-t*8);angles[k+4]=ct;
   }
-  if(i)for(let j=0;j<segments;j++){
-   let k=(j+1)%segments;
-   for(const [p,n] of [last[j],line[j],line[k],line[k],last[k],last[j]])point(p,n,color,mat);
-  }
-  last=line;
+ }
+ const indices=new Uint32Array((ringCount-1)*segments*6);
+ let v=0;
+ for(let i=1;i<ringCount;i++)for(let j=0;j<segments;j++){
+  const k=(j+1)%segments,lo=(i-1)*segments,hi=i*segments;
+  indices[v++]=lo+j;indices[v++]=hi+j;indices[v++]=hi+k;
+  indices[v++]=hi+k;indices[v++]=lo+k;indices[v++]=lo+j;
+ }
+ template={angles,indices,scratch:new Float64Array(ringCount*segments*6)};
+ if(ovalTemplates.size>=32)ovalTemplates.delete(ovalTemplates.keys().next().value);
+ ovalTemplates.set(segments,template);return template;
+}
+function oval(center,radii,color,mat=0,segments=12,rough=0){
+ const {angles,indices,scratch}=ovalTemplate(segments);
+ const [cx,cy,cz]=center,[rx,ry,rz]=radii;
+ for(let i=0,j=0;i<angles.length;i+=5,j+=6){
+  const x=angles[i],y=angles[i+1],z=angles[i+2];
+  const scale=1+rough*angles[i+3]*.5*angles[i+4];
+  const nx=x/rx,ny=y/ry,nz=z/rz,f=1/(hypot(nx,ny,nz)||1);
+  scratch[j]=cx+x*rx*scale;scratch[j+1]=cy+y*ry*scale;scratch[j+2]=cz+z*rz*scale;
+  scratch[j+3]=nx*f;scratch[j+4]=ny*f;scratch[j+5]=nz*f;
+ }
+ const end=cursor+indices.length*10;
+ if(end>vertices.length){const larger=new Float32Array(max(vertices.length*2,end));larger.set(vertices);vertices=larger}
+ for(let k=0;k<indices.length;k++){
+  const j=indices[k]*6;
+  vertices[cursor++]=scratch[j];vertices[cursor++]=scratch[j+1];vertices[cursor++]=scratch[j+2];
+  vertices[cursor++]=scratch[j+3];vertices[cursor++]=scratch[j+4];vertices[cursor++]=scratch[j+5];
+  vertices[cursor++]=color[0];vertices[cursor++]=color[1];vertices[cursor++]=color[2];vertices[cursor++]=mat;
  }
 }
 function hoop(x,y,z,r,thickness,color,mat=0,vertical=true){
@@ -5245,6 +5277,8 @@ function graphicsMenu(back){
  const info=document.createElement('p');
  info.textContent='Último quadro: '+sceneDraws.toLocaleString('pt-BR')+' chamadas 3D · '+Math.round(sceneVertices/3).toLocaleString('pt-BR')+' triângulos · '+canvas.width+' × '+canvas.height+' px';
  $('panel').appendChild(info);
+ const cpu=cpuReadout();
+ if(cpu){const line=document.createElement('p');line.textContent=cpu+' (média de preparação e envio de quadro; não mede GPU).';$('panel').appendChild(line)}
  const geo=geometrySavings();
  if(geo.batches){
   const storage=document.createElement('p');
@@ -6269,7 +6303,7 @@ function hud(){
  if(impactRecovery()>.32)vitalMarkup+='<small>Recuperando equilíbrio</small>';
  if(state.vigorUntil>state.calendar)vitalMarkup+='<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>';
  if(state.hydratedUntil>state.calendar)vitalMarkup+='<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>';
- if(settings.showFPS)vitalMarkup+='<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>';
+ if(settings.showFPS)vitalMarkup+='<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+(cpuReadout()?'<br>'+cpuReadout():'')+'</small>';
  setVitals(vitalMarkup);
  $('camera').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!!motion.transfer;
  $('orbit').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!state.third||!!motion.transfer;
@@ -6585,9 +6619,45 @@ function suitSweep(path,widths,depths,colors,across,sides=8){
  }
 }
 const slate=[.146,.232,.284],graphite=[.078,.121,.155];
-function fieldSleeve(a,b,side){
+// Keep immutable equipment meshes in local space. The hand joints and
+// body IK still run continuously; only rigid pieces avoid retessellation.
+const sleeveMeshCache=new Map(),palmMeshCache=new Map();
+function capturePart(build){
+ const start=cursor;build();
+ const part=vertices.slice(start,cursor);cursor=start;return part;
+}
+function cachedPart(cache,key,build){
+ let part=cache.get(key);
+ if(!part){
+  part=capturePart(build);
+  if(cache.size>=16)cache.delete(cache.keys().next().value);
+  cache.set(key,part);
+ }
+ return part;
+}
+function appendPart(part,origin=null,basis=null,color=null){
+ const start=cursor,end=start+part.length;
+ if(end>vertices.length){const larger=new Float32Array(max(vertices.length*2,end));larger.set(vertices);vertices=larger}
+ vertices.set(part,start);cursor=end;
+ if(origin||basis||color)for(let j=0,i=start;i<end;j+=10,i+=10){
+  if(basis){
+   const [r,u,f]=basis;
+   const x=part[j],y=part[j+1],z=part[j+2],nx=part[j+3],ny=part[j+4],nz=part[j+5];
+   vertices[i]=r[0]*x+u[0]*y+f[0]*z+origin[0];
+   vertices[i+1]=r[1]*x+u[1]*y+f[1]*z+origin[1];
+   vertices[i+2]=r[2]*x+u[2]*y+f[2]*z+origin[2];
+   vertices[i+3]=r[0]*nx+u[0]*ny+f[0]*nz;
+   vertices[i+4]=r[1]*nx+u[1]*ny+f[1]*nz;
+   vertices[i+5]=r[2]*nx+u[2]*ny+f[2]*nz;
+  }else if(origin){
+   vertices[i]=part[j]+origin[0];vertices[i+1]=part[j+1]+origin[1];vertices[i+2]=part[j+2]+origin[2];
+  }
+  if(color){vertices[i+6]=color[0];vertices[i+7]=color[1];vertices[i+8]=color[2]}
+ }
+}
+function makeFieldSleeve(a,b,side,trim){
  const axis=unit(sub(b,a)),right=unit(cross(abs(axis[1])>.95?[0,0,1]:[0,1,0],axis));
- const top=cross(axis,right),trim=suitColors[(state.look||basicLook).trim];
+ const top=cross(axis,right);
  const path=[0,.19,.35,.39,.43,.58,.69,.74,.86,1].map(t=>mix(a,b,t));
  suitSweep(path,[.055,.064,.063,.062,.061,.056,.054,.052,.048,.039],
   [.052,.059,.057,.056,.055,.051,.048,.046,.043,.034],
@@ -6599,16 +6669,22 @@ function fieldSleeve(a,b,side){
   if(side>0)rod(edge(.73,.036,.033),edge(.84,.029,.035),.003,.002,trim,8,5,false);
  }
 }
+function fieldSleeve(a,b,side){
+ const delta=sub(b,a),length=hypot(...delta),trim=suitColors[(state.look||basicLook).trim];
+ // The arm solver's forearm length is .268 m. Unusual lengths (other
+ // poses and existing vehicle rigs) are built normally, not stretched.
+ if(abs(length-.268)>.000001)return makeFieldSleeve(a,b,side,trim);
+ const axis=mul(delta,1/length),right=unit(cross(abs(axis[1])>.95?[0,0,1]:[0,1,0],axis)),top=cross(axis,right);
+ const part=cachedPart(sleeveMeshCache,side+'/'+trim.join(','),()=>makeFieldSleeve([0,0,0],[0,0,.268],side,trim));
+ appendPart(part,a,[right,top,axis]);
+}
 function paddedDigit(a,b,c,d,r,axis){
  const tip=unit(sub(d,c));
  const path=[a,mix(a,b,.76),b,c,d,add(d,mul(tip,r*.67))];
  const radii=[1,.94,1.02,.89,.77,.36].map(v=>v*r);
  suitSweep(path,radii,radii,[neoprene,graphite,rubber,neoprene,rubber],axis,6);
 }
-// Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
-function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim],press=0){
- const start=cursor;
- const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
+function makeGlovePalm(side,detail,trim){
  const fabric=neoprene;
  if(detail){
   suitSweep([[0,0,-.01],[0,0,.023],[-side*.003,0,.056],[0,.002,.082],[0,.002,.096]],
@@ -6622,6 +6698,13 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
   oval([0,.024,.054],[.038,.009,.031],slate,8,8);
   for(let sign of [-1,1])rod([sign*.027,.029,.036],[sign*.012,.034,.058],.002,.002,trim,8,5,false);
  }
+}
+// Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
+function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim],press=0){
+ const start=cursor;
+ const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
+ const fabric=neoprene;
+ appendPart(cachedPart(palmMeshCache,side+'/'+Number(detail)+'/'+trim.join(','),()=>makeGlovePalm(side,detail,trim)));
  for(let i=0;i<4;i++){
   const x=side*(i-1.5)*.021;
   const flex=i===0?curl+(.072-curl)*press:curl;
@@ -6666,10 +6749,15 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
  }
  if(side>0&&motion.pickup)return {f,u,r};
 }
+let pacCase=null,pacRings=null,pacMarkers=null;
+function pacLocal(x,y,z){return [x,.94*y+.342*z,.94*z-.342*y]}
 function wristPAC(arm,wrist){
  const p=add(mix(arm,wrist,.8),[0,.048,0]);
- const at=(x,y,z)=>add(p,[x,.94*y+.342*z,.94*z-.342*y]);
+ const at=(x,y,z)=>add(p,pacLocal(x,y,z));
+ // Strap follows the forearm; case/ring/tick geometry is rigid at p.
  rod(mix(arm,wrist,.61),mix(arm,wrist,.89),.055,.049,rubber,8,12);
+ pacCase??=capturePart(()=>{
+  const at=pacLocal;
  rod(at(0,-.015,0),at(0,.007,0),.048,.048,metal,0,24);
  rod(at(0,.007,0),at(0,.012,0),.048,.046,slate,0,24,false);
  rod(at(0,.012,0),at(0,.013,0),.046,.042,ceramic,8,24,false);
@@ -6678,18 +6766,25 @@ function wristPAC(arm,wrist){
   rod(at(side*.052,0,0),at(side*.054,0,0),.006,.006,amber,8,8);
  }
  rod(at(0,.013,0),at(0,.014,0),.042,.041,rubber,8,24);
+ });
+ appendPart(pacCase,p);
  const level=clamp(state.oxygen/100,0,1);
  const warning=swimming&&state.y<-.12?needsAscent(-state.y):level<.25;
  const ring=warning?amber:mix(aqua,[.26,.49,1],coldStress());
- for(let j=0;j<12;j++){
+ pacRings??=Array.from({length:12},(_,j)=>capturePart(()=>{
   const a=(j-5.5)*.44;
-  rod(at(.029*sin(a),.015,.029*cos(a)),at(.036*sin(a),.015,.036*cos(a)),.0023,.0023,j<Math.ceil(level*12)?ring:metal,4,5);
- }
+  rod(pacLocal(.029*sin(a),.015,.029*cos(a)),pacLocal(.036*sin(a),.015,.036*cos(a)),.0023,.0023,metal,4,5);
+ }));
+ for(let j=0;j<12;j++)appendPart(pacRings[j],p,null,j<Math.ceil(level*12)?ring:metal);
+ pacMarkers??=capturePart(()=>{
+  const at=pacLocal;
  for(let j=0;j<4;j++){
   const x=sin(j*PI/2),z=cos(j*PI/2);
   rod(at(x*.023,.015,z*.023),at(x*.027,.015,z*.027),.0012,.0012,ceramic,8,5,false);
  }
  rod(at(0,.015,0),at(0,.018,0),.005,.004,ceramic,8,8);
+ });
+ appendPart(pacMarkers,p);
  // Mission transponder indicators, only when the room has installed them.
  if(coop?.equipment.cable)rod(at(-.018,.016,-.009),at(-.009,.016,-.009),.0027,.0027,[.74,.46,1],4,6);
  if(coop?.equipment.beacon)oval(at(.010,.016,-.009),[.004,.0015,.004],amber,4,6);
@@ -8760,6 +8855,18 @@ function camera(dt=0){
 }
 // Measure wall time, independent of the physics timestep. Ignore loading and focus changes.
 let frameRate=0,renderRatio=1,renderTier=renderProfile().tier,sampleSeconds=0,sampleFrames=0,stableWindows=0;
+// CPU wall-clock timing, not GPU time. Read only the submit-side clock;
+// never synchronise or read back the GPU for these diagnostics.
+const cpuClock=()=>globalThis.performance?.now?.()??0;
+const cpuWork={actors:null,frame:null};
+function sampleCPU(field,start,end){
+ if(mode!=='game'||document.hidden||!(end>start)||end-start>1000)return;
+ const ms=end-start,old=cpuWork[field];
+ cpuWork[field]=old==null?ms:old*.9+ms*.1;
+}
+function cpuReadout(){
+ return cpuWork.frame==null?'':('CPU '+cpuWork.frame.toFixed(1)+' ms'+(cpuWork.actors==null?'':' · atores '+cpuWork.actors.toFixed(1)+' ms'));
+}
 function measure(seconds){
  if(mode!=='game'||document.hidden||seconds>1||seconds<=0){
   sampleSeconds=0;sampleFrames=0;stableWindows=0;return;
@@ -8796,6 +8903,7 @@ window.onresize=resize;
 let meshView=null;
 let refreshWorld=false,last=0,hudTime=0,nextAnimation=0,nextForest=0,lastZone=-1,previousPose='';
 function frame(now){
+ const frameCPUStart=cpuClock();
  measure((now-last)/1000);
  const dt=min(.08,(now-last)/1000);last=now;
  if(coop){coopPoll(now);coopInterpolate(dt)}
@@ -8856,7 +8964,9 @@ function frame(now){
  if(cut||now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
   meshView={forward:cam.forward,eye:cam.eye,aspect,zoom:viewZoom()};
   climbPalmWeight[0]=climbPalmWeight[1]=0;
+  const actorCPUStart=cpuClock();
   actors(cam,planes);
+  sampleCPU('actors',actorCPUStart,cpuClock());
   peerClothUniforms();
   gl.uniform3fv(loc.climbPalmWeight,climbPalmWeight);
   const hands=motion.climb?.hands;
@@ -8898,7 +9008,7 @@ function frame(now){
  if(precipitationLevel(storm,state.zone)>0&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
  }
- finishImagePass();requestAnimationFrame(frame);
+ finishImagePass();sampleCPU('frame',frameCPUStart,cpuClock());requestAnimationFrame(frame);
 }
 // A small two-module pressure vessel, independent of the surface fleet.
 // All permanent properties belong to the save. Velocity and camera offsets do not.
@@ -11916,7 +12026,7 @@ function coopTarget(){
 function coopHud(){
  const g=coopTarget(),action=coopInteraction(),room=coop;
  let vitalMarkup=vitalsMarkup();
- if(settings.showFPS)vitalMarkup+='<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>';
+ if(settings.showFPS)vitalMarkup+='<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+(cpuReadout()?'<br>'+cpuReadout():'')+'</small>';
  setVitals(vitalMarkup);
  $('jump').classList.toggle('cue',false);
  $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes · '+room.credits+' fichas</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
