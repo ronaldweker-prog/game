@@ -3051,6 +3051,7 @@ function wreckRadio(){
 function workshopRequired(){return !!(state.workshopMode&&wreckPresent())}
 function workshopReady(){
  const h=activeHabitat();if(h)return habWorkshopReady(h);
+ const b=activeDeck();if(b)return surfaceWorkshopReady(b);
  if(!wreckInside()||state.stage<1||swimming||state.sailing||motion.transfer||motion.task)return false;
  const cam=camera(),delta=sub(wreck.workshop,cam.eye),d=hypot(...delta);
  return d<2.05&&d>.25&&delta.reduce((a,v,i)=>a+v*cam.forward[i],0)/d>.70&&cameraLimit(cam.eye,delta,wreck)>.97;
@@ -3062,34 +3063,40 @@ const gearRecipes=[
  {id:'collector',name:'Fabricar coletor',fiber:0,alloy:1,known:()=>state.stage>=3,done:()=>state.hasCollector}
 ];
 function gearCanBuild(r){
- const h=activeHabitat();
- return state.zone===0&&r.known()&&!r.done()&&state.fiber>=r.fiber&&state.alloy>=r.alloy&&
-  (h?habWorkshopReady(h)&&h.charge>=habWorkshopEnergy(r):!workshopRequired()||workshopReady())&&(!swimming||r.id==='collector'&&!workshopRequired())&&!state.sailing&&!motion.transfer&&!habTransfer&&!motion.task;
+ const h=activeHabitat(),b=activeDeck(),owner=h||b;
+ return !motion.fabrication&&state.zone===0&&r.known()&&!r.done()&&state.fiber>=r.fiber&&state.alloy>=r.alloy&&
+  (owner?workshopReady()&&(owner.charge??100)>=habWorkshopEnergy(r):!workshopRequired()||workshopReady())&&(!swimming||r.id==='collector'&&!workshopRequired())&&!state.sailing&&!motion.transfer&&!habTransfer&&!motion.task;
 }
 function buildGear(r){
  if(!gearCanBuild(r))return false;
- if(r.id==='tank'){if(!installDiveTank())return false;play();return true}
- const h=activeHabitat();if(h)h.charge-=habWorkshopEnergy(r);
+ return activeDeck()?beginSurfaceFabrication(r):completeGear(r);
+}
+function completeGear(r){
+ if(!gearCanBuild(r))return false;
+ const b=activeDeck();
+ if(r.id==='tank'&&!b){if(!installDiveTank())return false;play();return true}
+ const h=b||activeHabitat();if(h)h.charge=(h.charge??100)-habWorkshopEnergy(r);
  state.fiber-=r.fiber;state.alloy-=r.alloy;
  if(r.id==='breath'){delete state.pin;nextStage();return true}
+ if(r.id==='tank')state.extendedTank=true;
  if(r.id==='liner')state.liner=true;
  if(r.id==='collector')state.hasCollector=state.collector=true;
  chime(560,.25);save();play();toast(r.name+' · equipamento instalado');return true;
 }
-function gearLabel(r){return r.name+' • '+(r.fiber?r.fiber+' fibras + ':'')+r.alloy+' liga'+(r.alloy>1?'s':'')+(activeHabitat()?' + '+habWorkshopEnergy(r)+'% energia':'')}
+function gearLabel(r){return r.name+' • '+(r.fiber?r.fiber+' fibras + ':'')+r.alloy+' liga'+(r.alloy>1?'s':'')+(activeHabitat()||activeDeck()?' + '+habWorkshopEnergy(r)+'% energia':'')}
 function gearButtons(){
  for(const r of gearRecipes){
   if(!r.known())continue;
   if(r.done()){if(r.id==='breath')pacCopy('<p>Respirador equipado</p>');else pacCopy('<p>'+r.name+' · instalado</p>');continue}
-  button(gearLabel(r),()=>{if(!buildGear(r))toast(activeHabitat()?'Confira alcance, materiais e energia da oficina':'Aproxime-se da bancada e confirme os materiais')},r.id==='breath').disabled=!gearCanBuild(r);
+  button(gearLabel(r),()=>{if(!buildGear(r))toast(activeHabitat()||activeDeck()?'Confira alcance, materiais e energia da oficina':'Aproxime-se da bancada e confirme os materiais')},r.id==='breath').disabled=!gearCanBuild(r);
  }
 }
 function workshopPanel(){
  if(!workshopReady())return false;
- const h=activeHabitat();
- beginPAC('Bancada de fabricação',h?'Pelágia · '+floor(h.charge)+'% de energia':'Cabine · terminal de montagem','craft');
+ const h=activeHabitat(),b=activeDeck();
+ beginPAC('Bancada de fabricação',h?'Pelágia · '+floor(h.charge)+'% de energia':b?'Base navegável · '+floor(b.charge??100)+'% de energia':'Cabine · terminal de montagem','craft');
  const bag=pacGroup('bag','Materiais','Suprimentos reais disponíveis');pacResources(bag);
- pacGroup('craft','Receitas',h?'Materiais e energia da Pelágia são debitados ao confirmar uma receita disponível.':'Escolha o equipamento. Os materiais só são consumidos após confirmar uma receita disponível.');
+ pacGroup('craft','Receitas',b?'Aguarde o ciclo da prensa. Os materiais e a energia são debitados ao concluir.':h?'Materiais e energia da Pelágia são debitados ao confirmar uma receita disponível.':'Escolha o equipamento. Os materiais só são consumidos após confirmar uma receita disponível.');
  gearButtons();endPAC('Sair da bancada');return true;
 }
 function markWorkshop(){
@@ -3515,6 +3522,7 @@ function screen(next){
  if(next!=='game'){cancelClimb();motion.task=null;}
  studio=null;
  if(next!=='game')draft=null;
+ if(next==='home'||next==='film')motion.fabrication=null;
  if(next==='home'){pickupFeed.length=0;renderPickupFeed()}
  mode=next;release();
  for(const [id,kind] of [['hud','game'],['film','film'],['cover','home'],['overlay','panel']])$(id).hidden=next!==kind;
@@ -3887,6 +3895,7 @@ function drawRaft(b){
   vertices[i+3]=nx*cy-nz*sy;
   vertices[i+5]=nx*sy+nz*cy;
  }
+ if(tier===2&&b.workshop)drawSurfaceWorkshop(b);
 }
 // Shaped sealed flotation modules, with a fine bow and a reinforced transom.
 function pontoon(x,z){
@@ -4190,7 +4199,7 @@ function marinePanel(){
 }
 function installDiveTank(){
  const h=activeHabitat(),cost=habWorkshopEnergy({id:'tank'});
- if(state.stage<3||state.zone!==0||state.extendedTank||swimming||motion.transfer||habTransfer||state.sailing||(!h&&state.y<0)||state.fiber<2||state.alloy<3||workshopRequired()&&!workshopReady()||h&&(!habWorkshopReady(h)||h.charge<cost))return false;
+ if(activeDeck()||motion.fabrication||state.stage<3||state.zone!==0||state.extendedTank||swimming||motion.transfer||habTransfer||state.sailing||(!h&&state.y<0)||state.fiber<2||state.alloy<3||workshopRequired()&&!workshopReady()||h&&(!habWorkshopReady(h)||h.charge<cost))return false;
  if(h)h.charge-=cost;
  state.fiber-=2;state.alloy-=3;state.extendedTank=true;save();toast('Respirador reforçado • consumo de O₂ reduzido');return true;
 }
@@ -4236,7 +4245,7 @@ function deckChest(x,z,cargo){
 
 function interact(){
  if(coop){if(mode==='game')coopInteract();return}
- if(mode!=='game'||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||motion.transfer)return;
+ if(mode!=='game'||motion.fabrication||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||motion.transfer)return;
  if(activeDeck()||state.sailing&&nearRaft()?.tier===2)return surfaceAction();
  if(activeRover()||nearRover())return enterExitRover();
  if(activeAir()){if(airMotion.job)return abortAir();if(airDock(activeAir())||activeAir().grounded)return enterExitAir();return airPanel()}
@@ -5526,7 +5535,7 @@ function fieldShelter(b,layout){
 
 function inventory(){
  if(coop)return coopPanel();
- if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer)return;
+ if(motion.fabrication||habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer)return;
  if(activeRover())return roverPanel();
  if(activeAir())return airPanel();
  if(activeHabitat())return habitatInventory();
@@ -5688,10 +5697,100 @@ function activeDeck(){
  const b=state.builds[state.deckBoat];return b?.kind==='Jangada'&&b.tier===2?b:null;
 }
 function surfaceLocal(b,x,z){const c=cos(b.heading||0),s=sin(b.heading||0);return [c*(x-b.x)+s*(z-b.z),c*(z-b.z)-s*(x-b.x)]}
+// Modular workshop on the port side of the walkable surface base. Coordinates
+// are shared by the mesh, padded footprint, controls and hand targets.
+const surfaceWorkshopCost={fiber:2,alloy:4},surfaceWorkshopCache=new Map();
+function surfaceWorkshopBlocked(u,v){return u<-.95&&v>-1.62&&v<-.18}
+function surfaceWorkPoint(b,u,y,v){const [x,z]=sitePoint(b,u,v);return [x,deckHeight(b)+y,z]}
+function surfaceWorkshopReady(b){
+ if(!b?.workshop||activeDeck()!==b||swimming||motion.transfer||motion.climb||motion.task)return false;
+ const [u,v]=surfaceLocal(b,state.x,state.z);
+ if(u<-.97)return false;
+ const delta=sub(surfaceWorkPoint(b,-1.20,1.38,-.88),[state.x,state.y,state.z]),d=hypot(...delta);
+ const forward=[sin(state.yaw)*cos(state.pitch),sin(state.pitch),-cos(state.yaw)*cos(state.pitch)];
+ return d>.23&&d<1.28&&delta.reduce((sum,k,i)=>sum+k*forward[i],0)/d>.65;
+}
+function surfaceWorkshopInstallable(b){
+ return activeDeck()===b&&!b.workshop&&!motion.fabrication&&!motion.transfer&&!motion.task&&state.fiber>=surfaceWorkshopCost.fiber&&state.alloy>=surfaceWorkshopCost.alloy&&!surfaceWorkshopBlocked(...surfaceLocal(b,state.x,state.z));
+}
+function installSurfaceWorkshop(b){
+ if(!surfaceWorkshopInstallable(b))return false;
+ state.fiber-=surfaceWorkshopCost.fiber;state.alloy-=surfaceWorkshopCost.alloy;b.workshop=true;
+ save();chime(530,.2);toast('Oficina instalada a bombordo');return true;
+}
+function beginSurfaceFabrication(r){
+ const b=activeDeck();if(!b||!gearCanBuild(r))return false;
+ release();motion.vx=motion.vz=motion.vertical=0;velocity=0;
+ motion.fabrication={boat:b,recipe:r,elapsed:0,duration:1.85,pulse:false};
+ play();chime(290,.16);return true;
+}
+function advanceSurfaceFabrication(dt){
+ const f=motion.fabrication;if(!f)return;
+ if(activeDeck()!==f.boat||!surfaceWorkshopReady(f.boat)){
+  motion.fabrication=null;toast('Fabricação interrompida · materiais preservados');return;
+ }
+ f.elapsed=min(f.duration,f.elapsed+dt);
+ if(!f.pulse&&f.elapsed>=f.duration*.49){f.pulse=true;chime(174,.18);chime(355,.12)}
+ if(f.elapsed>=f.duration){
+  motion.fabrication=null;
+  if(!completeGear(f.recipe))toast('Fabricação interrompida · materiais preservados');
+ }
+}
+function drawSurfaceWorkshop(b){
+ const shell=cachedPart(surfaceWorkshopCache,'rigid',()=>{
+  const body=[.46,.56,.57],frame=[.11,.19,.23],edge=[.73,.79,.77],trim=[.87,.46,.12];
+  const box=(x,X,y,Y,z,Z,c,mat=39)=>{
+   const a=[x,y,z],b=[X,y,z],d=[x,y,Z],e=[x,Y,z],f=[X,Y,z],g=[X,y,Z],j=[x,Y,Z],k=[X,Y,Z];
+   quad(a,e,f,b,c,mat);quad(b,f,k,g,c,mat);quad(g,k,j,d,c,mat);quad(d,j,e,a,c,mat);quad(e,j,k,f,c,mat);quad(d,a,b,g,c,mat);
+  };
+  box(-2.07,-1.29,.035,.86,-1.37,-.43,frame);
+  box(-2.00,-1.31,.10,.79,-1.32,-.48,body);
+  for(const v of [-1.30,-.50])box(-2.02,-1.30,.10,.81,v-.025,v+.025,trim);
+  box(-2.13,-1.22,.86,.98,-1.45,-.35,edge);
+  box(-2.10,-1.87,.98,1.63,-1.36,-.42,frame);
+  box(-2.03,-1.36,1.49,1.62,-1.25,-.50,body);
+  box(-1.85,-1.38,.98,1.01,-1.23,-.66,frame);
+  // Two machined columns, a cable conduit and recessed service face.
+  for(const v of [-1.31,-.47]){
+   rod([-1.94,.98,v],[-1.94,1.56,v],.047,.047,edge,39,8);
+   rod([-1.98,.14,v],[-1.98,.82,v],.022,.022,trim,39,6);
+  }
+  box(-1.34,-1.27,1.19,1.46,-1.20,-.56,frame);
+  box(-1.27,-1.25,1.23,1.42,-1.14,-.62,[.025,.09,.11]);
+  for(let i=0;i<4;i++)rod([-1.28,.20+i*.10,-1.22],[-1.28,.20+i*.10,-.64],.017,.017,frame,39,5);
+  rod([-1.24,1.38,-.88],[-1.17,1.38,-.88],.067,.052,trim,39,8);
+ });
+ const c=cos(b.heading||0),s=sin(b.heading||0),base=deckHeight(b);
+ appendPart(shell,[b.x,base,b.z],[[c,0,s],[0,1,0],[-s,0,c]]);
+ const f=motion.fabrication?.boat===b?motion.fabrication:null,phase=f?f.elapsed/f.duration:0;
+ const stroke=f?smoothPart(min(phase/.38,(1-phase)/.35)):0;
+ const pt=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,base+y,z]};
+ rod(pt(-1.66,1.49,-.90),pt(-1.66,1.30-.16*stroke,-.90),.038,.038,metal,39,8);
+ rod(pt(-1.66,1.30-.16*stroke,-.90),pt(-1.66,1.24-.16*stroke,-.90),.127,.108,porcelain,39,8);
+ if(f)rod(pt(-1.66,1.014,-.90),pt(-1.66,1.073,-.90),.105,.12,f.recipe.id==='liner'?wood:metal,39,8);
+ rod(pt(-1.242,1.29,-1.10),pt(-1.242,1.29,-.68),.016,.016,f?aqua:(b.charge??100)>=2?[.40,.89,.66]:amber,f||(b.charge??100)>=2?4:39,5);
+}
+function surfaceFabricationHands(cam){
+ const f=motion.fabrication,p=f.elapsed/f.duration,begin=cursor,narrow=narrowGrip();
+ const project=q=>{const d=sub(q,cam.eye);return [cam.right,cam.up,cam.forward].map(axis=>d.reduce((sum,k,i)=>sum+k*axis[i],0))};
+ for(const side of [-1,1]){
+  const shoulder=[side*(.22-.07*narrow),-.31,.04],rest=[side*(.20-.07*narrow),-.22,.36];
+  const point=surfaceWorkPoint(f.boat,side>0?-1.13:-1.19,side>0?1.36:.99,side>0?-.88:-1.09);
+  const target=project(point),distance=hypot(...sub(target,shoulder));
+  const weight=smoothPart(min(p/.20,(1-p)/.24))*smoothPart((.92-distance)/.32);
+  const goal=mix(rest,sub(target,[0,.013,.075]),weight);
+  const arm=solveArm(side,shoulder,goal,0);
+  limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
+  glove(arm.wrist,unit(mix([side*-.19,.08,1],[side*.04,side>0?.04:-.22,1],weight)),side,.38-.24*weight,[1,0,0],true);
+  if(side<0)wristPAC(arm.elbow,arm.wrist);
+ }
+ for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
+}
 function surfaceDeckBlocked(b,u,v){
  if(abs(u)>2.28+1e-6||abs(v)>1.65+1e-6)return true;
  if(abs(u)<.37&&v>-.92&&v<-.20)return true; // helm pedestal
  if(u>1.12&&u<2.18&&v>-1.53&&v<-.28)return true; // radio
+ if(b.workshop&&surfaceWorkshopBlocked(u,v))return true;
  return !!(b.cargo&&u> -1.50&&u<.22&&v>.39&&v<1.43);
 }
 function surfaceDeckSlide(b,x,z){
@@ -5720,7 +5819,7 @@ function surfaceExitPoint(b){
  return null;
 }
 function surfaceTransfer(b,kind){
- if(b?.tier!==2||!state.builds.includes(b)||state.zone!==0||coop||motion.transfer||motion.climb||motion.task||draft||activeHabitat()||activeSub()||activeAir()||activeRover())return false;
+ if(b?.tier!==2||!state.builds.includes(b)||state.zone!==0||coop||motion.fabrication||motion.transfer||motion.climb||motion.task||draft||activeHabitat()||activeSub()||activeAir()||activeRover())return false;
  const from=[state.x,state.y,state.z],yaw=state.yaw,pitch=state.pitch,heading=b.heading||0;
  if(kind==='board'){
   const [u,v]=surfaceLocal(b,state.x,state.z);
@@ -5757,10 +5856,11 @@ function surfaceDeckCommand(b){
   const q=sitePoint(b,U,V),dx=q[0]-state.x,dz=q[1]-state.z,d=hypot(dx,dz);
   return d<1.38&&d>.18&&(dx*sin(state.yaw)-dz*cos(state.yaw))/d>.47;
  };
+ if(surfaceWorkshopReady(b))return {id:'workshop',label:'Usar bancada',hint:'Oficina de fabricação'};
  if(aim(0,-.49))return {id:'pilot',label:'Assumir o leme',hint:'Comando de navegação'};
  if(aim(1.65,-.91)&&u<1.25)return {id:'radio',label:'Usar rádio',hint:'Registros e sinal de bordo'};
  if(b.cargo&&aim(-.63,.96))return {id:'cargo',label:'Abrir baú',hint:'Armazenamento de bordo'};
- return {id:'pac',label:'PAC de bordo',hint:'Leme à frente · rádio à direita · saída pela popa'};
+ return {id:'pac',label:'PAC de bordo',hint:'Leme à frente · rádio à direita'+(b.workshop?' · oficina à esquerda':'')+' · saída pela popa'};
 }
 function surfaceRadio(b){
  if(activeDeck()!==b||surfaceDeckCommand(b).id!=='radio'||motion.transfer)return false;
@@ -5775,10 +5875,17 @@ function surfaceRadio(b){
  endPAC('Fechar rádio');return true;
 }
 function surfaceInventory(){
- const b=activeDeck();if(!b||motion.transfer)return false;
+ const b=activeDeck();if(!b||motion.transfer||motion.fabrication)return false;
  beginPAC('Inventário','Base navegável · '+floor(b.charge??100)+'% de carga','bag');
  pacResources(pacGroup('bag','Mochila','Equipamento e suprimentos pessoais.'));waterInventory();
+ pacGroup('craft','Fabricação',b.workshop?'Use a bancada a bombordo.':'Instale uma oficina no convés antes de fabricar.');
+ if(surfaceWorkshopReady(b))button('Abrir bancada de fabricação',workshopPanel,true);
+ gearButtons();
  pacGroup('build','Convés','Aproxime-se do leme, rádio ou baú para operar o equipamento.');
+ if(!b.workshop)button('Instalar oficina • 2 fibras + 4 ligas',()=>{
+  if(!installSurfaceWorkshop(b)){toast('Confira os materiais e libere a área a bombordo');return}
+  surfaceInventory();
+ }).disabled=!surfaceWorkshopInstallable(b);
  if(!b.cargo)button('Instalar baú • 1 fibra',()=>{
   if(activeDeck()!==b||b.cargo||state.fiber<1||surfaceDeckBlocked({...b,cargo:{}},...surfaceLocal(b,state.x,state.z))){toast('Libere o espaço do baú junto à popa');return}
   state.fiber--;b.cargo={fiber:0,alloy:0};save();surfaceInventory();
@@ -5789,10 +5896,11 @@ function surfaceInventory(){
  pacGroup('explore','Exploração');button('Mapa e frota',chart);endPAC();return true;
 }
 function surfaceAction(){
- if(motion.transfer||motion.climb||motion.task||draft)return;
+ if(motion.fabrication||motion.transfer||motion.climb||motion.task||draft)return;
  const b=activeDeck()||nearRaft();
  if(!b||b.tier!==2)return changeCrew();
  const cmd=surfaceDeckCommand(b);
+ if(cmd.id==='workshop')return workshopPanel();
  if(cmd.id==='radio')return surfaceRadio(b);
  if(cmd.id==='cargo')return cargoPanel(b);
  if(cmd.id==='pac')return surfaceInventory();
@@ -6011,7 +6119,7 @@ $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
  if(motion.climb)return;
- if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer||motion.transfer&&(state.sailing||motion.transfer.deck))return;
+ if(motion.fabrication||habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer||motion.transfer&&(state.sailing||motion.transfer.deck))return;
  if(activeRover()&&!orbit.active){roverMotion.lookX=clamp(roverMotion.lookX+dx*.004*settings.sensitivity,-1.15,1.15);roverMotion.lookY=clamp(roverMotion.lookY-dy*.004*settings.sensitivity,-.75,.68);return}
  if(activeAir()&&!orbit.active){airMotion.lookX=clamp(airMotion.lookX+dx*.004*settings.sensitivity,-1.02,1.02);airMotion.lookY=clamp(airMotion.lookY-dy*.004*settings.sensitivity,-.8,.8);return}
  if(activeSub()&&!orbit.active){
@@ -6128,7 +6236,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,climb:null,deckGround:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),bootPrints:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,climb:null,fabrication:null,deckGround:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),bootPrints:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -6818,6 +6926,7 @@ function update(dt){
  if(state.pin&&(state.pin.zone??0)===state.zone&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2&&(!activeAir()||activeAir().y-airGround(state.x,state.z)<3)){
   delete state.pin;save();toast('PAC • Ponto alcançado');
  }
+ if(motion.fabrication){if(keys.size||stick||look||heldActions.size||axisX||axisY)release();advanceSurfaceFabrication(dt)}
  let strafe=axisX+key('KeyD')-key('KeyA'),ahead=axisY+key('KeyW')-key('KeyS');
  const intensity=hypot(strafe,ahead);
  if(activeRover()){turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);driveRover(clamp(strafe,-1,1),clamp(ahead,-1,1),weather,dt);if(t-lastSave>6){save();lastSave=t}return}
@@ -7064,6 +7173,10 @@ function hud(){
   }else if(motion.transfer?.deck)$('goal').textContent='Base navegável · Acesso ao convés';
  }
  if(motion.transfer?.deck){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true}
+ if(motion.fabrication){
+  $('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;
+  $('goal').textContent='Oficina · '+floor(100*motion.fabrication.elapsed/motion.fabrication.duration)+'% · '+motion.fabrication.recipe.name;
+ }
  refreshControlFaces();
  if(t>toastTimer)$('toast').hidden=true;
 }
@@ -8662,6 +8775,7 @@ function bracePalm(wall,side,wrist,direction,across,bend,free,narrow){
  return [mix(direction,fingers,press),mix(across,right,press),bend+(.082-bend)*press];
 }
 function firstPersonHands(){
+ if(motion.fabrication)return surfaceFabricationHands(camera());
  if(motion.climb)return climbHands(camera());
  if(state.sailing||motion.transfer&&!motion.transfer.deck)return helmHands();
  const cam=camera(),m=motion,narrow=narrowGrip();
