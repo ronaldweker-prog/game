@@ -6,6 +6,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 
 public final class MainActivity extends Activity {
@@ -31,13 +32,20 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        game.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return !url.startsWith("file:///android_asset/");
-            }
-        });
+        game.setWebViewClient(new LocalClient());
         setContentView(game);
         game.loadUrl("file:///android_asset/index.html");
+    }
+    private static final class LocalClient extends WebViewClient {
+        private boolean blocked(String url) {
+            return !url.matches("file:///android_asset/index[.]html|http://(?:10(?:[.]\\d{1,3}){3}|192[.]168(?:[.]\\d{1,3}){2}|172[.](?:1[6-9]|2\\d|3[01])(?:[.]\\d{1,3}){2}|169[.]254(?:[.]\\d{1,3}){2})(?::\\d{1,5})?/?");
+        }
+        @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            return blocked(url);
+        }
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return blocked(request.getUrl().toString());
+        }
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
@@ -57,7 +65,8 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if (game != null) {
-            game.evaluateJavascript("typeof save==='function' && save(); typeof screen==='function' && screen('home');", null);
+            if (game.canGoBack()) game.goBack();
+            else game.evaluateJavascript("typeof save==='function' && save(); typeof screen==='function' && screen('home');", null);
         }
     }
 }

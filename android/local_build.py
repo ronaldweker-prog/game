@@ -19,16 +19,20 @@ def leb(n):
 def align(b):b.extend(b'\0'*(-len(b)%4))
 def lp(b):return u(len(b))+b
 ACT='Landroid/app/Activity;'; APP='Lbr/renascer/novomundo/avaliacao/MainActivity;'; WEB='Landroid/webkit/WebView;'; VIEW='Landroid/view/View;'; WIN='Landroid/view/Window;'; WSET='Landroid/webkit/WebSettings;'; CLIENT='Landroid/webkit/WebViewClient;'; BUNDLE='Landroid/os/Bundle;'; CTX='Landroid/content/Context;'; STR='Ljava/lang/String;'; CB='Landroid/webkit/ValueCallback;'
+SAFE='Lbr/renascer/novomundo/avaliacao/LocalClient;'
 url='file:///android_asset/index.html'
+allow=r'file:///android_asset/index[.]html|http://(?:10(?:[.]\d{1,3}){3}|192[.]168(?:[.]\d{1,3}){2}|172[.](?:1[6-9]|2\d|3[01])(?:[.]\d{1,3}){2}|169[.]254(?:[.]\d{1,3}){2})(?::\d{1,5})?/?'
 save="typeof save==='function' && save();"
 back=save+" typeof screen==='function' && screen('home');"
 def m(c,n,r,*p):return(c,n,r,p)
 ctor=m(APP,'<init>','V'); create=m(APP,'onCreate','V',BUNDLE); pause=m(APP,'onPause','V'); resume=m(APP,'onResume','V'); focus=m(APP,'onWindowFocusChanged','V','Z'); backM=m(APP,'onBackPressed','V')
 methods={ctor,create,pause,resume,focus,backM,m(ACT,'<init>','V'),m(ACT,'onCreate','V',BUNDLE),m(ACT,'onPause','V'),m(ACT,'onResume','V'),m(ACT,'onWindowFocusChanged','V','Z'),m(ACT,'requestWindowFeature','Z','I'),m(ACT,'getWindow',WIN),m(WIN,'addFlags','V','I'),m(WIN,'getDecorView',VIEW),m(VIEW,'setSystemUiVisibility','V','I'),m(WEB,'<init>','V',CTX),m(WEB,'getSettings',WSET),m(WEB,'setBackgroundColor','V','I'),m(WEB,'setWebViewClient','V',CLIENT),m(CLIENT,'<init>','V'),m(ACT,'setContentView','V',VIEW),m(WEB,'loadUrl','V',STR),m(WEB,'evaluateJavascript','V',STR,CB),m(WEB,'onPause','V'),m(WEB,'onResume','V')}
+safeCtor=m(SAFE,'<init>','V');safeOverride=m(SAFE,'shouldOverrideUrlLoading','Z',WEB,STR)
+methods.update({safeCtor,safeOverride,m(STR,'matches','Z',STR),m(WEB,'canGoBack','Z'),m(WEB,'goBack','V')})
 for n in ['setJavaScriptEnabled','setDomStorageEnabled','setAllowFileAccess','setAllowContentAccess','setAllowFileAccessFromFileURLs','setAllowUniversalAccessFromFileURLs','setMediaPlaybackRequiresUserGesture']:methods.add(m(WSET,n,'V','Z'))
 types=sorted({APP,WEB}|{t for c,n,r,p in methods for t in (c,r,*p)})
 short=lambda r,p: ''.join('L' if x.startswith(('L','[')) else x for x in (r,*p))
-strings=sorted(set(types)|{n for c,n,r,p in methods}|{short(r,p) for c,n,r,p in methods}|{'game',url,save,back})
+strings=sorted(set(types)|{n for c,n,r,p in methods}|{short(r,p) for c,n,r,p in methods}|{'game',url,save,back,allow})
 si={s:i for i,s in enumerate(strings)}; ti={t:i for i,t in enumerate(types)}
 protos=sorted({(r,p) for c,n,r,p in methods},key=lambda q:(ti[q[0]],tuple(ti[t] for t in q[1])))
 pi={q:i for i,q in enumerate(protos)}
@@ -52,7 +56,7 @@ a=call(ACT,'onCreate','V',[BUNDLE],[5,6],0x6f)+cn(0,1)+call(ACT,'requestWindowFe
 for n in ['setJavaScriptEnabled','setDomStorageEnabled','setMediaPlaybackRequiresUserGesture']:a+=call(WSET,n,'V',['Z'],[1,2])
 a+=cn(2,0)
 for n in ['setAllowFileAccess','setAllowContentAccess','setAllowFileAccessFromFileURLs','setAllowUniversalAccessFromFileURLs']:a+=call(WSET,n,'V',['Z'],[1,2])
-a+=obj(1,CLIENT)+call(CLIENT,'<init>','V',[],[1],0x70)+call(WEB,'setWebViewClient','V',[CLIENT],[0,1])+call(ACT,'setContentView','V',[VIEW],[5,0])+cs(1,url)+call(WEB,'loadUrl','V',[STR],[0,1])+[0x0e]
+a+=obj(1,SAFE)+call(SAFE,'<init>','V',[],[1],0x70)+call(WEB,'setWebViewClient','V',[CLIENT],[0,1])+call(ACT,'setContentView','V',[VIEW],[5,0])+cs(1,url)+call(WEB,'loadUrl','V',[STR],[0,1])+[0x0e]
 codes[create]=(7,2,2,a)
 def guarded(body):return field(0x54,0,4)+[0x38,2+len(body)]+body
 js=lambda v:cs(1,v)+cn(2,0)+call(WEB,'evaluateJavascript','V',[STR,CB],[0,1,2])
@@ -60,13 +64,18 @@ codes[pause]=(5,1,3,guarded(js(save)+call(WEB,'onPause','V',[],[0]))+call(ACT,'o
 codes[resume]=(5,1,2,call(ACT,'onResume','V',[],[4],0x6f)+guarded(call(WEB,'onResume','V',[],[0]))+immersive(4)+[0x0e])
 im=immersive(2)
 codes[focus]=(4,2,2,call(ACT,'onWindowFocusChanged','V',['Z'],[2,3],0x6f)+[0x338,2+len(im)]+im+[0x0e])
-codes[backM]=(5,1,3,guarded(js(back))+[0x0e])
+goback=call(WEB,'goBack','V',[],[0])+[0x0e]
+backcode=call(WEB,'canGoBack','Z',[],[0])+[0x10a,0x138,2+len(goback)]+goback+js(back)
+codes[backM]=(5,1,3,guarded(backcode)+[0x0e])
+codes[safeCtor]=(1,1,1,call(CLIENT,'<init>','V',[],[0],0x70)+[0x0e])
+# Block every navigation that is not our bundled page or an exact private LAN IPv4 root.
+codes[safeOverride]=(5,3,2,cs(0,allow)+call(STR,'matches','Z',[STR],[4,0])+[0x0a,0x0df,0x0100,0x0f])
 # DEX data sections; map order is physical offset order.
 off=112; maps=[]; sections=[]
 def reserve(typ,n,size):
  global off
  x=off;off+=n*size;maps.append((typ,n,x));return x
-sid=reserve(1,len(strings),4);tid=reserve(2,len(types),4);pid=reserve(3,len(protos),12);fid=reserve(4,1,8);mid=reserve(5,len(ms),8);cid=reserve(6,1,32)
+sid=reserve(1,len(strings),4);tid=reserve(2,len(types),4);pid=reserve(3,len(protos),12);fid=reserve(4,1,8);mid=reserve(5,len(ms),8);cid=reserve(6,2,32)
 dataoff=off;data=bytearray()
 def pos():return dataoff+len(data)
 def pad():data.extend(b'\0'*(-pos()%4))
@@ -78,22 +87,26 @@ for p in sorted({p for r,p in protos if p},key=lambda p:tuple(ti[t] for t in p))
 maps.append((0x2001,len(codes),pos()));co={}
 for q in sorted(codes,key=lambda q:mi[q]):
  pad();co[q]=pos();r,i,o,code=codes[q];data.extend(h(r,i,o,0)+u(0,len(code))+h(*code))
-cd=pos();maps.append((0x2000,1,cd))
-virtual=sorted([create,pause,resume,focus,backM],key=lambda q:mi[q])
-data.extend(leb(0)+leb(1)+leb(1)+leb(len(virtual))+leb(0)+leb(2))
-data.extend(leb(mi[ctor])+leb(0x10001)+leb(co[ctor]))
-prior=0
-for q in virtual:data.extend(leb(mi[q]-prior)+leb(4 if q in (pause,resume) else 1)+leb(co[q]));prior=mi[q]
+maps.append((0x2000,2,pos()));classdefs=[]
+for cls,supercls,constructor,members,hasfield in sorted([(APP,ACT,ctor,[create,pause,resume,focus,backM],True),(SAFE,CLIENT,safeCtor,[safeOverride],False)],key=lambda c:ti[c[0]]):
+ cd=pos();virtual=sorted(members,key=lambda q:mi[q])
+ data.extend(leb(0)+leb(int(hasfield))+leb(1)+leb(len(virtual)))
+ if hasfield:data.extend(leb(0)+leb(2))
+ data.extend(leb(mi[constructor])+leb(0x10001)+leb(co[constructor]))
+ prior=0
+ for q in virtual:
+  data.extend(leb(mi[q]-prior)+leb(4 if q in (pause,resume) else 1)+leb(co[q]));prior=mi[q]
+ classdefs.append(u(ti[cls],0x11,ti[supercls],0,0xffffffff,0,cd,0))
 pad();mo=pos();maps.append((0x1000,1,mo));maps.insert(0,(0,1,0))
 data.extend(u(len(maps))+b''.join(h(t,0)+u(n,o) for t,n,o in maps))
-body=b''.join(u(o) for o in so)+b''.join(u(si[t]) for t in types)+b''.join(u(si[short(r,p)],ti[r],tl.get(p,0)) for r,p in protos)+h(ti[APP],ti[WEB])+u(si['game'])+b''.join(h(ti[c],pi[r,p])+u(si[n]) for c,n,r,p in ms)+u(ti[APP],0x11,ti[ACT],0,0xffffffff,0,cd,0)+data
+body=b''.join(u(o) for o in so)+b''.join(u(si[t]) for t in types)+b''.join(u(si[short(r,p)],ti[r],tl.get(p,0)) for r,p in protos)+h(ti[APP],ti[WEB])+u(si['game'])+b''.join(h(ti[c],pi[r,p])+u(si[n]) for c,n,r,p in ms)+b''.join(classdefs)+data
 assert len(body)+112==pos()
-header=b'dex\n035\0'+b'\0'*24+u(112+len(body),112,0x12345678,0,0,mo,len(strings),sid,len(types),tid,len(protos),pid,1,fid,len(ms),mid,1,cid,len(data),dataoff)
+header=b'dex\n035\0'+b'\0'*24+u(112+len(body),112,0x12345678,0,0,mo,len(strings),sid,len(types),tid,len(protos),pid,1,fid,len(ms),mid,2,cid,len(data),dataoff)
 dex=bytearray(header+body);dex[12:32]=H.sha1(dex[32:]).digest();dex[8:12]=u(zlib.adler32(dex[12:])&0xffffffff)
 # Binary Android XML, resource identifiers for framework attributes.
-ids={'label':0x1010001,'name':0x1010003,'exported':0x1010010,'screenOrientation':0x101001e,'configChanges':0x101001f,'versionCode':0x101021b,'versionName':0x101021c,'minSdkVersion':0x101020c,'targetSdkVersion':0x1010270,'hardwareAccelerated':0x10102d3}
+ids={'label':0x1010001,'name':0x1010003,'exported':0x1010010,'screenOrientation':0x101001e,'configChanges':0x101001f,'versionCode':0x101021b,'versionName':0x101021c,'minSdkVersion':0x101020c,'targetSdkVersion':0x1010270,'hardwareAccelerated':0x10102d3,'usesCleartextTraffic':0x10104ec}
 N=0xffffffff; uri='http://schemas.android.com/apk/res/android'; pkg='br.renascer.novomundo.avaliacao'
-tags=[('manifest',[(None,'package',pkg),(uri,'versionCode',20261220),(uri,'versionName','0.45-avaliacao')]),('uses-sdk',[(uri,'minSdkVersion',26),(uri,'targetSdkVersion',34)]),('/uses-sdk',[]),('application',[(uri,'label','RENASCER: NOVO MUNDO'),(uri,'hardwareAccelerated',True)]),('activity',[(uri,'name',pkg+'.MainActivity'),(uri,'exported',True),(uri,'screenOrientation',6),(uri,'configChanges',0x484)]),('intent-filter',[]),('action',[(uri,'name','android.intent.action.MAIN')]),('/action',[]),('category',[(uri,'name','android.intent.category.LAUNCHER')]),('/category',[]),('/intent-filter',[]),('/activity',[]),('/application',[]),('/manifest',[])]
+tags=[('manifest',[(None,'package',pkg),(uri,'versionCode',20261221),(uri,'versionName','0.46-avaliacao')]),('uses-permission',[(uri,'name','android.permission.INTERNET')]),('/uses-permission',[]),('uses-sdk',[(uri,'minSdkVersion',26),(uri,'targetSdkVersion',34)]),('/uses-sdk',[]),('application',[(uri,'label','RENASCER: NOVO MUNDO'),(uri,'hardwareAccelerated',True),(uri,'usesCleartextTraffic',True)]),('activity',[(uri,'name',pkg+'.MainActivity'),(uri,'exported',True),(uri,'screenOrientation',6),(uri,'configChanges',0x484)]),('intent-filter',[]),('action',[(uri,'name','android.intent.action.MAIN')]),('/action',[]),('category',[(uri,'name','android.intent.category.LAUNCHER')]),('/category',[]),('/intent-filter',[]),('/activity',[]),('/application',[]),('/manifest',[])]
 resource_names=sorted(ids,key=ids.get);pool=resource_names+sorted(({uri,'android'}|{x.lstrip('/') for x,_ in tags}|{v for _,attrs in tags for ns,k,v in attrs if isinstance(v,str)}|{k for _,attrs in tags for ns,k,v in attrs})-set(resource_names))
 ix={x:i for i,x in enumerate(pool)}; raw=bytearray(); offsets=[]
 for s in pool:
@@ -112,8 +125,7 @@ for tag,attrs in tags:
  xml+=node(0x102,u(N,ix[tag])+h(20,20,len(attrs),0,0,0)+at)
 xml+=node(0x101,u(ix['android'],ix[uri]));xml=h(3,8)+u(8+len(xml))+xml
 # APK: store files, align each data offset to 4.
-page=(P/'index.html').read_text();needle='<button id="coopSetup">Expedição cooperativa</button>';assert page.count(needle)==1
-page=page.replace(needle,'<button id="coopSetup" disabled>Cooperação · navegador</button>')
+page=(P/'index.html').read_text();assert 'function lanAddress(input)' in page
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w') as z:
  for name,content in [('AndroidManifest.xml',xml),('classes.dex',dex),('assets/index.html',page.encode())]:
@@ -141,7 +153,7 @@ sig=key.sign(signed,padding.PKCS1v15(),hashes.SHA256());v2=lp(lp(lp(signed)+lp(l
 pair=S.pack('<Q',len(v2)+4)+u(0x7109871a)+v2
 size=len(pair)+24;block=S.pack('<Q',size)+pair+S.pack('<Q',size)+b'APK Sig Block 42'
 end=bytearray(unsigned[e:]);end[16:20]=u(central+len(block));apk=unsigned[:central]+block+unsigned[central:e]+end
-out=OUT/'RENASCER-Android-0.45.apk';out.write_bytes(apk)
+out=OUT/'RENASCER-Android-0.46.apk';out.write_bytes(apk)
 # Independent signature checks of final archive and manifest/dex structure.
 ed=apk.rfind(b'PK\x05\x06');cd2=S.unpack_from('<I',apk,ed+16)[0];bs=S.unpack_from('<Q',apk,cd2-24)[0];st=cd2-bs-8;assert st==central and apk[cd2-16:cd2]==b'APK Sig Block 42'
 fixed=bytearray(apk[ed:]);fixed[16:20]=u(st);assert digest([apk[:st],apk[cd2:ed],fixed])==d

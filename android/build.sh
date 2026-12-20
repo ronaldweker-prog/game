@@ -10,17 +10,9 @@ OUT="${OUTPUT_DIR:-$PWD/android/out}"
 mkdir -p "$OUT"; OUT="$(realpath "$OUT")"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/classes" "$WORK/dex" "$WORK/assets"
-# Solo: the offline Android package embeds the exact current game.
-# Cooperative rooms require the separate LAN server/browser, not file origin.
-python3 - "$WORK/assets/index.html" <<'PY'
-from pathlib import Path
-import sys
-page=Path('index.html').read_text()
-needle='<button id="coopSetup">Expedição cooperativa</button>'
-assert page.count(needle)==1
-page=page.replace(needle,'<button id="coopSetup" disabled title="Disponível no navegador com servidor de rede local">Cooperação · navegador</button>')
-Path(sys.argv[1]).write_text(page)
-PY
+# Embed the same current WebGL client. Its file-origin menu connects to
+# a trusted LAN server by navigation, not universal file access or CORS.
+cp index.html "$WORK/assets/index.html"
 javac -encoding UTF-8 --release 8 -cp "$PLATFORM" -d "$WORK/classes" android/src/MainActivity.java
 "$BT/d8" --lib "$PLATFORM" --min-api 26 --output "$WORK/dex" $(find "$WORK/classes" -name '*.class')
 "$BT/aapt2" link --manifest android/AndroidManifest.xml -I "$PLATFORM" -A "$WORK/assets" -o "$WORK/base.apk"
