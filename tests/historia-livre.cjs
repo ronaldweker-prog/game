@@ -26,7 +26,14 @@ for(let i=0;i<5;i++){
  interact();assert.notEqual(mode,'film');
 }
 assert.equal(state.stage,2);assert.equal(state.fiber,3);assert.equal(state.alloy,2);
-inventory();const craft=buttons.findLast(b=>b.textContent.startsWith('Montar respirador'));
+inventory();const blocked=buttons.findLast(b=>b.textContent.startsWith('Montar respirador'));
+assert.ok(blocked&&blocked.disabled);blocked.onclick();assert.equal(state.stage,2);assert.equal(state.fiber,3);
+play();Object.assign(state,{x:0,z:18,y:supportAt(0,18)+1.68,yaw:PI,pitch:0});resetMotion();velocity=0;swimming=false;
+keys.add('KeyW');for(let i=0;i<330&&state.z<25.22;i++)update(1/60);release();
+assert.ok(wreckInside());assert.ok(state.z>24.9);
+state.yaw=-PI/2;state.pitch=atan2(wreck.workshop[1]-state.y,abs(wreck.workshop[0]-state.x));
+assert.ok(workshopReady());hud();assert.ok($('act').textContent.includes('Usar bancada'));
+$('act').onclick();assert.equal(mode,'panel');const craft=buttons.findLast(b=>b.textContent.startsWith('Montar respirador'));
 assert.ok(craft&&!craft.disabled);
 state.alloy=1;craft.onclick();assert.equal(state.stage,2);assert.equal(state.fiber,3);
 state.alloy=2;craft.onclick();assert.equal(mode,'game');assert.equal(state.stage,3);

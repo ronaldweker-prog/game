@@ -303,7 +303,7 @@ uniform vec3 habLampA,habLampB,habLampDir;
 uniform float habLampPower,habInteriorPower;
 uniform float time,light,storm,lamp,wave;
 uniform int zone,renderTier;
-uniform sampler2D noiseMap,shadeMap;
+uniform sampler2D noiseMap,shadeMap,waterDetailMap;
 out vec4 color;
 float noise(vec2 q){return texture(noiseMap,q/256.).r;}
 float fb(vec2 q){return noise(q)*.5+noise(q*2.17)*.27+noise(q*4.74)*.15+noise(q*10.1)*.08;}
@@ -505,7 +505,7 @@ vec3 skyReflection(vec3 r){
  vec3 c=airSky(r);
  float h=r.y;
  vec2 uv=r.xz/(h+.09)*2.35+vec2(time*(.016+storm*.052),time*.006);
- float f=renderTier==0?noise(uv)*.72+noise(uv*2.17)*.28:noise(uv)*.6+noise(uv*2.17)*.28+noise(uv*4.74)*.12;
+ float f=renderTier==0?noise(uv):noise(uv)*.68+noise(uv*2.17)*.32;
  float veil=smoothstep(.50-.18*storm,.66-.15*storm,f)*smoothstep(.015,.17,h);
  vec3 clouds=mix(vec3(.59,.73,.81),vec3(.20,.29,.38),storm)*(.22+.78*light);
  return mix(c,clouds,veil);
@@ -516,28 +516,29 @@ float waterNoise(vec2 p){return textureLod(noiseMap,p/256.,0.).r;}
 float resolvedWave(float frequency,float pixel){
  return 1.-smoothstep(.37,2.05,frequency*pixel);
 }
+// Periodic, mipmapped detail tile replaces per-fragment gusts and short
+// wave trigonometry. Macro geometry waves remain matched to the hulls.
+vec4 waterDetail(vec2 p,float scale,float pixel){
+ float lod=clamp(log2(max(1.,pixel*scale*128.)),0.,7.);
+ return textureLod(waterDetailMap,p*scale,lod);
+}
 vec2 waterSlope(vec2 p,float distance,float depth){
- // Filter every wavelength against actual world-space pixel footprint;
- // the old unfiltered middle waves produced a moiré horizon on mobile.
  float pixel=max(.002,length(fwidth(p)));
  vec2 grad=vec2(.0385*cos(p.x*.7+time)*resolvedWave(.7,pixel),.042*cos(p.y*1.2-time)*resolvedWave(1.2,pixel));
- grad+=vec2(.37,.24)*(.36*storm*cos(dot(p,vec2(.37,.24))+time*1.8))*smoothstep(0.,4.,depth)*resolvedWave(.44,pixel);
- vec2 uv=p*vec2(1.4,.96)+vec2(time*.22,-time*.145);
- // Shift the phase continuously using an advected low-frequency gust
- // field; short waves no longer form a fixed plaid or straight stripes.
- float gust=waterNoise(p*.17+vec2(time*.039,-time*.024))-.5;
- float gust2=renderTier==0?-gust*.65:waterNoise(p*.23+vec2(37.2,12.8)+vec2(-time*.023,time*.041))-.5;
- vec2 a=normalize(vec2(.91,.41)),b=normalize(vec2(-.36,.93)),c=normalize(vec2(.52,-.85));
- float near=(1.-smoothstep(29.,86.,distance));
- grad+=a*(.102+.11*storm)*cos(dot(p,a)*1.97-time*1.62+gust*2.8)*resolvedWave(1.97,pixel);
- grad+=b*(.073+.075*storm)*cos(dot(p,b)*3.36+time*2.36+gust2*3.4)*resolvedWave(3.36,pixel);
- grad+=c*.052*cos(dot(p,c)*5.57-time*3.38+gust*3.7)*near*resolvedWave(5.57,pixel);
- float detail=near*resolvedWave(7.4,pixel);
- if(detail>.01&&renderTier>0){
-  vec2 chop=vec2(waterNoise(uv*3.7+vec2(16.,32.)),waterNoise(uv*3.9+vec2(53.,14.)))-.5;
-  grad+=chop*detail*(.12+.14*storm);
+ if(storm>.001)grad+=vec2(.37,.24)*(.36*storm*cos(dot(p,vec2(.37,.24))+time*1.8))*smoothstep(0.,4.,depth)*resolvedWave(.44,pixel);
+ float weight=1.-smoothstep(82.,200.,distance)*.89;
+ if(distance<185.){
+  vec2 a=waterDetail(p+vec2(time*.18,-time*.126),.168,pixel).rg*2.-1.;
+  grad+=a*(.145+.13*storm)*resolvedWave(2.1,pixel);
+  float near=1.-smoothstep(22.,76.,distance);
+  float fine=near*resolvedWave(6.6,pixel);
+  if(fine>.025&&renderTier>0){
+   vec2 q=vec2(p.y,-p.x)+vec2(time*.15,time*.21);
+   vec2 b=waterDetail(q,.44,pixel).rg*2.-1.;
+   grad+=vec2(-b.y,b.x)*fine*(.085+.08*storm);
+  }
  }
- return grad*(1.-smoothstep(82.,200.,distance)*.89);
+ return grad*weight;
 }
 // Local space with y=0 at the eaves. A single nearby cabin receives a
 // projected roof shadow and warm spill from the existing pendant bulb.
@@ -1045,15 +1046,19 @@ void main(){
    c*=.94+.06*noise(uv*42.);
   }
   if(P.y<0. && zone==0 && M!=37&&!dryHand){
-   vec2 warp=vec2(noise(uv*.85+time*.19),noise(uv*.92-time*.14))-.5;
-   vec2 p=uv+warp*.74+sun.xz*(-P.y)*.16;
-   float ripple=abs(noise(p*1.94+time*.162)-noise(p*1.65-time*.18));
-   float causticLine=exp(-18.*ripple)*(.55+.45*noise(p*2.7+time*.23));
-   // Absorption and rain soften projected wave light below the surface.
    float descent=max(0.,-P.y-2.);
    float caustic=exp(-descent*.12)*(1.-.82*storm)*light;
+   float illumination=caustic*max(0.,n.y);
+   float causticLine=0.;
+   if(illumination>.025&&dist<62.){
+    vec2 q=P.xz+sun.xz*(-P.y)*.16+vec2(time*.11,-time*.068);
+    float footprint=max(.002,length(fwidth(P.xz)));
+    causticLine=waterDetail(q,.49,footprint).b;
+    if(renderTier==2&&dist<11.)causticLine*=.75+.25*waterDetail(q+vec2(time*.07,6.),.82,footprint).b;
+    causticLine*=1.-smoothstep(36.,62.,dist);
+   }
    c=c*vec3(.43,.78,.88)*mix(vec3(1.),vec3(.26,.49,.68),1.-exp(-descent*.076))
-      +vec3(.115,.29,.26)*causticLine*max(0.,n.y)*caustic;
+      +vec3(.115,.29,.26)*causticLine*illumination;
   }
  }
  if(wet&&M!=37){
@@ -1063,18 +1068,21 @@ void main(){
   c*=mix(vec3(1.),vec3(.54,.79,.94),1.-exp(-dist*.028));
   c=mix(c,deep,1.-exp(-dist*(.072+.014*storm+.0015*descent)));
   float rayFade=(.27+.73*smoothstep(-.20,.66,v.y))*exp(-descent*.135)*(1.-.82*storm)*light;
-  // Three inexpensive samples integrate scattered sunlight through a
-  // moving field of caustic columns fixed to the world, not to the screen.
-  float scattered=0.;
-  float range=min(dist,18.);
-  for(int j=0;j<3;j++){
-   float along=(float(j)+.5)*range/3.;
-   vec3 q=eye+v*along;
-   vec2 reach=(q.xz+sun.xz*max(0.,-q.y)/max(.26,sun.y))*.72+vec2(time*.046,-time*.039);
-   float veil=noise(reach)*.70+noise(reach*1.87)*.30;
-   scattered+=smoothstep(.42,.77,veil)*exp(-max(.0,-q.y)*.038);
+  // Integrate a single projected light column on mobile; Ultra uses
+  // two samples near the viewer. No screen-space ray marching.
+  if(rayFade>.025){
+   float range=min(dist,18.);
+   vec3 q=eye+v*range*.56;
+   vec2 reach=q.xz+sun.xz*max(0.,-q.y)/max(.26,sun.y)+vec2(time*.046,-time*.039);
+   float veil=waterDetail(reach,.086,.095).a;
+   float scattered=smoothstep(.37,.76,veil)*exp(-max(.0,-q.y)*.038);
+   if(renderTier==2&&range>3.){
+    vec3 q2=eye+v*range*.24;
+    vec2 reach2=q2.xz+sun.xz*max(0.,-q2.y)/max(.26,sun.y)+vec2(time*.046,-time*.039);
+    scattered=mix(scattered,smoothstep(.37,.76,waterDetail(reach2,.086,.095).a)*exp(-max(.0,-q2.y)*.038),.42);
+   }
+   c+=vec3(.052,.16,.143)*scattered*rayFade*(1.-exp(-range*.16));
   }
-  c+=vec3(.052,.16,.143)*scattered*.33*rayFade*(1.-exp(-range*.16));
  }else if(zone==1)c=mix(c,vec3(.008,.045,.088),1.-exp(-dist*.047));
  if(M!=5 && M!=37 && zone!=1&&!dryHand){
   c*=mix(vec3(.16,.27,.46),vec3(1.),light)*(1.-.29*storm);
@@ -1198,6 +1206,35 @@ const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+// One 128x128 original periodic texture, ~85 KiB including mipmaps.
+// RG: multi-direction slopes, B: light focusing, A: diffuse light columns.
+function makeWaterDetail(n=128){
+ const bytes=new Uint8Array(n*n*4);
+ const waves=[[2,1,.75,.18],[-1,3,.54,1.8],[4,-2,.34,2.4],[5,3,.23,4.1],[-3,7,.17,.7]];
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const u=x/n*TAU,v=y/n*TAU;let dx=0,dz=0,h=0;
+  for(const [fx,fz,a,phase] of waves){
+   const w=fx*u+fz*v+phase,k=a*cos(w),length=hypot(fx,fz);
+   dx+=k*fx/length;dz+=k*fz/length;h+=a*sin(w);
+  }
+  const warp=.30*sin(2*u+3*v)+.23*cos(4*u-v);
+  const lace=Math.exp(-6.5*abs(sin(3*u+2*v+warp)-sin(2*u-3*v-warp)));
+  const i=(y*n+x)*4;
+  bytes[i]=Math.round(255*clamp(.5+.31*dx,0,1));bytes[i+1]=Math.round(255*clamp(.5+.31*dz,0,1));
+  bytes[i+2]=Math.round(255*clamp(lace*(.77+.23*cos(u-3*v)),0,1));bytes[i+3]=Math.round(255*clamp(.5+h*.21,0,1));
+ }
+ return bytes;
+}
+const waterDetailTexture=gl.createTexture();
+gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,waterDetailTexture);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,128,128,0,gl.RGBA,gl.UNSIGNED_BYTE,makeWaterDetail());
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.uniform1i(gl.getUniformLocation(program,'waterDetailMap'),3);
+gl.activeTexture(gl.TEXTURE0);
 gl.enable(gl.DEPTH_TEST);
 gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
 
@@ -2990,7 +3027,7 @@ function glacier(){
 // A coastal survey vessel, stranded after the collapse. Full-scale
 // walkable deck, fixed collision geometry and the actual radio console.
 // Only campaign worlds explicitly initialized with this layout receive it.
-const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,1.86,30.82]};
+const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,1.86,30.82],workshop:[-1.76,2.03,25.22]};
 function wreckPresent(){return state.zone===0&&state.wreckIntro===true&&!coop}
 function wreckInside(x=state.x,z=state.z){return wreckPresent()&&abs(x)<2.56&&z>23.45&&z<31.79}
 function wreckFloor(x,z){
@@ -3010,6 +3047,51 @@ function wreckRadio(){
  if(!wreckRadioReady())return false;
  if(state.stage===0){chime(176,.18);chime(392,.26);nextStage();return true}
  storyRecord(story[0],play);return true;
+}
+function workshopRequired(){return !!(state.workshopMode&&wreckPresent())}
+function workshopReady(){
+ if(!wreckInside()||state.stage<1||swimming||state.sailing||motion.transfer||motion.task)return false;
+ const cam=camera(),delta=sub(wreck.workshop,cam.eye),d=hypot(...delta);
+ return d<2.05&&d>.25&&delta.reduce((a,v,i)=>a+v*cam.forward[i],0)/d>.70&&cameraLimit(cam.eye,delta,wreck)>.97;
+}
+const gearRecipes=[
+ {id:'breath',name:'Montar respirador',fiber:3,alloy:2,known:()=>state.stage>=2,done:()=>state.stage>=3},
+ {id:'tank',name:'Reforçar respirador',fiber:2,alloy:3,known:()=>state.stage>=3,done:()=>state.extendedTank},
+ {id:'liner',name:'Costurar forro térmico',fiber:2,alloy:1,known:()=>state.stage>=3,done:()=>state.liner},
+ {id:'collector',name:'Fabricar coletor',fiber:0,alloy:1,known:()=>state.stage>=3,done:()=>state.hasCollector}
+];
+function gearCanBuild(r){
+ return state.zone===0&&r.known()&&!r.done()&&state.fiber>=r.fiber&&state.alloy>=r.alloy&&
+  (!workshopRequired()||workshopReady())&&(!swimming||r.id==='collector'&&!workshopRequired())&&!state.sailing&&!motion.transfer;
+}
+function buildGear(r){
+ if(!gearCanBuild(r))return false;
+ if(r.id==='tank'){if(!installDiveTank())return false;play();return true}
+ state.fiber-=r.fiber;state.alloy-=r.alloy;
+ if(r.id==='breath'){delete state.pin;nextStage();return true}
+ if(r.id==='liner')state.liner=true;
+ if(r.id==='collector')state.hasCollector=state.collector=true;
+ chime(560,.25);save();play();toast(r.name+' · equipamento instalado');return true;
+}
+function gearLabel(r){return r.name+' • '+(r.fiber?r.fiber+' fibras + ':'')+r.alloy+' liga'+(r.alloy>1?'s':'')}
+function gearButtons(){
+ for(const r of gearRecipes){
+  if(!r.known())continue;
+  if(r.done()){if(r.id==='breath')pacCopy('<p>Respirador equipado</p>');else pacCopy('<p>'+r.name+' · instalado</p>');continue}
+  button(gearLabel(r),()=>{if(!buildGear(r))toast('Aproxime-se da bancada e confirme os materiais')},r.id==='breath').disabled=!gearCanBuild(r);
+ }
+}
+function workshopPanel(){
+ if(!workshopReady())return false;
+ beginPAC('Bancada de fabricação','Cabine · terminal de montagem','craft');
+ const bag=pacGroup('bag','Materiais','Suprimentos reais disponíveis');pacResources(bag);
+ pacGroup('craft','Receitas','Escolha o equipamento. Os materiais só são consumidos após confirmar uma receita disponível.');
+ gearButtons();endPAC('Sair da bancada');return true;
+}
+function markWorkshop(){
+ if(state.stage===2&&workshopRequired())delete state.pin;
+ else{const [x,,z]=wreck.workshop;state.pin={x,z}}
+ save();play();
 }
 function drawWreckRadio(){
  const on=state.stage>0;
@@ -3107,6 +3189,21 @@ function wreckShell(){
  // Interior floor lanes with non-slip strips; a central aisle remains clear.
  for(let z=f+.3;z<b-.2;z+=.66)for(const sign of [-1,1]){
   box(sign<0?-1.85:1.05,sign<0?-1.05:1.85,d+.002,d+.006,z,z+.52,dark);
+ }
+ // Physical fabrication bench, open worktop and recessed instrument face.
+ box(-2.55,-1.85,d+.07,d+.85,24.65,25.79,dark);
+ box(-2.62,-1.72,d+.85,d+1.02,24.53,25.91,steel);
+ wall(-2.2,24.68,-2.2,25.76,d,d+1.02,.39);
+ box(-2.58,-2.35,d+1.02,d+1.55,24.57,25.87,shell);
+ box(-2.35,-2.33,d+1.12,d+1.45,24.75,25.68,[.035,.16,.18],39);
+ for(let k=0;k<5;k++){
+  box(-2.326,-2.31,d+1.18,d+1.22,24.82+k*.14,24.9+k*.14,k===2?amber:aqua,4);
+  box(-2.19,-1.94,d+1.023,d+1.034,24.7+k*.21,24.82+k*.21,metal,39);
+ }
+ for(const z of [24.68,25.76]){
+  line([-2.43,d+1.02,z],[-2.43,d+1.72,z],.035,steel);
+  line([-2.43,d+1.72,z],[-1.92,d+1.72,z],.032,steel);
+  oval([-1.92,d+1.7,z],[.065,.045,.065],[.52,.77,.73],4,8);
  }
  // A console stands inside the rearmost cabin, not in the inventory menu.
  box(-1.63,1.63,d,d+.95,31.03,31.86,dark);
@@ -3281,7 +3378,7 @@ const resources=[[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-
  }))
 ];
 const spawns=[[0,18],[0,16],[0,16],[0,17]];
-const fresh=()=>({calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:18,yaw:0,pitch:-.1,stage:0,loot:[],fiber:0,alloy:0,cold:0,oxygen:100,hp:100,stamina:100,third:false,builds:[],ending:-1,clock:0});
+const fresh=()=>({workshopMode:true,calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:18,yaw:0,pitch:-.1,stage:0,loot:[],fiber:0,alloy:0,cold:0,oxygen:100,hp:100,stamina:100,third:false,builds:[],ending:-1,clock:0});
 function read(key,fallback){
  try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}
 }
@@ -3917,7 +4014,7 @@ function nextStage(){
  save();
  // Only encounters and the final discovery are directed scenes. Resource
  // gathering, assembly and radio transmissions do not take the camera.
- if(found===1||found===2){play();toast(found===1?'Materiais reunidos • abra a mochila para fabricar':'Respirador equipado • prossiga até a antena');return}
+ if(found===1||found===2){play();toast(found===1?(workshopRequired()?'Materiais reunidos • volte à bancada da cabine':'Materiais reunidos • abra a mochila para fabricar'):'Respirador equipado • prossiga até a antena');return}
  if(found===0||found===3||found===6||found===7){
   storyRecord(previous,play);return
  }
@@ -3946,6 +4043,11 @@ function target(){
   });
   label=resources[id]?.[2]?'Pegar liga':'Pegar fibra';
   task='Fibras '+state.fiber+'/3   •   Ligas '+state.alloy+'/2';
+ }
+ if(state.stage===2&&workshopRequired()){
+  const onDeck=wreckFloor(state.x,state.z)>-Infinity;
+  const [x,y,z]=wreckInside()?wreck.workshop:[0,wreck.deck+1.45,onDeck?24:19];
+  return {area:'Oficina de bordo',task:wreckInside()?'Olhe para a bancada de fabricação':'Volte à embarcação para fabricar o respirador',label:'Usar bancada',x,y,z,dist:hypot(x-state.x,y-state.y,z-state.z),id:-1,ready:workshopReady()};
  }
  if(state.stage===2){x=state.x;z=state.z}
  const y=height(x,z)+(state.stage===4?3:1.3);
@@ -4114,6 +4216,7 @@ function interact(){
  if(activeHabitat())return habitatPanel();
  if(activeSub())return enterExitSub();
  if(draft)return finishSite(true);
+ if(workshopReady())return workshopPanel();
  if(wreckRadioReady())return wreckRadio();
  let goal=target();
  if(motion.transfer||motion.task)return;
@@ -5415,38 +5518,21 @@ function inventory(){
  }).disabled=state.hp>=100&&state.stamina>=100;
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
  button('Personalizar tripulante',characterMenu);
- pacGroup('craft','Fabricação','Monte e aprimore equipamentos usando os recursos da mochila.');
- if(state.stage<3&&!state.free){
-  pacCopy('<p>Respirador: receita de 3 fibras e 2 ligas.</p>');
-  button('Montar respirador • 3 fibras + 2 ligas',()=>{
-   if(state.stage!==2||state.fiber<3||state.alloy<2)return;
-   state.fiber-=3;state.alloy-=2;nextStage();
-  },true).disabled=state.stage!==2||state.fiber<3||state.alloy<2;
-  if(state.stage<2)pacCopy('<p>Descubra o sinal de Lia e reúna os materiais para desbloquear a receita.</p>');
- }
- if(state.stage>=3)pacCopy('<p>Respirador equipado · '+(state.zone===0?'Mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
- if(state.zone===3)pacCopy('<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor.</small>');
- if(state.zone===0&&state.stage>=3){
-  if(state.extendedTank)pacCopy('<p>Respirador reforçado · 32% menos consumo de O₂</p>');
-  else button('Reforçar respirador • 2 fibras + 3 ligas',()=>{
-   if(installDiveTank())play();
-   else toast('Faça a montagem fora da água, com os materiais necessários');
-  }).disabled=swimming||state.fiber<2||state.alloy<3;
-  pacCopy('<p>Frio acumulado · '+floor(state.cold||0)+'% · '+(state.liner?'Forro térmico instalado':'Traje básico')+'</p>');
-  if(!state.liner&&!swimming&&!state.sailing){
-   button('Costurar forro térmico • 2 fibras + 1 liga',()=>{
-    if(state.liner||swimming||state.sailing||state.fiber<2||state.alloy<1)return;
-    state.fiber-=2;state.alloy--;state.liner=true;
-    save();play();toast('Forro instalado • menor perda de calor');
-   }).disabled=state.fiber<2||state.alloy<1;
-  }
-  if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
-   if(state.alloy<1||state.hasCollector)return;
-   state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
-  }).disabled=state.alloy<1;
-  else button(state.collector?'Guardar coletor':'Equipar coletor',()=>{
+ pacGroup('craft','Fabricação','Receitas e equipamentos. A oficina de bordo combina os materiais.');
+ if(workshopRequired()&&!workshopReady()){
+  pacCopy('<p>A fabricação de equipamento requer a bancada física da embarcação. Você pode consultar receitas aqui.</p>');
+  button('Localizar bancada',markWorkshop,true);
+ }else if(workshopReady())button('Abrir bancada de fabricação',workshopPanel,true);
+ if(state.stage<2)pacCopy('<p>Descubra o sinal de Lia e reúna os materiais para desbloquear o respirador.</p>');
+ if(state.zone===0){
+  gearButtons();
+  if(state.stage>=3&&state.hasCollector)button(state.collector?'Guardar coletor':'Equipar coletor',()=>{
    state.collector=!state.collector;save();play();
   });
+ }
+ if(state.stage>=3)pacCopy('<p>Mantenha ↓ ou C para mergulhar. '+(state.extendedTank?'Respirador reforçado instalado.':'')+'</p>');
+ if(state.zone===3)pacCopy('<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor.</small>');
+ if(state.zone===0&&state.stage>=3){
   pacGroup('bag','Mochila');
   button('Recolher material próximo',()=>{
    play();if(!collectMarine()&&!collectMaterial(nearbyMaterial()))toast('Aproxime-se e olhe para o material');
@@ -6768,7 +6854,7 @@ function hud(){
  const boat=nearRaft();
  const aboard=state.sailing;
  $('jump').hidden=aboard;$('jump').ariaLabel=swimming?'Subir':'Pular';
- const direct=!g.ready&&(wreckRadioReady()?{label:'Rádio da cabine'}:facingLia()?{label:'Falar com Lia'}:stationTarget());
+ const direct=!g.ready&&(workshopReady()?{label:'Usar bancada'}:wreckRadioReady()?{label:'Rádio da cabine'}:facingLia()?{label:'Falar com Lia'}:stationTarget());
  const tap=!g.ready&&facingPurifier();
  const garden=!g.ready&&!tap&&facingGarden();
  const kitchen=!g.ready&&!tap&&!garden&&facingGarden('kitchen');

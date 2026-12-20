@@ -61,6 +61,8 @@
 
 - Ronald reforçou a referência central de exploração oceânica para mecânicas, controles, perspectiva, veículos, hábitats, equipamentos, narrativa ambiental e qualidade visual. Projeto original: conduzir a descoberta pela história de Lia, VISÃO e demais sistemas de RENASCER; não importar nem reproduzir personagens, designs, interface, níveis ou cenas da obra de referência. Prioridade de redesign: experiência no mar desde a primeira sessão, equipamento realmente visível, naves de escala humana com interiores percorríveis e funções concretas.
 
+- Fabricação de equipamentos deve privilegiar bancadas/estações físicas acessíveis no espaço 3D, com o PAC para consulta de receitas, navegação e gestão de recursos; evitar menus sem vínculo com o mundo. Preservar saves e opções de sobrevivência fora da embarcação inicial.
+
 ## Regras de preservação
 1. Quando confirmado, não substituir por proposta ou conteúdo genérico.
 2. Quando proposto, rotular como proposta.
