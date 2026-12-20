@@ -3455,12 +3455,18 @@ function dockyard(raft){
 function helmGrip(side,steer){
  return [side*.235,1.22-side*.065*steer,.475+side*.055*steer];
 }
+const raftHullCache=new Map();
 function drawRaft(b){
- const start=cursor,heading=b.heading||0;
+ const heading=b.heading||0;
  const leaving=motion.transfer&&!state.sailing&&motion.transfer.origin[0]===b.x&&motion.transfer.origin[2]===b.z;
  const turn=state.sailing&&state.builds[state.vessel]===b?motion.rudder:
             leaving?releaseSteering(motion.transfer):0;
- hull(b);
+ const tier=b.tier||0,crop=tier===2&&state.economy.regen>=b.nextHarvest;
+ const roof=tier===2&&!(state.third&&state.sailing&&state.builds[state.vessel]===b);
+ const part=cachedPart(raftHullCache,tier+'/'+Number(crop)+'/'+Number(roof),()=>hull({x:0,z:0,tier},crop,roof));
+ const dy=deckHeight(b)-.35,cy=cos(heading),sy=sin(heading);
+ appendPart(part,[b.x,dy,b.z],[[cy,0,sy],[0,1,0],[-sy,0,cy]]);
+ const start=cursor;
  if(b.cargo)deckChest(b.x,b.z,b.cargo);
  const hub=[b.x,1.57,b.z-.475];
  rod([b.x,.3,b.z-.7],hub,.085,.054,metal);
@@ -3474,7 +3480,6 @@ function drawRaft(b){
   rod(pole,add(pole,[0,.71,0]),.037,.037,metal);
   rod(add(pole,[0,.71,0]),add(pole,[0,.785,0]),.049,.049,side<0?amber:aqua,4);
  }
- const dy=deckHeight(b)-.35,cy=cos(heading),sy=sin(heading);
  for(let i=start;i<cursor;i+=10){
   const x=vertices[i]-b.x,z=vertices[i+2]-b.z;
   vertices[i]=b.x+x*cy-z*sy;
@@ -3521,11 +3526,28 @@ function pontoon(x,z){
  rod([x,.535,z-1.95],[x,.535,z+1.95],.047,.047,[.12,.20,.22],0,8);
  for(const v of [-1.8,1.55])rod([x,.58,z+v],[x,.58,z+v+.36],.021,.021,aqua,4,6);
 }
-function hull(b){
+function hull(b,crop=false,roof=false){
  const {x,z}=b;
  const tier=b.tier||0;
  const width=4+tier*2;
  for(let i=-width;i<=width;i++)rod([x+i*.34,.17,z-2],[x+i*.34,.17,z+2],.18,.18,wood,6);
+ // A real level walking surface matches deckHeight, with individual
+ // mechanically fastened slats over the sealed timber flotation pieces.
+ const w=width*.34+.157;
+ for(let j=0;j<16;j++){
+  const z0=z-1.98+j*.2475,z1=z0+.238;
+  const value=.92+.12*sin(j*7.171),tint=tier?[.43*value,.41*value,.35*value]:[.48*value,.30*value,.155*value];
+  quad([x-w,.35,z0],[x-w,.35,z1],[x+w,.35,z1],[x+w,.35,z0],tint,tier?39:6,[0,1,0]);
+  for(const side of [-1,1]){
+   const u=x+side*(w-.12);
+   quad([u-.026,.351,z0+.043],[u-.026,.351,z0+.081],[u+.026,.351,z0+.081],[u+.026,.351,z0+.043],metal,0,[0,1,0]);
+  }
+ }
+ for(const side of [-1,1]){
+  const u=x+side*w;
+  rod([u,.31,z-1.98],[u,.31,z+1.98],.036,.036,tier?metal:wood,0,8);
+  if(tier)for(const v of [-1.55,1.55])quad([u-side*.14,.352,z+v-.085],[u-side*.14,.352,z+v+.085],[u-side*.04,.352,z+v+.085],[u-side*.04,.352,z+v-.085],[.68,.39,.09],39,[0,1,0]);
+ }
  if(!tier)return;
  for(let sign of [-1,1]){
   const u=x+sign*width*.34;
@@ -3541,11 +3563,11 @@ function hull(b){
    for(let i=0;i<5;i++){
     const v=z-1.45+.72*i;
     rod([u,.56,v],[u,.8,v],.22,.25,metal);
-    if(state.economy.regen>=b.nextHarvest)oval([u,1,v],[.23,.3,.23],[.23,.65,.18],3,8);
+    if(crop)oval([u,1,v],[.23,.3,.23],[.23,.65,.18],3,8);
    }
   }
  }
- if(tier===2&&!(state.third&&state.sailing&&state.builds[state.vessel]===b))quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
+ if(tier===2&&roof)quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
 }
 
 function start(){
@@ -9415,8 +9437,9 @@ function subCamera(dt){
 }
 // Hull loft and separate cabin frame built from original geometry.
 // External glazing is reflective; inside the optical viewport is unobstructed.
-function drawSub(b,cabin){
- const at=(u,h,v)=>subPoint(b,u,h,v),detail=cabin||hypot(state.x-b.x,state.y-b.y,state.z-b.z)<16;
+const subHullCache=new Map();
+function subHullGeometry(b,cabin,detail,hatch,reinforced){
+ const at=(u,h,v)=>subPoint(b,u,h,v);
  const rings=detail?24:14,grey=[.20,.30,.34],shell=[.56,.65,.62],glass=[.035,.15,.19],yellow=[.95,.59,.14],navy=[.08,.12,.14];
  const ring=(v,rx,ry,i)=>at(rx*cos(TAU*i/rings),ry*sin(TAU*i/rings),v);
  const band=(v,rx,ry,tint,thick=.032)=>{
@@ -9433,7 +9456,7 @@ function drawSub(b,cabin){
  };
  for(let i=0;i<loft.length-1;i++)for(let j=0;j<rings;j++){
   const [v,r,h]=loft[i],[w,R,H]=loft[i+1];
-  const hatchOpen=subTransferOpen()>.03&&i===2&&sin(TAU*(j+.5)/rings)>.89;
+  const hatchOpen=hatch&&i===2&&sin(TAU*(j+.5)/rings)>.89;
   const open=hatchOpen||cabin&&(w>1.35||w>.16&&sin(TAU*(j+.5)/rings)>-.5);
   if(open)continue;
   const viewport=v>=.16&&sin(TAU*(j+.5)/rings)>-.44;
@@ -9444,6 +9467,36 @@ function drawSub(b,cabin){
   }
  }
  for(const [v,r,h] of [[-.76,.91,.82],[.16,.94,.85],[.83,.85,.76],[1.35,.63,.58]])band(v,r,h,metal,.045);
+ if(reinforced)for(const [v,r,h] of [[-.48,.925,.845],[.54,.91,.80]])band(v,r,h,yellow,.047);
+ if(!cabin){
+  // Two useful maintenance panels in the original pressure shell:
+  // raised gasket, protective ceramic plate and four flush fasteners.
+  for(const side of [-1,1]){
+   const frame=(h,v,offset=0)=>{const f=(v+.75)/.91,r=.9+.03*f,H=.81+.03*f;return at(side*(r*sqrt(1-(h/H)**2)+offset),h,v)};
+   const plate=(h,v,H,V,offset,tint,mat)=>{
+    for(let j=0;j<3;j++){
+     const low=h+(H-h)*j/3,high=h+(H-h)*(j+1)/3;
+     const a=frame(low,v,offset),d=frame(high,v,offset),b0=frame(low,V,offset),c0=frame(high,V,offset);
+     quad(a,b0,c0,d,tint,mat,unit([side*cos(b.heading),(low+high)*.67,side*sin(b.heading)]));
+    }
+   };
+   plate(-.19,-.59,.12,-.10,.008,navy,39);
+   plate(-.16,-.56,.09,-.13,.016,grey,39);
+   if(detail){
+    for(const h of [-.13,.065])for(const v of [-.525,-.165])rod(frame(h,v,.018),frame(h,v,.024),.016,.016,shell,39,8);
+    for(let j=0;j<4;j++)plate(-.085,-.46+j*.062,-.053,-.412+j*.062,.021,metal,39);
+   }
+  }
+ }
+}
+function drawSub(b,cabin){
+ const at=(u,h,v)=>subPoint(b,u,h,v),detail=cabin||hypot(state.x-b.x,state.y-b.y,state.z-b.z)<16;
+ const rings=detail?24:14,grey=[.20,.30,.34],shell=[.56,.65,.62],glass=[.035,.15,.19],yellow=[.95,.59,.14],navy=[.08,.12,.14];
+ const hatch=subTransferOpen()>.03,reinforced=!!b.reinforced;
+ const key=[cabin,detail,hatch,reinforced].map(Number).join('/');
+ const part=cachedPart(subHullCache,key,()=>subHullGeometry({x:0,y:0,z:0,heading:0},cabin,detail,hatch,reinforced));
+ const c=cos(b.heading),s=sin(b.heading);
+ appendPart(part,[b.x,b.y,b.z],[[c,0,s],[0,1,0],[-s,0,c]]);
  for(const side of [-1,1]){
   const u=side*1.02;
   // Twin shrouded thrusters: intake cage, hub and blades.
@@ -9493,7 +9546,6 @@ function drawSub(b,cabin){
   for(let u=-.4;u<.39;u+=.2)for(let v=-1.23;v<-.79;v+=.22)
    quad(at(u,.64,v),at(u+.18,.64,v),at(u+.18,.64,v+.20),at(u,.64,v+.20),glass,12);
  }
- if(b.reinforced)for(const [v,r,h] of [[-.48,.925,.845],[.54,.91,.80]])band(v,r,h,yellow,.047);
  if(!cabin)return;
  // Instrument console, separate pressure/cell meters and dual grips.
  const a=at;
