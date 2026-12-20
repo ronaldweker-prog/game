@@ -171,6 +171,7 @@ in vec3 P,N,C;
 flat in int M,viewHand;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
+uniform vec3 climbPalmL,climbPalmR,climbPalmWeight;
 uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
 uniform vec3 cabinOrigin,cabinAxis;
 uniform float cabinFade,cabinLamp;
@@ -637,6 +638,12 @@ void main(){
    }
    c*=1.-occlusion;
   }
+  if(zone==0&&M==1&&climbPalmWeight.x+climbPalmWeight.y>0.){
+   vec3 dl=P-climbPalmL,dr=P-climbPalmR;
+   float l=(1.-smoothstep(.035,.17,length(dl.xz)))*(1.-smoothstep(.07,.20,abs(dl.y)))*climbPalmWeight.x;
+   float r=(1.-smoothstep(.035,.17,length(dr.xz)))*(1.-smoothstep(.07,.20,abs(dr.y)))*climbPalmWeight.y;
+   c*=1.-.40*max(l,r);
+  }
   if(zone==0&&(M==1||M==14)&&P.y>.1){
    float animalShade=0.;
    for(int i=0;i<2;i++){
@@ -904,7 +911,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -2468,7 +2475,7 @@ const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 $('hud').classList.toggle('pc',!touch);
 $('play').textContent=saved?'Continuar':'Iniciar história';
 function save(){
- if(coop)return;
+ if(coop||motion.climb)return;
  if(lia&&lia.zone===state.zone&&state.stage>=6){
   const {zone,z,yaw,waiting}=lia;
   state.escort={zone,z,yaw,waiting};
@@ -2561,7 +2568,7 @@ function release(){
  $('nub').style.transform='';$('stick').style.left='';$('stick').style.top='';
 }
 function screen(next){
- if(next!=='game')motion.task=null;
+ if(next!=='game'){cancelClimb();motion.task=null;}
  studio=null;
  if(next!=='game')draft=null;
  mode=next;release();
@@ -3166,7 +3173,7 @@ function deckChest(x,z,cargo){
 
 function interact(){
  if(coop){if(mode==='game')coopInteract();return}
- if(mode!=='game'||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer)return;
+ if(mode!=='game'||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer)return;
  if(activeRover()||nearRover())return enterExitRover();
  if(activeAir()){if(airMotion.job)return abortAir();if(airDock(activeAir())||activeAir().grounded)return enterExitAir();return airPanel()}
  if(nearAir())return enterExitAir();
@@ -3193,7 +3200,7 @@ function interact(){
   if(nearbyMaterial()<0){const survey=outerSurveyTarget();if(survey&&surveyOuter(survey)){hud();return}if(recordWildlife())return}
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
- if(!goal.ready){toast('Siga o marcador dourado');return}
+ if(!goal.ready){if(beginClimb())return;toast('Siga o marcador dourado');return}
  motion.meal=null;motion.pickup=null;motion.reach=.42;chime(554);
  if(state.free)return exchange();
  if(state.stage===1){
@@ -4531,6 +4538,7 @@ function landingPoint(boat){
  return best;
 }
 function changeCrew(){
+ if(motion.climb)return;
  if(subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||activeHabitat())return;
  if(activeRover()||nearRover())return enterExitRover();
  if(activeAir()||nearAir())return enterExitAir();
@@ -4694,6 +4702,7 @@ $('cancelSite').onclick=()=>finishSite(false);
 $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
+ if(motion.climb)return;
  if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer||motion.transfer&&state.sailing)return;
  if(activeRover()&&!orbit.active){roverMotion.lookX=clamp(roverMotion.lookX+dx*.004*settings.sensitivity,-1.15,1.15);roverMotion.lookY=clamp(roverMotion.lookY-dy*.004*settings.sensitivity,-.75,.68);return}
  if(activeAir()&&!orbit.active){airMotion.lookX=clamp(airMotion.lookX+dx*.004*settings.sensitivity,-1.02,1.02);airMotion.lookY=clamp(airMotion.lookY-dy*.004*settings.sensitivity,-.8,.8);return}
@@ -4809,7 +4818,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -5074,6 +5083,172 @@ function animateMotion(oldX,oldZ,ground,raft,dt){
   m.front=approach(m.front,(sin(s.yaw)*dx-cos(s.yaw)*dz)/distance,14,dt);
  }
 }
+// A short, deliberate scramble, not a general-purpose vertical climbing mode.
+// Contacts and trajectory are transient; only the resolved landing is saved.
+const climbDuration=1.24,climbPalmWeight=[0,0,0];
+function climbPoint(job,p){
+ const q=(job.water?0:.19)*smoothPart(p/.22)+(job.water?1:.81)*smoothPart((p-.22)/.69);
+ const x=job.start[0]+job.forward[0]*job.distance*q,z=job.start[2]+job.forward[2]*job.distance*q;
+ const gather=smoothPart(p/.23)*(1-smoothPart((p-.28)/.58));
+ const rise=smoothPart((p-.22)/.65);
+ const floor=supportAt(x,z);
+ const y=job.water?
+  max(floor+.30+1.38*smoothPart((p-.32)/.59),job.start[1]+(job.end[1]-job.start[1])*rise-.11*gather):
+  max(floor+1.68-.49*gather,job.start[1]+(job.end[1]-job.start[1])*rise-.46*gather);
+ return [x,y,z];
+}
+function climbClear(job,p,pos){
+ const [x,y,z]=pos;
+ if(hypot(x,z)>worldRadius-.4)return false;
+ // Do not vault through posts, walls, ceilings, hulls or moving machinery.
+ const feet=y-(job.water?(.42+1.26*smoothPart((p-.28)/.62)):1.68);
+ if(y+.16>ceilingAt(x,z))return false;
+ if(obstacles.some(o=>o.solid&&o.low<y+.16&&o.high>feet+.06&&hypot(x-o.x,z-o.z)<o.radius+bodyRadius+.035))return false;
+ if(hangarBodyHit(x,z,y)||habPlayerOverlap(x,y,z)>.001)return false;
+ if(state.sub&&subBodyOverlap(x,y,z)>.001)return false;
+ const craft=localAircraft();if(craft&&airBodyOverlap(craft,x,y,z)>.001)return false;
+ const rover=localRover();if(rover&&roverBlocks(x,y-.65,z,.27))return false;
+ if(state.builds.some(b=>b.kind==='Abrigo'&&hypot(x-b.x,z-b.z)<3.2||b.kind==='Jangada'&&hypot(x-b.x,z-b.z)<3.4))return false;
+ return true;
+}
+function climbTarget(){
+ const m=motion,s=state;
+ if(mode!=='game'||coop||s.zone!==0||s.stage<3||s.sailing||s.third||m.climb||m.transfer||m.task||m.meal||m.pickup||m.reach||draft||activeSub()||activeAir()||activeRover()||activeHabitat()||subMotion.transfer||airMotion.transfer||roverMotion.transfer||habTransfer||s.stamina<12||s.hp<=0||s.pitch>.73||m.crouch>.25)return null;
+ const water=swimming;
+ const base=supportAt(s.x,s.z);
+ if(water?s.y<-.11||s.y>.53:abs(s.y-base-1.68)>.08||abs(velocity)>.08)return null;
+ // Natural shore and terrain only. Existing stairs and the separate
+ // boarding and docking choreography retain their own collision rules.
+ if(abs(base-floorAt(s.x,s.z))>.025)return null;
+ const forward=[sin(s.yaw),0,-cos(s.yaw)],right=[cos(s.yaw),0,sin(s.yaw)];
+ const start=[s.x,s.y,s.z],at=(d,w)=>add(add(start,mul(forward,d)),mul(right,w));
+ for(const distance of water?[.8,1,1.2,1.5]:[.65,.8,1,1.2]){
+  const [x,,z]=at(distance,0),floor=supportAt(x,z);
+  const rise=floor-base;
+  if(abs(floor-floorAt(x,z))>.025|| (water?(floor<-.94||floor>.96||rise<.34):rise<.29||rise>.98))continue;
+  // A full boot-width refuge, without a second steep step or a drop.
+  if([[-.17,0],[.17,0],[0,.17],[0,-.17]].some(([d,w])=>{const [a,,b]=at(distance+d,w);return abs(supportAt(a,b)-floor)>(water?.23:.19)}))continue;
+  const gripDist=distance*.62;
+  const hands=[-1,1].map(side=>{
+   const [a,,b]=at(gripDist,side*.18),h=floorAt(a,b);
+   return [a,h+.048,b];
+  });
+  // Check palm height and reach from the gathered body before committing.
+  const job={start,end:[x,floor+1.68,z],forward,right,distance,water,hands,elapsed:0,pitch:s.pitch,yaw:s.yaw};
+  const gather=climbPoint(job,.22);
+  // Shore shelves below hand reach use a foot-driven wading recovery
+  // rather than pretending to grab empty water.
+  job.braced=hands.every((hand,i)=>{
+   const side=i*2-1,shoulder=climbShoulder(job,side,gather),{wrist}=climbGrip(job,side);
+   return hypot(...sub(wrist,shoulder))<.545&&(!water?hand[1]>base+.08:hand[1]>-.48);
+  });
+  if(!water&&!job.braced)continue;
+  let clear=true;
+  for(let i=0;i<=12;i++)if(!climbClear(job,i/12,climbPoint(job,i/12))){clear=false;break}
+  if(clear)return job;
+ }
+ return null;
+}
+function beginClimb(job=climbTarget()){
+ if(!job)return false;
+ // Preserve the last valid position if the browser closes mid-motion.
+ save();motion.climb=job;
+ state.stamina=max(0,state.stamina-(job.water?12:8));
+ motion.vx=motion.vz=motion.vertical=motion.verticalGoal=velocity=0;
+ motion.pace=motion.run=motion.air=motion.land=motion.stepOffset=motion.crouch=0;
+ motion.hold=null;motion.grasp=0;motion.step=null;
+ motion.jumpHeld=true;
+ return true;
+}
+function cancelClimb(){
+ const job=motion.climb;if(!job)return;
+ Object.assign(state,{x:job.start[0],y:job.start[1],z:job.start[2],pitch:job.pitch,yaw:job.yaw});
+ swimming=job.water;resetMotion();motion.jumpHeld=!!key('Space');velocity=0;save();
+}
+function advanceClimb(dt){
+ const job=motion.climb;
+ job.elapsed=min(climbDuration,job.elapsed+dt);
+ const p=job.elapsed/climbDuration,pos=climbPoint(job,p);
+ if(!climbClear(job,p,pos)||abs(supportAt(job.end[0],job.end[2])+1.68-job.end[1])>.045){cancelClimb();toast('Apoio obstruído');return}
+ [state.x,state.y,state.z]=pos;
+ // The eyes follow the grip before rising; release gaze into the normal view.
+ const look=smoothPart(p/.20)*(1-smoothPart((p-.53)/.47));
+ const gripY=(job.hands[0][1]+job.hands[1][1])*.5;
+ const pitch=job.braced?clamp(atan2(gripY-pos[1],max(.23,job.distance*.62-hypot(pos[0]-job.start[0],pos[2]-job.start[2]))),-.75,.5):-.38;
+ state.pitch=job.pitch+(pitch-job.pitch)*look;
+ motion.dive=job.water?1-smoothPart((p-.04)/.77):0;
+ motion.crouch=0;motion.air=0;
+ swimming=job.water&&p<.53;
+ // Simulation keeps running while the body moves.
+ state.oxygen=min(100,state.oxygen+dt*18);
+ guideStep(dt);liaGaze(dt);
+ thermalStep(dt,localWeather(state.calendar,state.zone),false);
+ if(job.elapsed>=climbDuration){
+  [state.x,state.y,state.z]=job.end;
+  swimming=false;motion.climb=null;
+  motion.dive=0;state.pitch=job.pitch;
+  motion.feet=[{},{}];stepContacts(0,0,0,dt,true);fitBoots(dt,true);
+  motion.land=.048;motion.jumpHeld=!!key('Space');footSound(state.x,state.z,.75,0);save();hud();
+ }
+}
+function climbShoulder(job,side,pos){
+ return add(add(pos,mul(job.right,side*.224)),add([0,-.29,0],mul(job.forward,.035)));
+}
+function climbGrip(job,side){
+ const grip=job.hands[(side+1)/2];
+ const terrainDir=dir=>{
+  const a=add(grip,mul(dir,-.10)),b=add(grip,mul(dir,.10));
+  return unit([dir[0],(floorAt(b[0],b[2])-floorAt(a[0],a[2]))/.20,dir[2]]);
+ };
+ const along=terrainDir(job.forward),across=terrainDir(job.right);
+ return {grip,along,across,wrist:add(grip,mul(along,-.068))};
+}
+function climbArmPose(job,side,p,pos,cam){
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const shoulder=climbShoulder(job,side,pos),{along,across,wrist}=climbGrip(job,side);
+ // Pin the palm in world space during the push. The reach envelope
+ // releases it progressively as the shoulder passes over the contact.
+ const distance=hypot(...sub(wrist,shoulder));
+ const weight=job.braced?smoothPart((p-(side>0?.035:0))/.16)*(1-smoothPart((distance-.545)/.03))*(1-smoothPart((p-.52)/.26)):0;
+ const paddle=job.water&&!job.braced?sin(PI*smoothPart(p/.82)):0;
+ let rest=add(add(shoulder,mul(job.right,side*(.055+.12*paddle*(1-.8*narrowGrip())-(job.water?.125*narrowGrip():0)))),add([0,-.20+.07*paddle,0],mul(job.forward,.32+.055*paddle)));
+ const idle=add(add(cam.eye,mul(cam.right,side*(.235-.10*narrowGrip()))),add(mul(cam.up,-.21),mul(cam.forward,.36)));
+ rest=mix(rest,idle,1-smoothPart(p/.17)*(1-smoothPart((p-.74)/.26)));
+ const goal=mix(rest,wrist,weight);
+ const local=q=>{const d=sub(q,shoulder);return [dot(d,job.right),d[1],dot(d,job.forward)]};
+ const world=q=>add(add(shoulder,mul(job.right,q[0])),add([0,q[1],0],mul(job.forward,q[2])));
+ const pose=solveArm(side,[0,0,0],local(goal));
+ const elbow=world(pose.elbow),hand=world(pose.wrist);
+ const dir=unit(mix(unit(sub(hand,elbow)),along,weight));
+ return {shoulder,elbow,hand,dir,across,weight,wrist};
+}
+function climbHands(cam){
+ const job=motion.climb,p=job.elapsed/climbDuration,start=cursor;
+ const pos=[state.x,state.y,state.z];
+ for(const side of [-1,1]){
+  const pose=climbArmPose(job,side,p,pos,cam);
+  const {shoulder,elbow,hand,dir,across,weight}=pose;
+  const a=viewPoint(cam,elbow),b=viewPoint(cam,hand),c=viewPoint(cam,shoulder);
+  // The upper arm starts behind the first-person framing, away from the
+  // near plane, instead of filling half the screen with a shoulder cap.
+  const clipped=mix(c,a,.36);
+  if(a[2]>.09)limb(clipped,a,.067,.055);
+  oval(a,[.058,.063,.06],rubber,8,8);fieldSleeve(a,b,side);
+  const axis=v=>sub(viewPoint(cam,add(cam.eye,v)),viewPoint(cam,cam.eye));
+  glove(b,axis(dir),side,.39-.32*weight,axis(across),true);
+  if(side<0)wristPAC(a,b);
+  const index=(side+1)/2;
+  climbPalmWeight[index]=smoothPart((weight-.65)/.35);
+ }
+ // These arms contact the physical terrain. Convert back to world space
+ // so the planted hands do not follow the camera between 30 Hz uploads.
+ for(let i=start;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
+  const a=vertices[j],b=vertices[j+1],c=vertices[j+2];
+  const position=j===i;
+  for(let k=0;k<3;k++)vertices[j+k]=a*cam.right[k]+b*cam.up[k]+c*cam.forward[k]+(position?cam.eye[k]:0);
+ }
+}
+
 function update(dt){
  if(dt<=0)return;
  if(coop&&(coop.localDown||Date.now()-coop.lastOK>3500)){state.clock+=dt;state.calendar+=dt;release();return}
@@ -5114,6 +5289,7 @@ function update(dt){
  }
  if(roverMotion.transfer){roverMotion.transfer.elapsed+=dt;if(roverMotion.transfer.elapsed>=roverTransferDuration){roverMotion.transfer=null;release();save();hud()}return}
  if(airMotion.transfer){airMotion.transfer.elapsed+=dt;if(airMotion.transfer.elapsed>=airTransferDuration){airMotion.transfer=null;release();save();hud()}return}
+ if(motion.climb){advanceClimb(dt);return}
  if(state.pin&&(state.pin.zone??0)===state.zone&&hypot(state.pin.x-state.x,state.pin.z-state.z)<2&&(!activeAir()||activeAir().y-airGround(state.x,state.z)<3)){
   delete state.pin;save();toast('PAC • Ponto alcançado');
  }
@@ -5128,6 +5304,7 @@ function update(dt){
  }
  if(state.stamina<1)state.windDown=true;
  if(state.stamina>25)state.windDown=false;
+ if(key('Space')&&!motion.jumpHeld&&!diveReading()?.urgent&&beginClimb())return;
  const sprint=key('ShiftLeft')||key('ShiftRight')||hypot(axisX,axisY)>.91;
  const low=key('KeyC')&&!key('Space')&&!swimming&&!state.sailing;
  motion.crouch=approach(motion.crouch,low?1:0,10,dt);
@@ -5299,6 +5476,13 @@ function hud(){
  if(airMotion.transfer){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;$('goal').textContent=airMotion.transfer.leaving?'Vértice · Desembarque':'Vértice · Embarque'}
  if(activeRover())roverHud();else if(nearRover()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Embarcar no Talude'}
  if(roverMotion.transfer){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;$('goal').textContent=roverMotion.transfer.leaving?'Talude · Desembarque':'Talude · Embarque'}
+ if(motion.climb){
+  $('act').hidden=$('jump').hidden=$('dive').hidden=true;
+  $('goal').textContent=motion.climb.water?(motion.climb.braced?'Saindo da água · Apoio das mãos':'Apoiando os pés · Saindo da água'):'Subindo · Apoio das mãos';
+ }else if(!draft&&!aboard&&!g.ready&&$('act').hidden&&!dive?.urgent&&climbTarget()){
+  $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(swimming?'Sair da água':'Subir desnível');
+  $('jump').classList.toggle('cue',true);
+ }
  if(t>toastTimer)$('toast').hidden=true;
 }
 // VISÃO projects the observed signal onto the existing ray silhouette.
@@ -6569,7 +6753,30 @@ function fitBoots(dt,onFoot){
   else f.boot=null;
  }
 }
+function climbLegPose(){
+ const job=motion.climb,p=job.elapsed/climbDuration,s=state;
+ const root=s.y-1.68,lean=.12+.055*sin(PI*p),shift=.016*sin(TAU*p),legs=[];
+ let hipY=.968;
+ for(const side of [-1,1]){
+  // Lead foot finds the higher surface before the trail foot releases.
+  const phase=clamp((p-(side>0?.19:.48))/(side>0?.44:.43),0,1);
+  const progress=smoothPart(phase),lift=(job.water?.13:.19)*sin(PI*phase);
+  const point=add(add(job.start,mul(job.forward,job.distance*progress)),mul(job.right,side*.118));
+  const d=sub(point,[s.x,s.y,s.z]);
+  const u=d[0]*cos(s.yaw)+d[2]*sin(s.yaw),v=d[0]*sin(s.yaw)-d[2]*cos(s.yaw);
+  const contact=phase===0||phase===1?1:clamp(1-lift*6,0,1);
+  const {slope,roll,offset}=solePose(point[0],point[2],s.yaw,contact,side,lift);
+  const h=supportAt(point[0],point[2])-root+offset+lift;
+  const hip=side*.098+shift;
+  hipY=min(hipY,h+sqrt(max(0,.873**2-(hip-u)**2-(v+lean)**2)));
+  legs.push({hip,ankle:[u,h,v],slope,roll,toeAngle:0});
+ }
+ // In water the swimmer's trail leg can still be off the shelf. Do not
+ // draw a stretched limb or a boot that cannot reach its support.
+ return {root,hipY,shift,lean,legs};
+}
 function legPose(){
+ if(motion.climb)return climbLegPose();
  const s=state,m=motion,cy=cos(s.yaw),sy=sin(s.yaw);
  const drive=m.pace*(1-m.air);
  const shift=-.025*drive*cos(m.phase);
@@ -6615,11 +6822,13 @@ function shoeShadow(shadow,leg,root,cy,sy){
 }
 function firstPersonLegs(){
  shoeShadows[0].center[1]=-500;
- if(state.sailing||motion.transfer||swimming||motion.dive>.08)return;
+ if(state.sailing||motion.transfer||swimming||motion.dive>.08&&!motion.climb)return;
+ if(motion.climb?.water&&motion.climb.elapsed<climbDuration*.77)return;
  // Avoid building hidden geometry when looking ahead on mobile.
  const zoom=innerWidth<innerHeight?1.03:1.34;
  if(state.pitch>atan2(1,zoom)-1.05+.26*motion.crouch+.22*motion.air)return;
  const {root,hipY,shift,lean,legs}=legPose();
+ if(motion.climb&&legs.some(l=>hypot(...sub([l.hip,hipY,-lean],l.ankle))>.874))return;
  const start=cursor,trim=suitColors[(state.look||basicLook).trim];
  const cy=cos(state.yaw),sy=sin(state.yaw);
  for(let i=0;i<2;i++){
@@ -6728,6 +6937,7 @@ function bracePalm(wall,side,wrist,direction,across,bend,free,narrow){
  return [mix(direction,fingers,press),mix(across,right,press),bend+(.082-bend)*press];
 }
 function firstPersonHands(){
+ if(motion.climb)return climbHands(camera());
  if(state.sailing||motion.transfer)return helmHands();
  const cam=camera(),m=motion,narrow=narrowGrip();
  const wall=panelContact(cam);
@@ -7630,7 +7840,7 @@ function frame(now){
  lightShelter(cam.eye);lightHangar(cam.eye);
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
  gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
- gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&!roverMotion.transfer?[state.x,state.y-1.68,state.z]:[0,-500,0]);
+ gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&!roverMotion.transfer?[state.x,motion.climb?supportAt(state.x,state.z):state.y-1.68,state.z]:[0,-500,0]);
  const phase=TAU*(state.calendar/secondsPerDay-.25);
  const sun=unit([cos(phase),.82*sin(phase),-.62*sin(phase)]);
  const storm=localWeather(state.calendar,state.zone);
@@ -7657,7 +7867,7 @@ function frame(now){
  gl.uniform1f(loc.time,t);gl.uniform1f(loc.zoom,viewZoom());
  gl.uniform1i(loc.zone,state.zone);gl.uniform1f(loc.aspect,canvas.width/canvas.height);
  const planes=viewingVolume(cam);
- const pose=mode+(state.third?((activeRover()?roverMotion.closeView:activeAir()?airMotion.closeView:motion.closeView)?'close':'body'):'hands');
+ const pose=mode+(motion.climb?'climb':'')+(state.third?((activeRover()?roverMotion.closeView:activeAir()?airMotion.closeView:motion.closeView)?'close':'body'):'hands');
  // Snap turns over 30 degrees, camera cuts and resizes reveal actors immediately,
  // even between the normal 30 Hz animation uploads.
  const aspect=canvas.width/canvas.height;
@@ -7667,7 +7877,11 @@ function frame(now){
   hypot(...sub(cam.eye,meshView.eye))>.32;
  if(cut||now>=nextAnimation||lastZone!==state.zone||pose!==previousPose){
   meshView={forward:cam.forward,eye:cam.eye,aspect,zoom:viewZoom()};
+  climbPalmWeight[0]=climbPalmWeight[1]=0;
   actors(cam,planes);
+  gl.uniform3fv(loc.climbPalmWeight,climbPalmWeight);
+  const hands=motion.climb?.hands;
+  if(hands){gl.uniform3fv(loc.climbPalmL,hands[0]);gl.uniform3fv(loc.climbPalmR,hands[1])}
   wildShadows.sort((a,b)=>a.range-b.range);
   for(let i=0;i<2;i++){
    const p=wildShadows[i]?.p;
