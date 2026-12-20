@@ -54,6 +54,11 @@
 - Regras de PvP, servidores, monetização, balançamento e escolhas narrativas ainda não registradas.
 - Modelos 3D e direitos de uso de cada arte/áudio antes de distribuição do jogo.
 
+## CONFIRMADO — direção visual e ergonomia (20/12)
+- Exploração subaquática, veículos, estruturas, mundo e terminal de inventário de jogos de sobrevivência oceânica como referência de gênero e qualidade; RENASCER mantém modelos, arte e interface próprios.
+- PAC no relógio deve abrir terminal visual bonito e funcional, com objetos e quantidades reais, receitas/estruturas desbloqueadas por exploração e construção. Rádio integrado aos veículos e cenas vinculadas a descobertas da história.
+- O movimento aparente da água deve privilegiar ondas e reflexos por shader, evitando simulação de fluido pesada; manter interações físicas de navegação, mergulho e flutuação coerentes.
+
 ## Regras de preservação
 1. Quando confirmado, não substituir por proposta ou conteúdo genérico.
 2. Quando proposto, rotular como proposta.

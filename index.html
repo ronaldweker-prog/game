@@ -119,6 +119,56 @@ h2{margin:0 0 12px}
 @media(max-width:680px){#goal{top:calc(var(--edge-top) + 83px);width:88%;font-size:12px}#pointer{top:33%}#hud #tools{gap:4px}}
 @media(max-width:540px){#siteControls{bottom:calc(var(--edge-bottom) + var(--size)*2 + 18px);max-width:95vw;gap:4px}#hud #siteControls button{padding:6px;gap:3px}}
 @media(max-height:360px){#hud #tools button{width:40px;height:40px;min-width:40px;min-height:40px}}
+/* PAC instrument panel — original field-computer layout, no live blur. */
+#overlay.pac-overlay{backdrop-filter:none;background:#02101bc4}
+#panel.pac{width:min(94vw,870px);height:min(91dvh,620px);padding:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid #5894a688;background:linear-gradient(135deg,#142734,#071722 66%);border-radius:18px;box-shadow:0 12px 64px #0009,inset 0 0 0 5px #061522}
+#panel.pac>h2{display:none}
+.pac-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px 12px;background:#112734;border-bottom:1px solid #31525b}
+.pac-brand{display:flex;align-items:center;gap:12px;min-width:0}
+.pac-watch{width:42px;height:48px;border:2px solid #527c83;border-radius:12px;background:linear-gradient(135deg,#243c47,#0c1f2c);box-shadow:inset 0 0 0 4px #152e39;position:relative;flex:none}
+.pac-watch::after{content:"";position:absolute;inset:10px 8px;border:1px solid #83d5cb;border-radius:5px;background:repeating-linear-gradient(0deg,transparent 0 4px,#84d9bf45 4px 5px);box-shadow:0 0 7px #66d5bf46}
+.pac-head h3{margin:0;font:750 clamp(17px,3vw,23px)/1.18 system-ui;letter-spacing:.04em;color:#f4fffa}
+.pac-head small{color:#88aeb4;font-size:9px;letter-spacing:.14em}
+.pac-clock{text-align:right;flex:none;color:#9ee8d9;font:600 13px/1.3 system-ui;white-space:nowrap}
+.pac-tabs{display:flex;gap:5px;overflow-x:auto;touch-action:pan-x;padding:8px 12px;background:#0b202d;border-bottom:1px solid #30515b;scrollbar-width:thin}
+ #panel .pac-tab{touch-action:pan-x;margin:0;padding:8px 13px;flex:1 0 auto;min-height:40px;border-radius:7px;color:#90aeb7;background:transparent;border:1px solid transparent;font-size:13px;white-space:nowrap}
+#panel .pac-tab[aria-selected=true]{background:#1b3d47;border-color:#6bc3b4;color:#e3fff5;box-shadow:inset 0 -2px #92e8d1}
+.pac-body{flex:1;min-height:0;overflow:auto;padding:17px 22px;overscroll-behavior:contain;scrollbar-width:thin;touch-action:pan-y}
+.pac-section[hidden]{display:none!important}
+.pac-section h3{margin:0 0 3px;font-size:19px;letter-spacing:.01em;color:#dcf5f3}
+.pac-section p{color:#a7c1c8;font-size:13px;margin:6px 0 13px;line-height:1.45}
+.pac-objective{border-left:3px solid #eac47e;background:#243340;padding:11px 13px;border-radius:0 9px 9px 0;margin:12px 0 15px}
+.pac-objective small{color:#efc986;display:block;font-size:9px}
+.pac-objective b{font-size:14px;color:#f3f6ed}
+.pac-resources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0 18px}
+.pac-item{display:flex;align-items:center;min-width:0;gap:9px;padding:12px;background:linear-gradient(150deg,#183641,#102733);border:1px solid #41616b;border-radius:10px}
+.pac-item.empty{opacity:.57}
+.pac-item b{font:750 19px system-ui;color:#e5fff5;display:block;font-variant-numeric:tabular-nums}
+.pac-item span{display:block;color:#a6c2c5;font-size:11px;line-height:1.25}
+.pac-icon{width:41px;height:41px;flex:none;position:relative;display:grid;place-items:center;border-radius:8px;background:#091e2a;overflow:hidden}
+.pac-icon:before,.pac-icon:after{content:"";display:block;position:absolute}
+.pac-icon.fiber:before{inset:7px 6px 6px;background:repeating-linear-gradient(109deg,#2b5d42 0 3px,#8cc78d 3px 6px,#d2e4a1 6px 7px);clip-path:polygon(0 88%,20% 7%,39% 67%,59% 0,67% 66%,95% 12%,100% 78%,58% 100%)}
+.pac-icon.alloy:before{inset:9px 4px;background:linear-gradient(145deg,#cedbdb 0 23%,#819b9f 24% 48%,#4d6876 49% 78%,#2e4857 79%);clip-path:polygon(18% 0,83% 0,100% 28%,87% 100%,8% 100%,0 28%)}
+.pac-icon.alloy:after{inset:15px 6px 11px;border:1px solid #e7f7ee66;transform:skewX(-11deg)}
+.pac-icon.water:before,.pac-icon.brine:before{inset:5px 12px 7px;border:2px solid #9bc7d2;border-radius:3px 3px 7px 7px;background:linear-gradient(0deg,#328cbb 0 70%,#123c4f 70%)}
+.pac-icon.water:after,.pac-icon.brine:after{width:12px;height:5px;top:3px;border-radius:2px;background:#a6c6cd}
+.pac-icon.brine:before{background:linear-gradient(0deg,#559b91 0 70%,#123c4f 70%)}
+.pac-icon.food:before{inset:10px 6px 7px;transform:rotate(-14deg);border:1px solid #e8c88a;background:linear-gradient(135deg,#d4b37b,#7c5e36);border-radius:4px}
+.pac-icon.food:after{width:22px;height:5px;transform:rotate(-14deg);background:#423f32}
+.pac-icon.fruit:before{inset:10px 8px 5px;border-radius:46% 54% 54% 46%;background:radial-gradient(circle at 29% 24%,#ffd47a,#ba7027 45%,#6a3727)}
+.pac-icon.fruit:after{top:5px;left:20px;width:13px;height:8px;background:#75a869;border-radius:1px 12px;transform:rotate(-27deg)}
+.pac-icon.essence:before{inset:3px 9px;background:linear-gradient(138deg,#e4baff 0 26%,#704ba7 27% 53%,#b178dd 54% 75%,#553d88 76%);clip-path:polygon(50% 0,100% 37%,78% 82%,50% 100%,9% 64%,0 29%)}
+.pac-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#panel.pac .pac-actions>button{margin:0;display:block;width:100%;min-height:48px;padding:11px 13px;text-align:left;border:1px solid #3a6873;border-radius:9px;background:#132e3b;color:#e1f4f0;font-size:13px;line-height:1.3;overflow-wrap:anywhere}
+#panel.pac .pac-actions>button.main{background:#315e60;border-color:#8fdbca;color:#effff4}
+#panel.pac .pac-actions>button:disabled{opacity:.46}
+#panel.pac .pac-actions>button:not(:disabled):active{background:#284f5b}
+.pac-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px;background:#0a202c;border-top:1px solid #355761}
+.pac-foot small{color:#80b2bb;letter-spacing:.06em;font-size:10px}
+#panel .pac-close{margin:0;min-height:42px;border:1px solid #77bfaf;border-radius:8px;background:#234a50;font-weight:750;color:#e5fff3;padding:8px 14px}
+@media(max-width:570px){.pac-head{padding:12px 12px}.pac-body{padding:12px}.pac-tabs{padding:6px}.pac-resources{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.pac-item{padding:7px;gap:6px}.pac-icon{width:34px;height:34px}.pac-actions{grid-template-columns:1fr}.pac-foot{padding:7px 10px}}
+@media(max-height:470px) and (min-width:571px){#panel.pac{height:94dvh}.pac-head{padding:7px 14px}.pac-watch{width:34px;height:36px}.pac-watch::after{inset:7px}.pac-body{padding:10px 15px}.pac-item{padding:7px}.pac-resources{margin:7px 0 10px}.pac-foot{padding:5px 10px}.pac-tabs{padding:4px 8px}#panel .pac-tab{min-height:34px}}
+@media(prefers-reduced-motion:no-preference){#panel.pac{animation:pacOpen .16s ease-out}@keyframes pacOpen{from{opacity:.4;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}}
 </style></head><body>
 <canvas id="view"></canvas><div id="shade"></div>
 <div id="cover"><small>Crônicas do degelo</small><h1>RENASCER</h1><div id="sub">NOVO MUNDO</div>
@@ -462,6 +512,7 @@ vec3 skyReflection(vec3 r){
 }
 // Analytic slope of the geometry wave plus wind capillary waves. Attenuate
 // the short waves using pixel footprint to avoid distant shimmer.
+float waterNoise(vec2 p){return textureLod(noiseMap,p/256.,0.).r;}
 float resolvedWave(float frequency,float pixel){
  return 1.-smoothstep(.37,2.05,frequency*pixel);
 }
@@ -474,8 +525,8 @@ vec2 waterSlope(vec2 p,float distance,float depth){
  vec2 uv=p*vec2(1.4,.96)+vec2(time*.22,-time*.145);
  // Shift the phase continuously using an advected low-frequency gust
  // field; short waves no longer form a fixed plaid or straight stripes.
- float gust=noise(p*.17+vec2(time*.039,-time*.024))-.5;
- float gust2=noise(p*.23+vec2(37.2,12.8)+vec2(-time*.023,time*.041))-.5;
+ float gust=waterNoise(p*.17+vec2(time*.039,-time*.024))-.5;
+ float gust2=renderTier==0?-gust*.65:waterNoise(p*.23+vec2(37.2,12.8)+vec2(-time*.023,time*.041))-.5;
  vec2 a=normalize(vec2(.91,.41)),b=normalize(vec2(-.36,.93)),c=normalize(vec2(.52,-.85));
  float near=(1.-smoothstep(29.,86.,distance));
  grad+=a*(.102+.11*storm)*cos(dot(p,a)*1.97-time*1.62+gust*2.8)*resolvedWave(1.97,pixel);
@@ -483,7 +534,7 @@ vec2 waterSlope(vec2 p,float distance,float depth){
  grad+=c*.052*cos(dot(p,c)*5.57-time*3.38+gust*3.7)*near*resolvedWave(5.57,pixel);
  float detail=near*resolvedWave(7.4,pixel);
  if(detail>.01&&renderTier>0){
-  vec2 chop=vec2(noise(uv*3.7+vec2(16.,32.)),noise(uv*3.9+vec2(53.,14.)))-.5;
+  vec2 chop=vec2(waterNoise(uv*3.7+vec2(16.,32.)),waterNoise(uv*3.9+vec2(53.,14.)))-.5;
   grad+=chop*detail*(.12+.14*storm);
  }
  return grad*(1.-smoothstep(82.,200.,distance)*.89);
@@ -668,15 +719,23 @@ void main(){
   float unresolved=1.-resolvedWave(3.36,length(fwidth(P.xz)));
   // Shoaling wavefronts run parallel to the actual depth contours.
   // Broken foam lace and little wind streaks are advected, not static spots.
-  vec2 uv=P.xz*.83+vec2(-time*.095,time*.065);
-  float broken=noise(uv*5.2)*.52+noise(uv*12.8)*.26+noise(uv)*.22;
-  float wash=depth+.09*sin(dot(P.xz,vec2(.72,.39))-time*.88);
-  float swash=1.-smoothstep(.11,.38,abs(wash-(.18+.19*sin(time*1.18+noise(uv)*2.7))));
-  float lace=swash*smoothstep(.24,.68,broken);
-  float rim=(1.-smoothstep(.035,.33,abs(C.x+.045)))*smoothstep(.23,.62,broken);
-  float whitecaps=storm*.39*smoothstep(.60,.93,length(slope)*1.44+broken*.64)*smoothstep(2.,6.,depth)*(1.-.75*unresolved);
-  whitecaps*=smoothstep(.33,.72,noise(uv*.48+vec2(time*.036,0.)));
-  float foam=clamp(max(lace*.72,rim*.88)+whitecaps+wakeFoam,0.,1.);
+  float foam=wakeFoam;
+  // Beyond 0.86 m of depth, shore lace is mathematically zero.
+  // Calm deep water skips the foam noise altogether. Wind waves, Fresnel
+  // reflection and local wakes still move without fluid simulation.
+  if(depth<.86||storm>0.){
+   vec2 uv=P.xz*.83+vec2(-time*.095,time*.065);
+   float coarse=waterNoise(uv);
+   float grain=waterNoise(uv*5.2);
+   float broken=renderTier==0?grain*.72+coarse*.28:grain*.52+waterNoise(uv*12.8)*.26+coarse*.22;
+   float wash=depth+.09*sin(dot(P.xz,vec2(.72,.39))-time*.88);
+   float swash=1.-smoothstep(.11,.38,abs(wash-(.18+.19*sin(time*1.18+coarse*2.7))));
+   float lace=swash*smoothstep(.24,.68,broken);
+   float rim=(1.-smoothstep(.035,.33,abs(C.x+.045)))*smoothstep(.23,.62,broken);
+   float whitecaps=storm*.39*smoothstep(.60,.93,length(slope)*1.44+broken*.64)*smoothstep(2.,6.,depth)*(1.-.75*unresolved);
+   if(whitecaps>0.)whitecaps*=smoothstep(.33,.72,renderTier==0?coarse:waterNoise(uv*.48+vec2(time*.036,0.)));
+   foam=clamp(max(lace*.72,rim*.88)+whitecaps+wakeFoam,0.,1.);
+  }
   if(wet){
    // An underwater observer sees a soft bright Snell window; beyond it
    // the surface reflects the water, not a solid cyan ceiling.
@@ -3251,6 +3310,7 @@ function release(){
  for(const id of ['jump','dive'])$(id).classList.toggle('held',false);
 }
 function screen(next){
+ if(next!=='panel')clearPAC();
  if(next!=='game'){cancelClimb();motion.task=null;}
  studio=null;
  if(next!=='game')draft=null;
@@ -3986,13 +4046,79 @@ function interact(){
  nextStage();
 }
 function panel(title,copy){
- screen('panel');$('panel').innerHTML='<h2>'+title+'</h2>'+copy;
+ clearPAC();screen('panel');$('panel').innerHTML='<h2>'+title+'</h2>'+copy;
  $('panel').scrollTop=0;
 }
 function button(label,run,primary=false){
  let b=document.createElement('button');b.textContent=label;b.onclick=run;
  if(primary)b.className='main';
- $('panel').appendChild(b);return b;
+ (pacTarget||$('panel')).appendChild(b);return b;
+}
+// The PAC tabs group the existing authoritative actions; they do not
+// duplicate equipment, inventory counts or mission currencies.
+let pacSession=null,pacTarget=null,pacCurrentSection=null;
+function clearPAC(){
+ pacSession=pacTarget=pacCurrentSection=null;
+ $('panel').classList.toggle('pac',false);$('overlay').classList.toggle('pac-overlay',false);
+}
+function pacNode(tag,cls,parent){
+ const n=document.createElement(tag);n.className=cls;n.textContent='';if(parent)parent.appendChild(n);return n;
+}
+function beginPAC(title,subtitle,selected='bag',cooperative=false){
+ panel(title,'<div class="pac-head"><div class="pac-brand"><div class="pac-watch" aria-hidden="true"></div><div><small>Relógio de campo · PAC</small><h3>'+title+'</h3></div></div><div class="pac-clock">'+subtitle+'<br><small>'+skyClock()+'</small></div></div>');
+ $('panel').classList.toggle('pac',true);$('overlay').classList.toggle('pac-overlay',true);
+ const root=$('panel'),nav=pacNode('nav','pac-tabs',root),body=pacNode('div','pac-body',root);
+ nav.setAttribute?.('role','tablist');nav.setAttribute?.('aria-label','Funções do PAC');
+ pacSession={nav,body,groups:new Map(),selected,cooperative};
+}
+function pacGroup(id,label,description=''){
+ let g=pacSession.groups.get(id);
+ if(!g){
+  const tab=pacNode('button','pac-tab',pacSession.nav);tab.textContent=label;tab.setAttribute?.('role','tab');tab.id='pac-tab-'+id;tab.setAttribute?.('aria-controls','pac-section-'+id);
+  const section=pacNode('section','pac-section',pacSession.body);section.setAttribute?.('role','tabpanel');section.id='pac-section-'+id;section.setAttribute?.('aria-labelledby',tab.id);
+  section.innerHTML='<h3>'+label+'</h3>'+(description?'<p>'+description+'</p>':'');
+  const actions=pacNode('div','pac-actions',section);
+  g={section,tab,actions};pacSession.groups.set(id,g);
+  tab.onclick=()=>selectPAC(id);
+ }
+ pacTarget=g.actions;pacCurrentSection=g.section;
+ return g.section;
+}
+function selectPAC(id){
+ const session=pacSession;if(!session?.groups.has(id))return false;
+ session.selected=id;
+ for(const [key,g] of session.groups){
+  g.section.hidden=key!==id;g.tab.setAttribute?.('aria-selected',String(key===id));
+  g.tab.ariaSelected=String(key===id);g.tab.classList.toggle('active',key===id);
+ }
+ session.body.scrollTop=0;
+ return true;
+}
+function pacCopy(html){(pacCurrentSection||$('panel')).insertAdjacentHTML('beforeend',html)}
+function pacResourceMarkup(cooperative=false){
+ const list=cooperative?[['fiber','Fibra entregue',state.fiber],['alloy','Liga entregue',state.alloy],['essence','Fichas da missão',coop.credits]]:[['fiber','Fibra',state.fiber],['alloy','Liga',state.alloy],['water','Água potável',state.flasks],['brine','Água salgada',state.brine],['food','Ração',state.rations],['fruit','Fruto',state.fruit],['essence','Essências',max(0,state.stage-4)]];
+ return list.map(([icon,label,value])=>{
+  const quantity=max(0,Math.floor(Number(value)||0));
+  return '<div class="pac-item'+(!quantity?' empty':'')+'"><i class="pac-icon '+icon+'" aria-hidden="true"></i><div><b>'+quantity+'</b><span>'+label+'</span></div></div>'
+ }).join('');
+}
+function pacResources(section,cooperative=false){
+ const node=pacNode('div','pac-resources',section);
+ node.innerHTML=pacResourceMarkup(cooperative);
+ pacSession.resourceNode=node;
+}
+function refreshPACResources(){
+ const node=pacSession?.resourceNode;
+ if(!node)return;
+ const markup=pacResourceMarkup(pacSession.cooperative);
+ if(node.innerHTML!==markup)node.innerHTML=markup;
+}
+function endPAC(label='Voltar à exploração'){
+ const session=pacSession;const footer=pacNode('div','pac-foot',$('panel'));
+ const status=pacNode('small','',footer);status.textContent=session.cooperative?'Conexão de equipe · LAN':'Sistema local · progresso salvo';
+ const close=pacNode('button','pac-close',footer);close.textContent=label;close.onclick=play;
+ pacTarget=pacCurrentSection=null;
+ selectPAC(session.groups.has(session.selected)?session.selected:session.groups.keys().next().value);
 }
 // A draft never belongs to the save. Placement is recomputed on confirmation.
 let draft=null;
@@ -5166,26 +5292,16 @@ function fieldShelter(b,layout){
 
 function inventory(){
  if(coop)return coopPanel();
- if(habTransfer||airMotion.transfer||roverMotion.transfer)return;
+ if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer)return;
  if(activeRover())return roverPanel();
  if(activeAir())return airPanel();
  if(activeHabitat())return habitatPanel();
  if(activeSub())return subPanel();
- panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
- guideMenu();
- if(state.stage<3&&!state.free){
-  $('panel').insertAdjacentHTML('beforeend','<p>Equipamento de campo · '+(state.stage<2?'Respirador: não montado':'Receita desbloqueada')+'</p>');
-  if(state.stage===0)$('panel').insertAdjacentHTML('beforeend','<small>Entre na embarcação e ligue o rádio para obter a primeira missão.</small>');
-  if(state.stage===2)button('Montar respirador • 3 fibras + 2 ligas',()=>{
-   if(state.stage!==2||state.fiber<3||state.alloy<2)return;
-   state.fiber-=3;state.alloy-=2;nextStage();
-  },true).disabled=state.fiber<3||state.alloy<2;
-  if(state.stage>0)button('Diário de Lia',()=>{panel('Registros recuperados',story.slice(0,state.stage).map(s=>'<small>'+s[5]+'</small><p>'+s[6]+'</p>').join(''));button('Voltar',inventory)});
-  button('Mapa e frota',chart);button('Voltar à exploração',play,true);return;
- }
- if(state.zone===0&&state.stage>=3)button('Talude 6×6 • veículo terrestre',roverPanel);
- if(airZone()&&state.stage>=(state.zone===0?3:7))button('Hangar Vértice • aeronave e plataformas',airPanel);
- if(state.zone===3)$('panel').insertAdjacentHTML('beforeend','<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor. O frio atrasa a recuperação do fôlego e, em 100%, tira vida. Os aquecedores não bloqueiam os pulsos.</small>');
+ const g=target();
+ beginPAC('Inventário',g.area,state.stage===2?'craft':'bag');
+ const bag=pacGroup('bag','Mochila','Recursos e consumíveis que você carrega.');
+ pacResources(bag);
+ pacCopy('<div class="pac-objective"><small>Objetivo atual</small><b>'+g.task+'</b></div>');
  waterInventory();
  if(state.rations>0)button('Comer ração ('+state.rations+') • vigor por 90 s',()=>{
   if(!state.rations||state.vigorUntil>state.calendar)return;
@@ -5196,22 +5312,26 @@ function inventory(){
   if(state.fruit<1||state.hp>=100&&state.stamina>=100)return;
   state.fruit--;state.hp=min(100,state.hp+15);state.stamina=min(100,state.stamina+30);eatGesture(false);save();play();
  }).disabled=state.hp>=100&&state.stamina>=100;
- if(state.zone===0){button('Mapa e frota · M',chart,true);if(state.stage>=3){button('Carta batimétrica',marinePanel);const region=outerIslands.find(o=>outerSurveyReady(o)&&!state.outerSurvey?.[o.id]);if(region)button('Ler estação de '+region.name,()=>{if(surveyOuter(region))play()});}}
- button('Clima · '+skyClock(),weatherPanel);
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
  button('Personalizar tripulante',characterMenu);
- if(state.free)button('Mapa de rotas e contratos',logbook,true);
- if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
+ pacGroup('craft','Fabricação','Monte e aprimore equipamentos usando os recursos da mochila.');
+ if(state.stage<3&&!state.free){
+  pacCopy('<p>Respirador: receita de 3 fibras e 2 ligas.</p>');
+  button('Montar respirador • 3 fibras + 2 ligas',()=>{
+   if(state.stage!==2||state.fiber<3||state.alloy<2)return;
+   state.fiber-=3;state.alloy-=2;nextStage();
+  },true).disabled=state.stage!==2||state.fiber<3||state.alloy<2;
+  if(state.stage<2)pacCopy('<p>Descubra o sinal de Lia e reúna os materiais para desbloquear a receita.</p>');
+ }
+ if(state.stage>=3)pacCopy('<p>Respirador equipado · '+(state.zone===0?'Mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
+ if(state.zone===3)pacCopy('<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor.</small>');
  if(state.zone===0&&state.stage>=3){
-  const home=state.builds.find(underRoof);
-  button(state.sub?'Submersível • '+floor(state.sub.charge)+'%':'Estaleiro submersível',subPanel);
-  button('Habitat Pelágia',()=>habitatPanel());
-  if(state.extendedTank)$('panel').insertAdjacentHTML('beforeend','<p>Respirador reforçado · 32% menos consumo de O₂</p>');
+  if(state.extendedTank)pacCopy('<p>Respirador reforçado · 32% menos consumo de O₂</p>');
   else button('Reforçar respirador • 2 fibras + 3 ligas',()=>{
    if(installDiveTank())play();
    else toast('Faça a montagem fora da água, com os materiais necessários');
   }).disabled=swimming||state.fiber<2||state.alloy<3;
-  $('panel').insertAdjacentHTML('beforeend','<p>Frio acumulado · '+floor(state.cold||0)+'% · '+(state.liner?'Forro térmico instalado':'Traje básico')+'</p><small>Pressão e frio aumentam o gasto de O₂. Volte à superfície para se aquecer ou descanse no abrigo.</small>');
+  pacCopy('<p>Frio acumulado · '+floor(state.cold||0)+'% · '+(state.liner?'Forro térmico instalado':'Traje básico')+'</p>');
   if(!state.liner&&!swimming&&!state.sailing){
    button('Costurar forro térmico • 2 fibras + 1 liga',()=>{
     if(state.liner||swimming||state.sailing||state.fiber<2||state.alloy<1)return;
@@ -5219,10 +5339,6 @@ function inventory(){
     save();play();toast('Forro instalado • menor perda de calor');
    }).disabled=state.fiber<2||state.alloy<1;
   }
-  if(home&&!state.sailing){
-   const p=shelterPower(home);
-   button('Energia do abrigo · '+Math.round(100*p.charge/shelterCapacity)+'%',()=>shelterPowerMenu(home));
-   foundationMenu(home);shutterMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)}
   if(!state.hasCollector)button('Fabricar coletor • 1 liga',()=>{
    if(state.alloy<1||state.hasCollector)return;
    state.alloy--;state.hasCollector=state.collector=true;save();play();toast('Coletor equipado • alcance de 6 m');
@@ -5230,13 +5346,26 @@ function inventory(){
   else button(state.collector?'Guardar coletor':'Equipar coletor',()=>{
    state.collector=!state.collector;save();play();
   });
+  pacGroup('bag','Mochila');
   button('Recolher material próximo',()=>{
-   play();
-   if(!collectMarine()&&!collectMaterial(nearbyMaterial()))toast('Aproxime-se e olhe para o material');
+   play();if(!collectMarine()&&!collectMaterial(nearbyMaterial()))toast('Aproxime-se e olhe para o material');
   });
+ }
+ pacGroup('build','Construção','Escolha uma estrutura, posicione no mundo e confirme quando houver encaixe seguro.');
+ if(state.zone===0&&state.stage>=3){
+  const home=state.builds.find(underRoof);
   for(let kind of ['Abrigo','Jangada'])button(kind+' • 2 fibras + 1 liga',()=>{
-   draft={kind,angle:0};play();
+   if(state.fiber<2||state.alloy<1||state.sailing||motion.transfer)return;
+   play();draft={kind,angle:0};hud();
   }).disabled=state.fiber<2||state.alloy<1||state.sailing||!!motion.transfer;
+  if(home&&!state.sailing){
+   const p=shelterPower(home);
+   button('Energia do abrigo · '+Math.round(100*p.charge/shelterCapacity)+'%',()=>shelterPowerMenu(home));
+   foundationMenu(home);shutterMenu(home);gardenMenu(home);kitchenMenu(home);waterMenu(home)
+  }
+  button('Habitat Pelágia',()=>habitatPanel());
+  button(state.sub?'Submersível • '+floor(state.sub.charge)+'%':'Estaleiro submersível',subPanel);
+  button('Talude 6×6 • veículo terrestre',roverPanel);
   const raft=nearRaft();
   if(raft&&raft.cargo)button('Abrir baú de convés',()=>cargoPanel(raft));
   else if(raft)button('Instalar baú • 1 fibra',()=>{
@@ -5245,13 +5374,25 @@ function inventory(){
   }).disabled=state.fiber<1;
   if(raft&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
   if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',changeCrew);
+ }else pacCopy('<p>Construção disponível conforme a exploração e as tecnologias desbloqueadas.</p>');
+ if(airZone()&&state.stage>=(state.zone===0?3:7))button('Hangar Vértice • aeronave e plataformas',airPanel);
+ pacGroup('explore','Exploração','Localize objetivos, frotas e estações; consulte o ambiente.');
+ button('Mapa e frota · M',chart,true);
+ if(state.zone===0&&state.stage>=3){
+  button('Carta batimétrica',marinePanel);
+  const region=outerIslands.find(o=>outerSurveyReady(o)&&!state.outerSurvey?.[o.id]);
+  if(region)button('Ler estação de '+region.name,()=>{if(surveyOuter(region))play()});
  }
+ button('Clima · '+skyClock(),weatherPanel);
+ if(state.free)button('Mapa de rotas e contratos',logbook,true);
+ guideMenu();
+ pacGroup('records','Registros','Descobertas guardadas no relógio. Explore para encontrar novos arquivos.');
  if(state.stage>=8)button('Registro do Observador',signalLog);
  if(state.stage>0)button('Diário de Lia',()=>{
   panel('Registros recuperados',story.slice(0,state.stage).map(s=>'<small>'+s[5]+'</small><p>'+s[6]+'</p>').join(''));
   button('Voltar',inventory);
- });
- button('Voltar',play);
+ });else pacCopy('<p>Nenhum registro encontrado. Procure o rádio na embarcação.</p>');
+ endPAC();
 }
 function nearRaft(){
  if(state.zone!==0||activeSub()||activeAir()||activeRover()||roverMotion.transfer||airMotion.transfer||activeHabitat()||habTransfer)return null;
@@ -5594,6 +5735,7 @@ window.onkeydown=e=>{
   }
   return;
  }
+ if(mode==='panel'&&pacSession&&['Escape','Tab','KeyI'].includes(e.code)){e.preventDefault();play();return}
  if(mode!=='game')return;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
  if(draft){
@@ -12130,6 +12272,7 @@ function coopApply(data){
  }
  const status=document.getElementById('coopstatus');
  if(status&&mode==='panel')status.textContent=coopSummary();
+ if(mode==='panel'&&pacSession?.cooperative)refreshPACResources();
 }
 function coopPoll(now){
  const room=coop;if(!room||room.pending||now<room.next)return;
@@ -12269,17 +12412,24 @@ function coopPanel(map=false){
   const points=[...room.peers.values()].map(p=>dot(p.pose.x,p.pose.z,p.target.downed?'#ff8262':'#77d8fb')).join('');
   extra='<svg viewBox="-36 -36 72 72" style="width:min(100%,40dvh);display:block;margin:auto;background:#10435b;border-radius:10px" aria-label="Mapa da equipe">'+coastMap(0,0,36,1.5).join('')+points+dot(-4,10,'#ffdb85')+dot(coopSupply.x,coopSupply.z,'#eaa0fa')+dot(state.x,state.z,'#69ffc6')+'</svg><small>Verde: você · Azul: equipe · Vermelho: resgate · Amarelo: extração · Lilás: suprimentos</small>';
  }
- panel('PAC • Equipe','<small>Sala '+room.code+' · Compartilhe este código</small><p id="coopstatus">'+coopSummary()+'</p>'+extra+'<p>Contribuição individual: '+state.fiber+' fibras, '+state.alloy+' ligas · '+room.rescues+' resgates.</p><p>Fichas de missão: <strong>'+room.credits+'</strong> · '+(room.equipment.cable?'Cabo instalado':'Sem cabo')+' · '+(room.equipment.beacon?'Baliza instalada':'Sem baliza')+'. Válidas apenas nesta expedição.</p>');
+ beginPAC('Expedição','Sala '+room.code,map?'team':'bag',true);
+ const bag=pacGroup('bag','Mochila','Contribuições da equipe e fichas da missão. As moedas da campanha não entram nesta sala.');
+ pacResources(bag,true);
+ pacCopy('<p id="coopstatus">'+coopSummary()+'</p><p>'+room.rescues+' resgates · '+(room.equipment.cable?'Cabo instalado':'Sem cabo')+' · '+(room.equipment.beacon?'Baliza instalada':'Sem baliza')+'</p>');
+ pacGroup('team','Equipe','Compartilhe o código da sala com seus amigos na rede local.');
+ pacCopy(extra);
  for(const p of room.peers.values()){
-  const line=document.createElement('p');line.textContent='Tripulante '+(p.target.slot+1)+' · '+Math.ceil(hypot(state.x-p.pose.x,state.z-p.pose.z))+' m · '+(p.target.downed?'Solicitando resgate':'Ativo');$('panel').appendChild(line);
+  const line=document.createElement('p');line.textContent='Tripulante '+(p.target.slot+1)+' · '+Math.ceil(hypot(state.x-p.pose.x,state.z-p.pose.z))+' m · '+(p.target.downed?'Solicitando resgate':'Ativo');pacCurrentSection.appendChild(line);
  }
  button(map?'Atualizar mapa':'Mapa da equipe',()=>coopPanel(true));
+ pacGroup('supply','Suprimentos','Equipamentos da expedição, comprados no terminal autorizado.');
  button('Terminal de suprimentos',coopSupplyPanel);
+ pacGroup('system','Sistema','Ajustes deste aparelho e conexão da sala.');
  button('Gráficos e desempenho · '+renderProfile().name,()=>graphicsMenu(()=>coopPanel(map)));
  if(touch)button('Controles de toque',()=>touchControls(()=>coopPanel(map)));
  button('Lanterna '+(state.lamp?'ligada':'desligada'),()=>{toggleLamp();coopPanel(map)});
- button('Continuar expedição',play,true);
  button('Sair da sala',()=>leaveCoop());
+ endPAC('Continuar expedição');
 }
 function coopSupplyPanel(){
  if(!coop)return coopMenu();
