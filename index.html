@@ -3597,9 +3597,10 @@ function sheltered(){
  return state.builds.some(b=>{
   const dx=state.x-b.x,dz=state.z-b.z;
   if(b.kind==='Abrigo')return underRoof(b);
-  if(b.kind!=='Jangada'||b.tier!==2)return false;
+  if(b.kind!=='Jangada'||b.tier!==2||swimming||abs(dx)>4||abs(dz)>4)return false;
   const c=cos(b.heading||0),s=sin(b.heading||0);
-  return abs(dx*c+dz*s)<2.9&&abs(dz*c-dx*s)<2;
+  if(abs(dx*c+dz*s)>=2.9||abs(dz*c-dx*s)>=2)return false;
+  const y=state.y-deckHeight(b);return y>=.35&&y<=2.85;
  });
 }
 function weatherPanel(){
@@ -3896,6 +3897,7 @@ function drawRaft(b){
   vertices[i+5]=nx*sy+nz*cy;
  }
  if(tier===2&&b.workshop)drawSurfaceWorkshop(b);
+ if(tier===2&&b.wheelhouse)drawSurfaceCabin(b);
 }
 // Shaped sealed flotation modules, with a fine bow and a reinforced transom.
 function pontoon(x,z){
@@ -5786,11 +5788,132 @@ function surfaceFabricationHands(cam){
  }
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
+// Modular wheelhouse: glass panes, fixed bulkheads and a two-leaf sliding door.
+const wheelhouseCost={fiber:4,alloy:6},wheelhouseCache=new Map();
+const wheelhousePlane=.52,wheelhouseHalf=1.30;
+function wheelhouseValue(h){return Number.isFinite(h?.door)?clamp(h.door,0,1):1}
+function wheelhouseCut(b){return state.sailing&&state.third&&state.builds[state.vessel]===b}
+function wheelhouseWall(b,u,v,pad=.23){
+ if(!b.wheelhouse||abs(v-wheelhousePlane)>.08+pad)return false;
+ return abs(u)>=wheelhouseHalf*wheelhouseValue(b.wheelhouse)-pad;
+}
+function wheelhouseOccupied(b){
+ if(activeDeck()!==b)return false;
+ const [u,v]=surfaceLocal(b,state.x,state.z);
+ return abs(v-wheelhousePlane)<.34&&abs(u)<wheelhouseHalf+.25;
+}
+function wheelhouseInstallable(b){
+ if(activeDeck()!==b||b.wheelhouse||motion.transfer||motion.fabrication||motion.task||motion.climb||state.fiber<wheelhouseCost.fiber||state.alloy<wheelhouseCost.alloy)return false;
+ const [u,v]=surfaceLocal(b,state.x,state.z);
+ return !wheelhouseWall({wheelhouse:{door:1}},u,v);
+}
+function installWheelhouse(b){
+ if(!wheelhouseInstallable(b))return false;
+ state.fiber-=wheelhouseCost.fiber;state.alloy-=wheelhouseCost.alloy;
+ b.wheelhouse={door:1,goal:1};save();toast('Cabine instalada · acesso pela porta deslizante');return true;
+}
+function wheelhouseDoorReady(b){
+ if(!b.wheelhouse||activeDeck()!==b||motion.transfer||motion.fabrication||motion.task)return false;
+ const [u,v]=surfaceLocal(b,state.x,state.z);
+ const [x,z]=sitePoint(b,1.43,wheelhousePlane+(v>wheelhousePlane?.11:-.11));
+ const dx=x-state.x,dz=z-state.z,d=hypot(dx,dz);
+ return d>.20&&d<1.22&&(dx*sin(state.yaw)-dz*cos(state.yaw))/d>.56;
+}
+function commandWheelhouseDoor(b){
+ if(!wheelhouseDoorReady(b))return false;
+ const h=b.wheelhouse,next=h.goal===0?1:0;
+ if(!next&&wheelhouseOccupied(b)){toast('Afaste-se da passagem para fechar a porta');return false}
+ if((b.charge??100)<1){toast('Carga baixa · acionamento manual mais lento');}
+ // Manual release remains available when the boat battery is exhausted.
+ h.goal=next;save();chime(next?460:330,.14);return true;
+}
+function updateWheelhouses(dt){
+ if(state.zone!==0||coop)return;
+ for(const b of state.builds){
+  const h=b.wheelhouse;if(b.kind!=='Jangada'||b.tier!==2||!h)continue;
+  const old=wheelhouseValue(h),goal=h.goal===0?0:1;
+  if(old===goal)continue;
+  if(!goal&&wheelhouseOccupied(b)){h.goal=1;save();continue}
+  const powered=(b.charge??100)>1,step=(powered?.92:.43)*dt;
+  h.door=abs(goal-old)<=step?goal:old+Math.sign(goal-old)*step;
+  if(powered)b.charge=max(0,(b.charge??100)-abs(h.door-old)*.30);
+  if(h.door===goal)save();
+ }
+}
+function wheelhouseBox(x,X,y,Y,z,Z,c,mat=39){
+ const a=[x,y,z],b=[X,y,z],d=[x,y,Z],e=[x,Y,z],f=[X,Y,z],g=[X,y,Z],j=[x,Y,Z],k=[X,Y,Z];
+ quad(a,e,f,b,c,mat);quad(b,f,k,g,c,mat);quad(g,k,j,d,c,mat);quad(d,j,e,a,c,mat);quad(e,j,k,f,c,mat);quad(d,a,b,g,c,mat);
+}
+function wheelhousePart(cut=false){
+ const wall=[.58,.65,.65],frame=[.14,.23,.26],trim=[.84,.48,.12],v=wheelhousePlane;
+ const box=wheelhouseBox;
+ // Below the windows, slanted nautical trim and sealed aluminium panels.
+ box(-2.49,2.49,.03,.79,-1.88,-1.78,wall);
+ box(-2.44,2.44,.12,.22,-1.905,-1.88,frame);
+ box(-2.40,2.40,.72,.82,-1.91,-1.75,trim);
+ for(const x of [-1.61,0,1.61])box(x-.014,x+.014,.26,.70,-1.901,-1.879,frame);
+ for(const side of [-1,1]){
+  const a=side<0?-2.49:2.40,b=a+.09;
+  box(a,b,.03,.79,-1.78,v,wall);
+  box(a,b,.80,.91,-1.78,v,trim);
+  const u=side<0?-2.49:wheelhouseHalf,U=side<0?-wheelhouseHalf:2.49;
+  box(u,U,.03,.82,v-.06,v+.06,wall);
+  if(cut)continue;
+  box(a,b,2.17,2.62,-1.78,v,wall);
+  for(const z of [-1.74,-.65,v-.06])box(a-.025,b+.025,.78,2.27,z-.045,z+.045,frame);
+  box(u,U,.82,2.62,v-.06,v+.06,wall);
+  box(side<0?-1.36:1.23,side<0?-1.23:1.36,.02,2.39,v-.09,v+.09,frame);
+ }
+ if(cut)return;
+ box(-2.49,2.49,2.18,2.62,-1.88,-1.78,wall);
+ for(const x of [-2.43,-.81,.81,2.43])box(x-.045,x+.045,.78,2.27,-1.90,-1.76,frame);
+ box(-wheelhouseHalf,wheelhouseHalf,2.30,2.62,v-.07,v+.07,frame);
+ box(-1.46,1.46,2.36,2.44,v-.13,v+.13,trim);
+ // Warm task-light housing and door latch panel accessible from both sides.
+ for(const x of [-1.84,1.84])box(x-.39,x+.39,2.52,2.58,-1.16,-.98,frame);
+ box(1.35,1.58,1.14,1.48,v-.16,v+.16,frame);
+}
+function wheelhouseBasis(b){const c=cos(b.heading||0),s=sin(b.heading||0);return [[c,0,s],[0,1,0],[-s,0,c]]}
+function drawSurfaceCabin(b){
+ const base=deckHeight(b),origin=[b.x,base,b.z],basis=wheelhouseBasis(b),cut=wheelhouseCut(b);
+ appendPart(cachedPart(wheelhouseCache,cut?'cut':'full',()=>wheelhousePart(cut)),origin,basis);
+ if(cut)return;
+ const door=wheelhouseValue(b.wheelhouse),v=wheelhousePlane;
+ const leaf=cachedPart(wheelhouseCache,'leaf',()=>{
+  wheelhouseBox(0,wheelhouseHalf,.03,2.27,-.05,.05,[.39,.49,.51]);
+  wheelhouseBox(.065,wheelhouseHalf-.065,.29,1.83,-.063,.063,[.48,.58,.58]);
+  wheelhouseBox(.055,.12,.92,1.17,-.10,.10,[.12,.19,.22]);
+  wheelhouseBox(wheelhouseHalf-.15,wheelhouseHalf-.09,.15,2.16,-.061,.061,[.81,.48,.13]);
+ });
+ // Two leaves move symmetrically through the actual collision opening.
+ for(const side of [-1,1]){
+  const [x,z]=sitePoint(b,side*door*wheelhouseHalf,v);
+  const axes=basis.map(a=>a.slice());axes[0]=mul(axes[0],side);
+  // A left leaf is mirrored; also invert its depth basis to preserve winding.
+  axes[2]=mul(axes[2],side);
+  appendPart(leaf,[x,base,z],axes);
+ }
+ const pt=(u,y,v)=>{const [x,z]=sitePoint(b,u,v);return [x,base+y,z]};
+ for(const side of [-1,1]){
+  rod(pt(1.38,1.31,v+side*.18),pt(1.54,1.31,v+side*.18),.023,.023,b.wheelhouse.goal===0?amber:aqua,4,6);
+  if((b.charge??100)>1)rod(pt(side*1.84-.30,2.51,-1.07),pt(side*1.84+.30,2.51,-1.07),.022,.022,[.97,.79,.49],4,6);
+ }
+}
+function drawSurfaceCabinGlass(b){
+ if(wheelhouseCut(b))return;
+ const part=cachedPart(wheelhouseCache,'glass',()=>{
+  const c=[.23,.52,.56];
+  for(let i=0;i<3;i++){const a=-2.38+i*1.62,d=a+1.49;quad([a,.91,-1.83],[a,2.17,-1.83],[d,2.17,-1.83],[d,.91,-1.83],c,43)}
+  for(const u of [-2.445,2.445])for(const [a,d] of [[-1.68,-.73],[-.57,.42]])quad([u,.91,a],[u,2.17,a],[u,2.17,d],[u,.91,d],c,43);
+ });
+ appendPart(part,[b.x,deckHeight(b),b.z],wheelhouseBasis(b));
+}
 function surfaceDeckBlocked(b,u,v){
  if(abs(u)>2.28+1e-6||abs(v)>1.65+1e-6)return true;
  if(abs(u)<.37&&v>-.92&&v<-.20)return true; // helm pedestal
  if(u>1.12&&u<2.18&&v>-1.53&&v<-.28)return true; // radio
  if(b.workshop&&surfaceWorkshopBlocked(u,v))return true;
+ if(wheelhouseWall(b,u,v))return true;
  return !!(b.cargo&&u> -1.50&&u<.22&&v>.39&&v<1.43);
 }
 function surfaceDeckSlide(b,x,z){
@@ -5856,6 +5979,7 @@ function surfaceDeckCommand(b){
   const q=sitePoint(b,U,V),dx=q[0]-state.x,dz=q[1]-state.z,d=hypot(dx,dz);
   return d<1.38&&d>.18&&(dx*sin(state.yaw)-dz*cos(state.yaw))/d>.47;
  };
+ if(wheelhouseDoorReady(b))return {id:'wheelhouseDoor',label:b.wheelhouse.goal===0?'Abrir porta':'Fechar porta',hint:'Cabine · porta deslizante'};
  if(surfaceWorkshopReady(b))return {id:'workshop',label:'Usar bancada',hint:'Oficina de fabricação'};
  if(aim(0,-.49))return {id:'pilot',label:'Assumir o leme',hint:'Comando de navegação'};
  if(aim(1.65,-.91)&&u<1.25)return {id:'radio',label:'Usar rádio',hint:'Registros e sinal de bordo'};
@@ -5882,6 +6006,11 @@ function surfaceInventory(){
  if(surfaceWorkshopReady(b))button('Abrir bancada de fabricação',workshopPanel,true);
  gearButtons();
  pacGroup('build','Convés','Aproxime-se do leme, rádio ou baú para operar o equipamento.');
+ if(!b.wheelhouse)button('Instalar cabine • 4 fibras + 6 ligas',()=>{
+  if(!installWheelhouse(b)){toast('Libere a passagem e confira os materiais');return}
+  surfaceInventory();
+ }).disabled=!wheelhouseInstallable(b);
+ else pacCopy('<p>Cabine · Porta '+(wheelhouseValue(b.wheelhouse)>.99?'aberta':wheelhouseValue(b.wheelhouse)<.01?'fechada':'em movimento')+'</p>');
  if(!b.workshop)button('Instalar oficina • 2 fibras + 4 ligas',()=>{
   if(!installSurfaceWorkshop(b)){toast('Confira os materiais e libere a área a bombordo');return}
   surfaceInventory();
@@ -5900,6 +6029,7 @@ function surfaceAction(){
  const b=activeDeck()||nearRaft();
  if(!b||b.tier!==2)return changeCrew();
  const cmd=surfaceDeckCommand(b);
+ if(cmd.id==='wheelhouseDoor'){const ok=commandWheelhouseDoor(b);if(ok)play();return ok}
  if(cmd.id==='workshop')return workshopPanel();
  if(cmd.id==='radio')return surfaceRadio(b);
  if(cmd.id==='cargo')return cargoPanel(b);
@@ -6911,7 +7041,7 @@ function update(dt){
   if(state.economy.regen%75<dt&&state.loot.length)state.loot.shift();
  }
  if(movingShutters.length)advanceShutters(dt);
- updateHangars(dt);
+ updateHangars(dt);updateWheelhouses(dt);
  if(state.call)rendezvous(dt,weather);
  if(state.sub?.recall&&!activeSub()&&!subMotion.transfer)advanceSubRecall(dt,weather);
  if(habTransfer){habTransfer.elapsed+=dt;if(habTransfer.elapsed>=habitatDuration){habTransfer=null;release();save();hud()}return}
@@ -9525,6 +9655,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
   markPlayerCloth(playerStart);
  }
  upload(moving);
+ if(s.zone===0)for(const b of s.builds)if(b.kind==='Jangada'&&b.tier===2&&b.wheelhouse&&(activeDeck()===b||inView(planes,b.x,deckHeight(b)+1.4,b.z,4)))drawSurfaceCabinGlass(b);
  if(s.zone===0)for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,7))drawHabGlass(h);
  for(const p of airPads())if(p.zone===s.zone&&p.hangar&&inView(planes,p.x,p.y+2,p.z,7))drawHangarGlass(p,cam);
  if(rover&&(roverVehicle()||inView(planes,rover.x,roverFootprint(rover).y,rover.z,3)))drawRoverGlass(rover);
