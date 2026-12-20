@@ -2020,13 +2020,21 @@ function frontierLandmarks(){
 }
 // Original biome geometry; all collision proxies are generated even if
 // terrain detail has not yet streamed. Placement never changes old seeds.
-function groveLeafCluster(center,width,angle,tint){
- for(let i=0;i<13;i++){
+function groveLeafCluster(center,width,angle,tint,detail=true){
+ for(let i=0;i<13;i+=detail?1:3){
   const a=angle+i*2.39996,phase=sin(i*3.11+angle),u=cos(a),v=sin(a);
   const root=add(center,[u*width*.18,phase*width*.27,v*width*.18]);
   const mid=add(root,[u*width*.58,width*(.09+.24*cos(i)),v*width*.58]);
   const tip=add(root,[u*width*(.82+.18*phase),width*(-.06+.12*cos(i)),v*width*(.82+.18*phase)]);
   const w=width*(.11+.06*sin(i*2.8)**2),c=mul(tint,.82+.28*(.5+.5*phase));
+  if(!detail){
+   // Retain the silhouette and the independently swaying tips with
+   // a single diamond instead of two folded, faceted surfaces.
+   const left=add(mid,[-v*w,0,u*w]),right=add(mid,[v*w,0,-u*w]);
+   const n=unit(cross(sub(left,root),sub(right,root)));
+   for(const [p,weight] of [[root,.1],[left,.48],[right,.48],[left,.48],[tip,.84],[right,.48]])point(p,mul(n,1+weight),c,44);
+   continue;
+  }
   for(const side of [-1,1]){
    const edge=add(mid,[-v*w*side,-width*.026,u*w*side]);
    const n1=unit(cross(sub(edge,root),sub(mid,root))),n2=unit(cross(sub(edge,mid),sub(tip,mid)));
@@ -2034,32 +2042,99 @@ function groveLeafCluster(center,width,angle,tint){
   }
  }
 }
-function forestTree(x,z,h,a,mangrove=false){
+function forestTree(x,z,h,a,mangrove=false,detail=true,register=true){
  const y=floorAt(x,z),root=[x,y+(mangrove?.7:0),z],woodColor=[.30,.225,.145];
  const crown=[x+.25*cos(a),y+h,z+.25*sin(a)],middle=mix(root,crown,.52);
  for(let i=0;i<(mangrove?6:4);i++){
   const b=a+i*TAU/(mangrove?6:4),r=h*(mangrove?.25:.15),px=x+r*cos(b),pz=z+r*sin(b);
   const foot=[px,floorAt(px,pz)-.08,pz];
   const joint=mix(foot,root,.45);joint[1]+=mangrove?.40:.08;
-  rod(foot,joint,h*.021,h*.029,woodColor,33,7);rod(joint,add(root,[0,h*.22,0]),h*.029,h*.037,woodColor,33,7);
+  rod(foot,joint,h*.021,h*.029,woodColor,33,detail?7:5);rod(joint,add(root,[0,h*.22,0]),h*.029,h*.037,woodColor,33,detail?7:5);
  }
- rod(root,middle,h*.063,h*.043,woodColor,33,10);rod(middle,crown,h*.043,h*.012,woodColor,33,8);
+ rod(root,middle,h*.063,h*.043,woodColor,33,detail?10:6);rod(middle,crown,h*.043,h*.012,woodColor,33,detail?8:6);
  const leaf=mangrove?[.21,.43,.18]:[.14,.33,.135];
  for(let i=0;i<6;i++){
   const b=a+i*2.39996,q=.53+.08*i;
   const branch=mix(root,crown,q),tip=[branch[0]+cos(b)*h*(.21-.016*i),branch[1]+h*.16,branch[2]+sin(b)*h*(.21-.016*i)];
-  rod(branch,tip,h*.024,h*.008,woodColor,33,7);
+  rod(branch,tip,h*.024,h*.008,woodColor,33,detail?7:5);
   const width=h*(.135-.006*i);
-  oval(tip,[width*.81,width*.48,width*.72],mul(leaf,.86+.09*i),44,10,.32);
-  groveLeafCluster(tip,width,a+i,leaf);
+  oval(tip,[width*.81,width*.48,width*.72],mul(leaf,.86+.09*i),44,detail?10:6,.32);
+  groveLeafCluster(tip,width,a+i,leaf,detail);
   for(let k=0;k<3;k++){
    const d=b+k*2.1,p=[tip[0]+cos(d)*width*.68,tip[1]+.18*width,tip[2]+sin(d)*width*.68];
-   oval(p,[width*.43,width*.31,width*.41],mul(leaf,.93+.08*k),44,8,.28);
-   groveLeafCluster(p,width*.62,b+k,leaf);
+   oval(p,[width*.43,width*.31,width*.41],mul(leaf,.93+.08*k),44,detail?8:6,.28);
+   groveLeafCluster(p,width*.62,b+k,leaf,detail);
   }
  }
- oval(crown,[h*.13,h*.115,h*.12],mul(leaf,1.2),44,10,.2);
- block(x,z,h*.078,min(y,root[1])-.15,y+h*.73);
+ oval(crown,[h*.13,h*.115,h*.12],mul(leaf,1.2),44,detail?10:6,.2);
+ if(register)block(x,z,h*.078,min(y,root[1])-.15,y+h*.73);
+}
+// Forest canopies stream just like terrain. Low-detail trees remain
+// resident so the skyline and mangrove roots never disappear. A small
+// bounded pool holds close, original full-detail meshes, generated only
+// one per frame. Colliders are registered once, independent of the view.
+const forestLow=buffer(),forestRanges=[],forestPool=[];
+function recordForest(x,z,h,a,mangrove){
+ const start=cursor,y=floorAt(x,z);
+ forestTree(x,z,h,a,mangrove,false,true);
+ const data=vertices.slice(start,cursor);cursor=start;
+ forestRanges.push({x,z,y:y+h*.51,h,a,mangrove,rx:h*.49+.6,ry:h*.72+.6,rz:h*.49+.6,data,high:null,first:0,count:0});
+}
+function uploadForest(){
+ for(const tree of forestRanges){
+  const data=tree.data;
+  if(cursor+data.length>vertices.length){
+   const bigger=new Float32Array(max(vertices.length*2,cursor+data.length));bigger.set(vertices);vertices=bigger;
+  }
+  tree.first=cursor/10;tree.count=data.length/10;
+  vertices.set(data,cursor);cursor+=data.length;tree.data=null;
+ }
+ upload(forestLow);
+}
+function clearForest(){
+ for(const tree of forestRanges)if(tree.high)forestPool.push(tree.high);
+ forestRanges.length=0;forestLow.count=0;
+ if(state.zone!==0){
+  for(const b of forestPool)gl.deleteBuffer(b.id);
+  forestPool.length=0;
+  gl.bindBuffer(gl.ARRAY_BUFFER,forestLow.id);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
+ }
+}
+const forestBudget=()=>touch?9:15;
+function forestDistance(tree,eye){
+ return hypot(tree.x-eye[0],tree.z-eye[2],max(0,abs(tree.y-eye[1])-tree.ry*.68));
+}
+function streamForest(cam){
+ if(state.zone!==0||!forestRanges.length)return;
+ const active=forestRanges.map(tree=>({tree,d:forestDistance(tree,cam.eye)}))
+  .filter(({tree,d})=>d<(tree.high?22:17))
+  // Keep a small hysteresis even when the full pool is occupied.
+  .sort((a,b)=>(a.d-(a.tree.high?2:0))-(b.d-(b.tree.high?2:0))).slice(0,forestBudget()).map(e=>e.tree);
+ const keep=new Set(active);
+ for(const tree of forestRanges)if(tree.high&&!keep.has(tree)){forestPool.push(tree.high);tree.high=null}
+ const next=active.find(tree=>!tree.high);
+ if(!next)return;
+ next.high=forestPool.pop()||buffer();
+ forestTree(next.x,next.z,next.h,next.a,next.mangrove,true,false);
+ upload(next.high);
+}
+function drawForest(cam,planes){
+ if(!forestLow.count)return;
+ // Bind the resident buffer once, merging contiguous visible trees.
+ gl.bindBuffer(gl.ARRAY_BUFFER,forestLow.id);
+ for(let j=0;j<4;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===3?1:3,gl.FLOAT,false,40,j*12)}
+ let first=0,count=0;
+ const high=[];
+ for(const tree of forestRanges){
+  const visible=inView(planes,tree.x,tree.y,tree.z,.30,tree.rx,tree.ry,tree.rz);
+  if(visible&&tree.high)high.push(tree.high);
+  if(visible&&!tree.high){
+   if(!count)first=tree.first;count+=tree.count;
+  }else if(count){gl.drawArrays(gl.TRIANGLES,first,count);count=0}
+ }
+ if(count)gl.drawArrays(gl.TRIANGLES,first,count);
+ for(const b of high)draw(b,planes);
 }
 function outerBasalt(x,z,size,a,red=false){
  const y=floorAt(x,z),shade=red?[.24,.15,.105]:[.17,.20,.205];
@@ -2137,7 +2212,7 @@ function outerLandmarks(){
    const grade=hypot(floorAt(x+.75,z)-floorAt(x-.75,z),floorAt(x,z+.75)-floorAt(x,z-.75));
    if(grade>2.1)continue;
    sites.push([x,z]);
-   if(isForest||mangrove){forestTree(x,z,(mangrove?3.4:5.1)+random()*(mangrove?2.2:3.8),a,mangrove)}
+   if(isForest||mangrove){recordForest(x,z,(mangrove?3.4:5.1)+random()*(mangrove?2.2:3.8),a,mangrove)}
    else if(atoll&&j%2===0)recordPalm(x,z,4.2+random()*2.7);
    else if(red||o.biome==='serra')outerBasalt(x,z,1.35+random()*2.1,a,red);
    else{
@@ -2306,7 +2381,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
- ecoRouteCache.clear();ecology();obstacles.length=0;palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
+ ecoRouteCache.clear();ecology();obstacles.length=0;clearForest();palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -2414,7 +2489,7 @@ function makeWorld(){
  placeLia();
  spatialUpload();
  if(zone===0){
-  frontierLandmarks();outerLandmarks();spatialUpload(frontierScenery);uploadPalms();
+  frontierLandmarks();outerLandmarks();spatialUpload(frontierScenery);uploadPalms();uploadForest();
   for(const b of state.builds)if(b.kind==='Abrigo')registerPosts(b);
   grid(150,3,true);
  }
@@ -7898,9 +7973,9 @@ function frame(now){
   }
   nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
  }
- streamFrontier();streamOuter();
+ streamFrontier();streamOuter();streamForest(cam);
  updateDeposits();
- draw(scenery,planes);drawFrontier(planes);drawOuter(planes);if(state.zone===0)drawPalms(cam,planes);
+ draw(scenery,planes);drawFrontier(planes);drawOuter(planes);if(state.zone===0){drawPalms(cam,planes);drawForest(cam,planes)}
  if(frontierScenery.count)draw(frontierScenery,planes);
  drawMarine(cam,planes);
  if(deposits.count)draw(deposits,planes);
