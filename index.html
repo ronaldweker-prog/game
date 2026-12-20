@@ -149,7 +149,7 @@ void main(){
   P.y+=(.025+.075*storm)*sin(time*2.3+P.z*.73)*weight;
  }
  if(M==3) P.x+=(.075+storm*.17)*sin(time*1.6+P.x*.8+P.z)*max(0.,norm.y);
- if(M==2){
+ if(M==2||M==48){
   float swell=sin(P.x*.37+P.z*.24+time*1.8);
   P.y+=(.055*sin(P.x*.7+time)+.035*sin(P.z*1.2-time)+storm*.36*swell*smoothstep(0.,4.,-C.x))*(1.-smoothstep(85.,180.,length(P.xz-eye.xz)));
  }
@@ -517,6 +517,17 @@ void main(){
   float glint=1.-smoothstep(.04,.27,length(N.xy-vec2(-.32,.54)));
   float opacity=(.055+.46*rim+.65*glint)*(1.-smoothstep(.86,1.,r));
   color=vec4(mix(vec3(.19,.61,.72),vec3(.95,1.,1.),glint+.38*rim)*(.4+.6*light),opacity*C.x);
+  return;
+ }
+ if(M==48){
+  if(zone!=0||wet||C.x>-.025||dist>75.)discard;
+  // Broken, elongated foam: the patch follows the same swell as the sea.
+  vec2 q=N.xy;
+  float envelope=pow(max(0.,1.-dot(q,q)),1.4);
+  float cells=noise(P.xz*4.7+vec2(time*.19,C.z))* .62+noise(P.xz*11.3)*.38;
+  float foam=smoothstep(.29,.74,cells);
+  float fade=(1.-smoothstep(42.,75.,dist))*C.y*envelope;
+  color=vec4(mix(vec3(.57,.75,.74),vec3(.91,.96,.93),foam)*(.28+.72*light),fade*(.23+.77*foam));
   return;
  }
  if(M==47){
@@ -3001,7 +3012,9 @@ function rendezvous(dt,weather){
  if(!clearHull(b,x,z,yaw,b.tier,true)||!channelOpen(x,z,yaw,b.tier))return endCall('Rota bloqueada ou água rasa');
  for(const o of obstacles)if(o.solid&&o.low<3&&o.high>0&&hypot(x-o.x,z-o.z)<o.radius+hypot(beam[b.tier],lengthZ[b.tier]))return endCall('Obstáculo na rota');
  if(hypot(x-state.x,z-state.z)<stop-.01)return endCall('Embarcação próxima');
+ const oldX=b.x,oldZ=b.z;
  b.x=x;b.z=z;b.heading=yaw;b.charge=max(0,(b.charge??100)-move*.6);
+ vesselWake(b,oldX,oldZ,dt);
 }
 
 function logbook(){
@@ -3102,6 +3115,42 @@ function drawRaft(b){
   vertices[i+5]=nx*sy+nz*cy;
  }
 }
+// Shaped sealed flotation modules, with a fine bow and a reinforced transom.
+function pontoon(x,z){
+ const stations=[[-3.26,.01,.025,.24],[-3.02,.18,.24,.23],[-2.55,.32,.40,.18],
+  [-1.65,.40,.48,.16],[-.65,.42,.50,.16],[.65,.42,.50,.16],[1.65,.41,.48,.16],
+  [2.62,.39,.42,.15],[3.22,.28,.31,.17]];
+ const rings=[],sides=12;
+ for(let i=0;i<stations.length;i++){
+  const [v,w,h,y]=stations[i],prev=stations[max(0,i-1)],next=stations[min(stations.length-1,i+1)];
+  const dz=next[0]-prev[0],slopeX=(next[1]-prev[1])/dz,slopeY=(next[2]-prev[2])/dz;
+  rings.push(Array.from({length:sides},(_,j)=>{
+   const a=TAU*j/sides,c=cos(a),sn=sin(a);
+   const pos=[x+c*w,y+sn*h,z+v],normal=unit([c/max(w,.13),sn/max(h,.13),-(c*c*slopeX/max(w,.13)+sn*sn*slopeY/max(h,.13))]);
+   return [pos,normal];
+  }));
+ }
+ for(let i=1;i<rings.length;i++)for(let j=0;j<sides;j++){
+  const k=(j+1)%sides,level=sin((j+.5)*TAU/sides);
+  const color=level<-.25?[.105,.18,.205]:level<.25?[.30,.40,.42]:[.69,.76,.76];
+  const a=rings[i-1][j],b=rings[i][j],c=rings[i][k],d=rings[i-1][k];
+  for(const [p,n] of [a,b,c,a,c,d])point(p,n,color,0);
+ }
+ for(const end of [0,stations.length-1]){
+  const [v,w,h,y]=stations[end];
+  for(let j=0;j<sides;j++){
+   const a=rings[end][j][0],b=rings[end][(j+1)%sides][0];
+   tri([x,y,z+v],a,b,[.20,.28,.30],0,[0,0,end?1:-1]);
+  }
+ }
+ // Recessed service hatches and short navigation strips on the shoulder.
+ for(const v of [-1.55,.0,1.55]){
+  rod([x,.58,z+v],[x,.66,z+v],.17,.19,metal,0,10);
+  rod([x,.66,z+v],[x,.674,z+v],.145,.145,[.45,.50,.49],0,10);
+ }
+ rod([x,.535,z-1.95],[x,.535,z+1.95],.047,.047,[.12,.20,.22],0,8);
+ for(const v of [-1.8,1.55])rod([x,.58,z+v],[x,.58,z+v+.36],.021,.021,aqua,4,6);
+}
 function hull(b){
  const {x,z}=b;
  const tier=b.tier||0;
@@ -3110,8 +3159,13 @@ function hull(b){
  if(!tier)return;
  for(let sign of [-1,1]){
   const u=x+sign*width*.34;
-  oval([u,.16,z],[.42,.52,3.26],porcelain,0,12);
-  rod([u,.64,z-2],[u,.64,z+2],.052,.052,aqua,4);
+  pontoon(u,z);
+  // Structural cross-members span from the timber platform into each float.
+  for(const v of [-1.42,0,1.42]){
+   const edge=x+sign*(width*.34-.7);
+   rod([edge,.085,z+v],[u,.085,z+v],.102,.124,metal,0,8);
+   rod([edge,.29,z+v],[u,.48,z+v],.057,.068,[.36,.42,.43],0,8);
+  }
   if(tier===2){
    for(let side of [-1,1])rod([u,.34,z+side*1.83],[u,3.06,z+side*1.83],.069,.069,metal);
    for(let i=0;i<5;i++){
@@ -4990,7 +5044,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -5241,7 +5295,11 @@ function waterContact(x,z,strength,splash=true){
 }
 function tickWaterEffects(dt){
  const m=motion;
- if(state.zone!==0){m.waterRings.length=m.spray.length=0;m.wakeDistance=0;return}
+ if(state.zone!==0){m.waterRings.length=m.spray.length=m.vesselPatches.length=0;m.vesselTracks=new WeakMap();m.wakeDistance=0;return}
+ for(let i=m.vesselPatches.length-1;i>=0;i--){
+  const p=m.vesselPatches[i];p.age+=dt;
+  if(p.age>=3.6)m.vesselPatches.splice(i,1);
+ }
  m.waterCooldown=max(0,m.waterCooldown-dt);
  for(let i=m.waterRings.length-1;i>=0;i--){
   const ring=m.waterRings[i];ring.age+=dt;
@@ -5253,8 +5311,61 @@ function tickWaterEffects(dt){
   if(p.y<.025||p.age>1.2)m.spray.splice(i,1);
  }
 }
+// Trails are visual records of accepted displacement, not throttle input.
+// A stopped or blocked craft leaves only its already emitted turbulence.
+function vesselWake(b,oldX,oldZ,dt,submerged=false,oldY=b.y){
+ if(state.zone!==0||!b||dt<=0)return;
+ const m=motion;
+ let track=m.vesselTracks.get(b);
+ if(!track){track={distance:0};m.vesselTracks.set(b,track)}
+ const depthFade=submerged?smoothPart((b.y+1.65)/.83):1;
+ if(submerged&&oldY< -1.12&&b.y>=-1.12)
+  waterContact(b.x,b.z,.42,false);
+ const dx=b.x-oldX,dz=b.z-oldZ,d=hypot(dx,dz),speed=d/dt;
+ if(depthFade<.04||speed<.38||d>2){track.distance=0;return}
+ const interval=.78;
+ track.distance+=d;
+ if(track.distance<interval)return;
+ track.distance%=interval;
+ const ux=dx/d,uz=dz/d;
+ const tier=b.tier||0,halfBeam=submerged?.88:beam[tier],halfLength=submerged?1.45:lengthZ[tier]*.76;
+ const strength=depthFade*clamp((speed-.3)/5,.08,.82);
+ // Store the heading at emission; older foam will not rotate when the hull turns.
+ for(const sign of [-1,1]){
+  const sx=-uz*sign,sz=ux*sign;
+  const x=b.x-ux*halfLength+sx*halfBeam*.82,z=b.z-uz*halfLength+sz*halfBeam*.82;
+  if(floorAt(x,z)>-.045)continue;
+  m.vesselPatches.push({x,z,ux,uz,sx,sz,strength,speed,age:0,phase:state.calendar%64});
+  // Fast hulls throw water aside at the leading end, including when reversing.
+  if(speed>3&&strength>.22){
+   const bx=b.x+ux*halfLength+sx*halfBeam*.74,bz=b.z+uz*halfLength+sz*halfBeam*.74;
+   if(floorAt(bx,bz)<-.1){
+    const sprayHeight=submerged?.12:max(.08,deckHeight(b)-.23);
+    m.spray.push({x:bx,y:sprayHeight,z:bz,vx:ux*speed*.27+sx*(.55+.13*speed),
+     vz:uz*speed*.27+sz*(.55+.13*speed),vy:.85+.19*speed,age:0,size:.015+.002*min(speed,10)});
+   }
+  }
+ }
+ if(m.vesselPatches.length>64)m.vesselPatches.splice(0,m.vesselPatches.length-64);
+ if(m.spray.length>28)m.spray.splice(0,m.spray.length-28);
+}
+function drawVesselWake(planes){
+ if(state.zone!==0)return;
+ for(const p of motion.vesselPatches){
+  const x=p.x+p.sx*p.age*.47,z=p.z+p.sz*p.age*.47;
+  const length=.65+min(1.15,p.speed*.10)+p.age*.18,width=.23+p.age*.14;
+  if(hypot(x-state.x,z-state.z)>78||!inView(planes,x,.07,z,length+width))continue;
+  const fade=p.strength*smoothPart(p.age/.12)*(1-smoothPart(p.age/3.6));
+  const depth=floorAt(x,z);if(depth>-.045)continue;
+  for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){
+   point([x+p.sx*u*width+p.ux*v*length,.065,z+p.sz*u*width+p.uz*v*length],
+    [u,v,0],[depth,fade,p.phase],48);
+  }
+ }
+}
 function waterMotion(oldX,oldY,oldZ,oldVelocity,dt,raft){
  const m=motion;
+ if(raft)vesselWake(raft,oldX,oldZ,dt);
  if(state.zone!==0||raft||activeHabitat()||supportAt(state.x,state.z)>=.03){m.wakeDistance=0;return}
  const speed=hypot(m.vx,m.vz);
  if(oldY>1.72&&state.y<=1.72){
@@ -5282,6 +5393,7 @@ function waterUniforms(){
 }
 function drawBreath(planes){
  if(mode!=='game')return;
+ drawVesselWake(planes);
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
  for(const b of motion.bubbles){
   if(b.age<=0||!inView(planes,b.x,b.y,b.z,.035))continue;
@@ -8586,7 +8698,8 @@ function advanceSubRecall(dt,weather){
  if(b.y<subSurface-.001){
   const y=min(subSurface,b.y+dt*1.35);
   if(!subClear(b,b.x,y,b.z)||subApproachPlayer(b,b.x,y,b.z))return stopSubRecall(b,'Subida bloqueada; posição preservada');
-  b.y=y;b.charge=max(0,b.charge-dt*.22);
+  const oldY=b.y;b.y=y;b.charge=max(0,b.charge-dt*.22);
+  vesselWake(b,b.x,b.z,dt,true,oldY);
   return;
  }
  const p=job.destination;
@@ -8602,7 +8715,9 @@ function advanceSubRecall(dt,weather){
  const step=min(d,dt*2.7*(1-.3*weather));
  const x=b.x+dx/d*step,z=b.z+dz/d*step;
  if(!subClear(b,x,b.y,z)||subApproachPlayer(b,x,b.y,z))return stopSubRecall(b,'Rota bloqueada por relevo, embarcação ou mergulhador');
+ const oldX=b.x,oldZ=b.z;
  b.x=x;b.z=z;b.charge=max(0,b.charge-step*.58);
+ vesselWake(b,oldX,oldZ,dt,true);
 }
 function subImpact(b,speed){
  if(speed<1.3||state.calendar<subMotion.impactAt+.7)return;
@@ -8618,6 +8733,7 @@ function driveSub(strafe,ahead,weather,dt){
   b.charge=max(0,b.charge-dt*(.035+(subLights(b)?.16:0)));
   subCabinStep(b,dt);return;
  }
+ const oldX=b.x,oldZ=b.z,oldY=b.y;
  const depth=-b.y,limit=subRating(b);
  const emergency=b.charge<.7||integrity(b)<8;
  const power=.32+.68*integrity(b)/100;
@@ -8639,6 +8755,7 @@ function driveSub(strafe,ahead,weather,dt){
  else{subImpact(b,abs(m.vertical)*.83);m.vertical=0}
  b.charge=max(0,b.charge-dt*(.095+.31*abs(m.speed)+.51*abs(m.vertical)+.13*abs(m.rudder)+(subLights(b)?.16:0)));
  if(depth>limit+.5)b.hull=max(0,integrity(b)-dt*(depth-limit)*.53);
+ vesselWake(b,oldX,oldZ,dt,true,oldY);
  subCabinStep(b,dt);
 }
 function subCabinStep(b,dt){
