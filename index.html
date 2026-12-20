@@ -3701,7 +3701,7 @@ function chart(){
    if(s.alloy<1||integrity(b)>=100)return;
    s.alloy--;b.hull=min(100,integrity(b)+40);save();chart();
   }).disabled=s.alloy<1;
-  if(!b.tier||s.sailing||activeSub()||motion.transfer)return;
+  if(!b.tier||s.sailing||activeDeck()||activeSub()||motion.transfer)return;
   if(s.call?.id===i)button('Cancelar chamada',()=>{delete s.call;save();chart()});
   else if(distance>3.7&&!s.call)button('Chamar até aqui',()=>{
    s.call={id:i,x:s.x,z:s.z};save();play();
@@ -3764,7 +3764,7 @@ function channelOpen(x,z,yaw,tier){
 }
 function rendezvous(dt,weather){
  const job=state.call,b=state.builds[job.id];
- if(state.zone!==0||state.sailing||b?.kind!=='Jangada'||!b.tier)return endCall('Chamada encerrada');
+ if(state.zone!==0||state.sailing||activeDeck()||b?.kind!=='Jangada'||!b.tier)return endCall('Chamada encerrada');
  if(weather>.74)return endCall('Chamada suspensa pela tempestade');
  if(integrity(b)<30)return endCall('Repare o casco antes da chamada');
  const dx=job.x-b.x,dz=job.z-b.z,d=hypot(dx,dz);
@@ -3865,6 +3865,7 @@ function drawRaft(b){
  appendPart(part,[b.x,dy,b.z],[[cy,0,sy],[0,1,0],[-sy,0,cy]]);
  const start=cursor;
  if(b.cargo)deckChest(b.x,b.z,b.cargo);
+ if(tier===2)rod([b.x+1.51,1.508,b.z-.70],[b.x+1.77,1.508,b.z-.70],.018,.018,(b.charge??100)>0?aqua:amber,(b.charge??100)>0?4:39,6);
  const hub=[b.x,1.57,b.z-.475];
  rod([b.x,.3,b.z-.7],hub,.085,.054,metal);
  rod([b.x,1.34,b.z-.57],hub,.074,.073,suitColors[(state.look||basicLook).trim]);
@@ -3964,13 +3965,35 @@ function hull(b,crop=false,roof=false){
    }
   }
  }
- if(tier===2&&roof)quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
+ if(tier===2){
+  if(roof){
+   quad([x-3,3,z-2],[x-3,3,z+2],[x+3,3,z+2],[x+3,3,z-2],porcelain,0,[0,1,0]);
+   for(const v of [-1.96,1.96])rod([x-2.8,2.98,z+v],[x+2.8,2.98,z+v],.085,.085,metal,39,8);
+   for(const side of [-1,1])rod([x+side*2.8,2.98,z-2],[x+side*2.8,2.98,z+2],.075,.075,metal,39,8);
+  }
+  const rail=(u,v,U,V)=>{
+   for(const f of [0,.5,1])rod([x+u+(U-u)*f,.35,z+v+(V-v)*f],[x+u+(U-u)*f,1.30,z+v+(V-v)*f],.038,.038,metal,39,6);
+   for(const y of [.79,1.29])rod([x+u,y,z+v],[x+U,y,z+V],.034,.034,porcelain,39,6);
+  };
+  rail(-2.78,-1.88,-2.78,1.88);rail(2.78,-1.88,2.78,1.88);
+  rail(-2.78,-1.88,2.78,-1.88);rail(-2.78,1.88,-.89,1.88);rail(.89,1.88,2.78,1.88);
+  // Radio pedestal, face toward the central passage. Static geometry shares
+  // the rigid hull cache; the live indicator is rendered separately.
+  rod([x+1.65,.36,z-.91],[x+1.65,1.18,z-.91],.17,.235,metal,39,8);
+  const a=[x+1.39,1.20,z-1.28],b=[x+1.93,1.20,z-1.28],c=[x+1.93,1.56,z-.54],d=[x+1.39,1.56,z-.54];
+  quad(a,b,c,d,[.12,.20,.23],39);
+  quad([x+1.48,1.279,z-1.13],[x+1.84,1.279,z-1.13],[x+1.84,1.46,z-.76],[x+1.48,1.46,z-.76],[.024,.07,.09],39);
+  for(const u of [1.47,1.82])rod([x+u,1.49,z-.69],[x+u,1.56,z-.69],.042,.04,porcelain,39,8);
+  rod([x+1.92,1.25,z-1.25],[x+1.92,2.40,z-1.25],.022,.012,metal,39,6);
+ }
+
 }
 
 function start(){
  resetSubMotion();resetAirMotion();resetRoverMotion();habTransfer=null;ecology();beginAudio();
  if(state.habitatInside!=null&&!restoreHabitat())delete state.habitatInside;
  if(state.subPilot&&!restoreSub())delete state.subPilot;
+ if(state.deckBoat!=null&&!restoreSurfaceDeck())delete state.deckBoat;
  if(state.airPilot&&!restoreAir())delete state.airPilot;
  if(state.roverPilot&&!restoreRover())delete state.roverPilot;
  if(state.sailing){
@@ -3996,7 +4019,7 @@ function start(){
 }
 $('play').onclick=start;
 function respawn(){
- delete state.subPilot;delete state.airPilot;delete state.roverPilot;delete state.habitatInside;habTransfer=null;resetSubMotion();resetAirMotion();resetRoverMotion();
+ delete state.deckBoat;delete state.subPilot;delete state.airPilot;delete state.roverPilot;delete state.habitatInside;habTransfer=null;resetSubMotion();resetAirMotion();resetRoverMotion();
  draft=null;
  state.third=false;
  delete state.call;
@@ -4185,7 +4208,7 @@ function cargoPanel(boat){
    const from=deposit?state:box,to=deposit?box:state;
    const blocked=()=>!(from[kind]>=1)||(deposit&&cargoCount(box)>=16);
    button((deposit?'Guardar ':'Retirar ')+label,()=>{
-    if(blocked()||nearRaft()!==boat)return;
+    if(blocked()||nearRaft()!==boat||boat.tier===2&&(activeDeck()!==boat||surfaceDeckCommand(boat).id!=='cargo'))return;
     from[kind]--;to[kind]=(to[kind]||0)+1;save();cargoPanel(boat);
    }).disabled=blocked();
   }
@@ -4213,7 +4236,8 @@ function deckChest(x,z,cargo){
 
 function interact(){
  if(coop){if(mode==='game')coopInteract();return}
- if(mode!=='game'||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer)return;
+ if(mode!=='game'||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||motion.transfer)return;
+ if(activeDeck()||state.sailing&&nearRaft()?.tier===2)return surfaceAction();
  if(activeRover()||nearRover())return enterExitRover();
  if(activeAir()){if(airMotion.job)return abortAir();if(airDock(activeAir())||activeAir().grounded)return enterExitAir();return airPanel()}
  if(nearAir())return enterExitAir();
@@ -4238,7 +4262,7 @@ function interact(){
   if(kitchen)return kitchenPanel(kitchen);
   if(collectMarine()){hud();return}
   if(nearSub())return enterExitSub();
-  if(nearRaft())return changeCrew();
+  if(nearRaft())return surfaceAction();
   if(nearbyMaterial()<0){const survey=outerSurveyTarget();if(survey&&surveyOuter(survey)){hud();return}if(researchTidal()||recordWildlife())return}
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
@@ -5065,9 +5089,9 @@ function deckAt(x,z,stairsOnly=false){
  }
  return -Infinity;
 }
-function supportAt(x,z){const h=activeHabitat();if(h)return h.y;return max(floorAt(x,z),swimming&&state.y<.6?-Infinity:wreckFloor(x,z),airSupport(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
+function supportAt(x,z){const h=activeHabitat();if(h)return h.y;const deck=activeDeck();if(deck)return deckHeight(deck);return max(floorAt(x,z),swimming&&state.y<.6?-Infinity:wreckFloor(x,z),airSupport(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
 function ceilingAt(x,z){
- const h=activeHabitat();if(h)return h.y+2.43;
+ const h=activeHabitat();if(h)return h.y+2.43;const deck=activeDeck();if(deck)return deckHeight(deck)+2.65;
  if(state.zone!==0)return Infinity;
  let limit=wreckRoof(x,z);
  for(const {b,c,s,eave} of cabins){
@@ -5506,6 +5530,7 @@ function inventory(){
  if(activeRover())return roverPanel();
  if(activeAir())return airPanel();
  if(activeHabitat())return habitatInventory();
+ if(activeDeck())return surfaceInventory();
  if(activeSub())return subPanel();
  const g=target();
  beginPAC('Inventário',g.area,state.stage===2?'craft':'bag');
@@ -5560,13 +5585,13 @@ function inventory(){
   button(state.sub?'Submersível • '+floor(state.sub.charge)+'%':'Estaleiro submersível',subPanel);
   button('Talude 6×6 • veículo terrestre',roverPanel);
   const raft=nearRaft();
-  if(raft&&raft.cargo)button('Abrir baú de convés',()=>cargoPanel(raft));
-  else if(raft)button('Instalar baú • 1 fibra',()=>{
+  if(raft&&raft.tier!==2&&raft.cargo)button('Abrir baú de convés',()=>cargoPanel(raft));
+  else if(raft&&raft.tier!==2)button('Instalar baú • 1 fibra',()=>{
    if(state.fiber<1||raft.cargo||nearRaft()!==raft)return;
    state.fiber--;raft.cargo={fiber:0,alloy:0};save();cargoPanel(raft);
   }).disabled=state.fiber<1;
-  if(raft&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
-  if(raft)button(state.sailing?'Desembarcar':'Pilotar jangada',changeCrew);
+  if(raft&&raft.tier!==2&&state.free)button('Estaleiro e produção',()=>dockyard(raft));
+  if(raft)button(raft.tier===2?(state.sailing?'Sair do comando':'Embarcar no convés'):(state.sailing?'Desembarcar':'Pilotar jangada'),surfaceAction);
  }else pacCopy('<p>Construção disponível conforme a exploração e as tecnologias desbloqueadas.</p>');
  if(airZone()&&state.stage>=(state.zone===0?3:7))button('Hangar Vértice • aeronave e plataformas',airPanel);
  pacGroup('explore','Exploração','Localize objetivos, frotas e estações; consulte o ambiente.');
@@ -5592,6 +5617,7 @@ function nearRaft(){
  if(state.zone!==0||activeSub()||activeAir()||activeRover()||roverMotion.transfer||airMotion.transfer||activeHabitat()||habTransfer)return null;
  const active=state.builds[state.vessel];
  if(state.sailing&&active?.kind==='Jangada')return active;
+ const deck=activeDeck();if(deck)return deck;
  let closest=null,range=3.9;
  for(const b of state.builds){
   if(b.kind!=='Jangada')continue;
@@ -5656,7 +5682,124 @@ function landingPoint(boat){
  }
  return best;
 }
+// A tier-two surface base has an independent walkable deck and helm state.
+function activeDeck(){
+ if(coop||state.zone!==0||state.sailing||state.subPilot||state.airPilot||state.roverPilot||state.habitatInside!=null||!Number.isInteger(state.deckBoat))return null;
+ const b=state.builds[state.deckBoat];return b?.kind==='Jangada'&&b.tier===2?b:null;
+}
+function surfaceLocal(b,x,z){const c=cos(b.heading||0),s=sin(b.heading||0);return [c*(x-b.x)+s*(z-b.z),c*(z-b.z)-s*(x-b.x)]}
+function surfaceDeckBlocked(b,u,v){
+ if(abs(u)>2.28+1e-6||abs(v)>1.65+1e-6)return true;
+ if(abs(u)<.37&&v>-.92&&v<-.20)return true; // helm pedestal
+ if(u>1.12&&u<2.18&&v>-1.53&&v<-.28)return true; // radio
+ return !!(b.cargo&&u> -1.50&&u<.22&&v>.39&&v<1.43);
+}
+function surfaceDeckSlide(b,x,z){
+ const [a,c]=surfaceLocal(b,state.x,state.z),[u,v]=surfaceLocal(b,x,z);
+ const U=clamp(u,-2.28,2.28),V=clamp(v,-1.65,1.65);
+ let X=a,Z=c;
+ if(!surfaceDeckBlocked(b,U,c))X=U;
+ if(!surfaceDeckBlocked(b,X,V))Z=V;
+ if(abs(U-X)>1e-6||abs(V-Z)>1e-6||abs(u-U)>1e-6||abs(v-V)>1e-6)motion.vx=motion.vz=0;
+ return sitePoint(b,X,Z);
+}
+function restoreSurfaceDeck(){
+ const b=activeDeck();if(!b)return false;
+ if(surfaceDeckBlocked(b,...surfaceLocal(b,state.x,state.z)))[state.x,state.z]=sitePoint(b,.55,1.58);
+ state.third=false;swimming=false;velocity=0;resetMotion();motion.deckGround=deckHeight(b);state.y=motion.deckGround+1.68;return true;
+}
+function surfaceExitPoint(b){
+ for(const v of [2.85,3.35]){
+  const [x,z]=sitePoint(b,0,v),level=floorAt(x,z);
+  if(hypot(x,z)>=worldRadius-.3||level>deckHeight(b)+.68)continue;
+  const q=resolveObstacles(x,z,false);
+  if(hypot(x-q[0],z-q[1])>.01||state.builds.some(a=>a!==b&&a.kind==='Jangada'&&overlapHull(x,z,0,.30,.30,a)>0))continue;
+  if(state.sub&&subBodyOverlap(x,max(.44,level+1.68),z)>.001)continue;
+  return {x,z,level};
+ }
+ return null;
+}
+function surfaceTransfer(b,kind){
+ if(b?.tier!==2||!state.builds.includes(b)||state.zone!==0||coop||motion.transfer||motion.climb||motion.task||draft||activeHabitat()||activeSub()||activeAir()||activeRover())return false;
+ const from=[state.x,state.y,state.z],yaw=state.yaw,pitch=state.pitch,heading=b.heading||0;
+ if(kind==='board'){
+  const [u,v]=surfaceLocal(b,state.x,state.z);
+  if(state.y<-.4||abs(u)>.72||v<1.80||v>3.98||abs(state.y-deckHeight(b))>2.9){toast('Aproxime-se da abertura central na popa, pela superfície');return false}
+  if(!surfaceExitPoint(b))return false;
+ }else if(kind==='leave'){
+  if(activeDeck()!==b||surfaceDeckCommand(b).id!=='leave')return false;
+ }else if(kind==='walk'){
+  if(!state.sailing||nearRaft()!==b||abs(motion.throttle)>1.2){toast('Solte o acelerador para sair do comando');return false}
+ }else if(kind==='pilot'){
+  if(activeDeck()!==b||surfaceDeckCommand(b).id!=='pilot')return false;
+ }else return false;
+ const land=kind==='leave'?surfaceExitPoint(b):null;
+ if(kind==='leave'&&!land){toast('Popa sem saída segura');return false}
+ resetMotion();release();centerView();velocity=0;delete state.call;
+ if(kind==='leave'){
+  delete state.deckBoat;delete state.vessel;state.sailing=false;state.third=false;state.x=land.x;state.z=land.z;swimming=land.level+1.68<.5;state.y=swimming?.44:land.level+1.68;
+ }else if(kind==='pilot'){
+  delete state.deckBoat;state.vessel=state.builds.indexOf(b);state.sailing=true;state.third=!!state.pilotThird;state.x=b.x;state.z=b.z;state.y=deckHeight(b)+1.68;state.yaw=heading;state.pitch=-.48;swimming=false;
+ }else{
+  state.sailing=false;delete state.vessel;state.deckBoat=state.builds.indexOf(b);state.third=false;swimming=false;
+  [state.x,state.z]=sitePoint(b,kind==='walk'?.7:.52,kind==='walk'?.08:1.58);state.y=deckHeight(b)+1.68;motion.deckGround=deckHeight(b);
+  if(kind==='board'){state.yaw=heading;state.pitch=-.12}
+ }
+ motion.transfer={origin:from,elapsed:0,yaw,pitch,deck:kind!=='pilot'};
+ save();play();toast(kind==='leave'?'Desembarque pela popa':kind==='pilot'?'Controle do leme ativo':'Convés · use E ou toque no equipamento indicado');return true;
+}
+function surfaceDeckCommand(b){
+ if(state.sailing)return {id:'walk',label:'Sair do comando',hint:'Solte o acelerador'};
+ if(activeDeck()!==b)return {id:'board',label:'Embarcar pela popa',hint:'Abertura traseira'};
+ const [u,v]=surfaceLocal(b,state.x,state.z);
+ if(abs(u)<.83&&v>1.31)return {id:'leave',label:'Desembarcar pela popa',hint:'Acesso à água ou margem'};
+ const aim=(U,V)=>{
+  const q=sitePoint(b,U,V),dx=q[0]-state.x,dz=q[1]-state.z,d=hypot(dx,dz);
+  return d<1.38&&d>.18&&(dx*sin(state.yaw)-dz*cos(state.yaw))/d>.47;
+ };
+ if(aim(0,-.49))return {id:'pilot',label:'Assumir o leme',hint:'Comando de navegação'};
+ if(aim(1.65,-.91)&&u<1.25)return {id:'radio',label:'Usar rádio',hint:'Registros e sinal de bordo'};
+ if(b.cargo&&aim(-.63,.96))return {id:'cargo',label:'Abrir baú',hint:'Armazenamento de bordo'};
+ return {id:'pac',label:'PAC de bordo',hint:'Leme à frente · rádio à direita · saída pela popa'};
+}
+function surfaceRadio(b){
+ if(activeDeck()!==b||surfaceDeckCommand(b).id!=='radio'||motion.transfer)return false;
+ if((b.charge??100)<=0){toast('Rádio sem energia · recarregue pilotando');return false}
+ const weather=localWeather(state.calendar,0);
+ beginPAC('Rádio de bordo','Canal de navegação · '+skyClock(),'records');
+ pacGroup('records','Registros','Mensagens recuperadas na exploração. O rádio não libera descobertas ainda não encontradas.');
+ for(const r of story.slice(0,state.stage))button(r[5],()=>storyRecord(r,()=>surfaceRadio(b)));
+ pacGroup('explore','Navegação','Condições locais '+weatherLabel(weather,0)+' · Casco '+integrity(b)+'% · Carga '+floor(b.charge??100)+'%');
+ if(state.free)button('Portos e contratos',logbook);
+ button('Mapa e frota',chart,true);
+ endPAC('Fechar rádio');return true;
+}
+function surfaceInventory(){
+ const b=activeDeck();if(!b||motion.transfer)return false;
+ beginPAC('Inventário','Base navegável · '+floor(b.charge??100)+'% de carga','bag');
+ pacResources(pacGroup('bag','Mochila','Equipamento e suprimentos pessoais.'));waterInventory();
+ pacGroup('build','Convés','Aproxime-se do leme, rádio ou baú para operar o equipamento.');
+ if(!b.cargo)button('Instalar baú • 1 fibra',()=>{
+  if(activeDeck()!==b||b.cargo||state.fiber<1||surfaceDeckBlocked({...b,cargo:{}},...surfaceLocal(b,state.x,state.z))){toast('Libere o espaço do baú junto à popa');return}
+  state.fiber--;b.cargo={fiber:0,alloy:0};save();surfaceInventory();
+ }).disabled=state.fiber<1||surfaceDeckBlocked({...b,cargo:{}},...surfaceLocal(b,state.x,state.z));
+ if(state.free)button('Estaleiro e produção',()=>dockyard(b));
+ const cmd=surfaceDeckCommand(b);
+ if(cmd.id!=='pac')button(cmd.label,surfaceAction,true);
+ pacGroup('explore','Exploração');button('Mapa e frota',chart);endPAC();return true;
+}
+function surfaceAction(){
+ if(motion.transfer||motion.climb||motion.task||draft)return;
+ const b=activeDeck()||nearRaft();
+ if(!b||b.tier!==2)return changeCrew();
+ const cmd=surfaceDeckCommand(b);
+ if(cmd.id==='radio')return surfaceRadio(b);
+ if(cmd.id==='cargo')return cargoPanel(b);
+ if(cmd.id==='pac')return surfaceInventory();
+ return surfaceTransfer(b,cmd.id);
+}
 function changeCrew(){
+ if(activeDeck())return surfaceAction();
  if(motion.climb)return;
  if(subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||activeHabitat())return;
  if(activeRover()||nearRover())return enterExitRover();
@@ -5868,7 +6011,7 @@ $('rotateSite').onclick=rotateSite;
 
 function turn(dx,dy){
  if(motion.climb)return;
- if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer||motion.transfer&&state.sailing)return;
+ if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer||motion.transfer&&(state.sailing||motion.transfer.deck))return;
  if(activeRover()&&!orbit.active){roverMotion.lookX=clamp(roverMotion.lookX+dx*.004*settings.sensitivity,-1.15,1.15);roverMotion.lookY=clamp(roverMotion.lookY-dy*.004*settings.sensitivity,-.75,.68);return}
  if(activeAir()&&!orbit.active){airMotion.lookX=clamp(airMotion.lookX+dx*.004*settings.sensitivity,-1.02,1.02);airMotion.lookY=clamp(airMotion.lookY-dy*.004*settings.sensitivity,-.8,.8);return}
  if(activeSub()&&!orbit.active){
@@ -5942,7 +6085,7 @@ window.onkeydown=e=>{
  if(e.code==='Tab'||e.code==='KeyI'){e.preventDefault();inventory()}
  if(e.code==='KeyM')chart();
  if(e.code==='KeyF')toggleLamp();
- if(e.code==='KeyR'&&!coop)changeCrew();
+ if(e.code==='KeyR'&&!coop)surfaceAction();
  if(e.code==='KeyB'&&!coop)$('orbit').click();
  if(e.code==='KeyV'&&!coop)$('camera').click();
  if(e.code==='Escape'||e.code==='KeyP')options();
@@ -5985,7 +6128,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),bootPrints:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,climb:null,deckGround:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),bootPrints:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -6247,7 +6390,7 @@ function wetClothesStep(dt,weather){
 }
 function wetPrint(foot,side){
  const strength=moistureValue(state.bootWet);
- if(state.zone!==0||strength<.16||swimming||state.sailing||activeHabitat())return;
+ if(state.zone!==0||strength<.16||swimming||state.sailing||activeHabitat()||activeDeck())return;
  const yaw=state.yaw+bootTurn(foot,side),fx=sin(yaw),fz=-cos(yaw);
  const x=(foot.boot?.x??foot.x)+fx*.045,z=(foot.boot?.z??foot.z)+fz*.045;
  addWetPrint(x,z,fx,fz,strength);
@@ -6494,7 +6637,7 @@ function climbClear(job,p,pos){
 }
 function climbTarget(){
  const m=motion,s=state;
- if(mode!=='game'||coop||s.zone!==0||s.stage<3||s.sailing||s.third||impactRecovery(m)>.3||m.climb||m.transfer||m.task||m.meal||m.pickup||m.reach||draft||activeSub()||activeAir()||activeRover()||activeHabitat()||subMotion.transfer||airMotion.transfer||roverMotion.transfer||habTransfer||s.stamina<12||s.hp<=0||s.pitch>.73||m.crouch>.25)return null;
+ if(mode!=='game'||coop||s.zone!==0||s.stage<3||s.sailing||s.third||impactRecovery(m)>.3||m.climb||m.transfer||m.task||m.meal||m.pickup||m.reach||draft||activeSub()||activeAir()||activeRover()||activeHabitat()||activeDeck()||subMotion.transfer||airMotion.transfer||roverMotion.transfer||habTransfer||s.stamina<12||s.hp<=0||s.pitch>.73||m.crouch>.25)return null;
  const water=swimming;
  const base=supportAt(s.x,s.z);
  if(water?s.y<-.11||s.y>.53:abs(s.y-base-1.68)>.08||abs(velocity)>.08)return null;
@@ -6640,7 +6783,7 @@ function update(dt){
  }
  if(motion.transfer){
   motion.transfer.elapsed+=dt;
-  if(motion.transfer.elapsed>=.78)motion.transfer=null;
+  if(motion.transfer.elapsed>=.78){const walk=motion.transfer.deck;motion.transfer=null;if(walk){release();hud()}}
   return;
  }
  tickImpact(dt);tickWaterEffects(dt);
@@ -6694,7 +6837,8 @@ function update(dt){
  const regen=(state.hydratedUntil>state.calendar?12:6)*(state.zone===3?1-.65*coldStress():1);
  state.stamina=clamp(state.stamina+dt*(running?(state.vigorUntil>state.calendar?-4:-8):regen),0,100);
  turn((key('ArrowRight')-key('ArrowLeft'))*dt*450,(key('ArrowDown')-key('ArrowUp'))*dt*350);
- const raft=state.sailing&&nearRaft();
+ const raft=state.sailing&&nearRaft(),deck=activeDeck();
+ if(deck){const d=deckHeight(deck);if(motion.deckGround!=null)state.y+=d-motion.deckGround;motion.deckGround=d;swimming=false}
  const oldX=state.x,oldZ=state.z,oldY=state.y,oldVelocity=velocity;
  if(raft)navigate(raft,strafe,ahead,weather,dt);
  else steer(strafe,ahead,intensity,running,dt);
@@ -6707,7 +6851,8 @@ function update(dt){
  }else motion.flowX=motion.flowZ=0;
  let x=state.x+(motion.vx+motion.flowX)*dt,z=state.z+(motion.vz+motion.flowZ)*dt;
  const allowed=[hypot(x,z)<(coop?35:worldRadius),abs(x)<5.6&&abs(z)<23,hypot(x,z)<21,hypot(x,z)<25];
- if(activeHabitat())[x,z]=habPlayerSlide(x,z);
+ if(deck)[x,z]=surfaceDeckSlide(deck,x,z);
+ else if(activeHabitat())[x,z]=habPlayerSlide(x,z);
  else{[x,z]=resolveObstacles(x,z,true,dt);
  if(!raft&&state.zone===0&&state.sub)[x,z]=subPlayerSlide(x,z);
  if(!raft&&habitats().length)[x,z]=habPlayerSlide(x,z);
@@ -6731,7 +6876,7 @@ function update(dt){
   state.y=ground;
  }
  // Finish the airborne arc before changing to buoyancy.
- const deep=state.zone===0&&ground<.5&&!raft&&!activeHabitat();
+ const deep=state.zone===0&&ground<.5&&!raft&&!deck&&!activeHabitat();
  const entering=deep&&!swimming&&state.y<=.55;
  swimming=deep&&(swimming||entering);
  if(swimming){
@@ -6765,7 +6910,7 @@ function update(dt){
  guideStep(dt);
  liaGaze(dt);
  const habitat=activeHabitat(),sheltered=state.zone===0&&state.builds.some(underRoof);
- thermalStep(dt,weather,sheltered||!!habitat||hangarShelter());
+ thermalStep(dt,weather,sheltered||!!habitat||!!deck||hangarShelter());
  if(!habitat){surveyMarine();exhale(dt,weather)}
  state.oxygen=clamp(state.oxygen+dt*(habitat?(habitat.air>5?18:-8):swimming&&state.y<-.12?-oxygenRate(motion.effort,state.y):18),0,100);
  if(!state.oxygen)state.hp-=dt*12;
@@ -6908,6 +7053,17 @@ function hud(){
   $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(swimming?'Sair da água':'Subir desnível');
   $('jump').classList.toggle('cue',true);
  }
+ const surface=activeDeck();
+ if(surface||(!draft&&boat?.tier===2&&!g.ready&&!direct&&!tap&&!garden&&!kitchen&&!marine&&id<0&&!nearRover()&&!nearAir()&&!nearSub()&&!nearHabitat())||aboard&&boat?.tier===2){
+  const command=surfaceDeckCommand(surface||boat);
+  $('act').hidden=!!motion.transfer||!!motion.task;
+  $('act').textContent=(touch?'':'E   ')+command.label;
+  if(surface){
+   $('goal').textContent='Base navegável · '+command.hint;
+   $('pointer').hidden=true;
+  }else if(motion.transfer?.deck)$('goal').textContent='Base navegável · Acesso ao convés';
+ }
+ if(motion.transfer?.deck){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true}
  refreshControlFaces();
  if(t>toastTimer)$('toast').hidden=true;
 }
@@ -8439,7 +8595,7 @@ function narrowGrip(){
  return clamp((.95-aspect/(aspect<1?1.03:1.34))/.53,0,1);
 }
 function helmFraming(){
- if(state.third||mode!=='game'||(!state.sailing&&!motion.transfer))return 0;
+ if(state.third||mode!=='game'||motion.transfer?.deck||(!state.sailing&&!motion.transfer))return 0;
  const progress=motion.transfer?smoothPart(motion.transfer.elapsed/.78):1;
  return narrowGrip()*(state.sailing?progress:1-progress);
 }
@@ -8507,7 +8663,7 @@ function bracePalm(wall,side,wrist,direction,across,bend,free,narrow){
 }
 function firstPersonHands(){
  if(motion.climb)return climbHands(camera());
- if(state.sailing||motion.transfer)return helmHands();
+ if(state.sailing||motion.transfer&&!motion.transfer.deck)return helmHands();
  const cam=camera(),m=motion,narrow=narrowGrip();
  const wall=panelContact(cam);
  const start=cursor;
@@ -9207,7 +9363,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
    if(b.kind!=='Jangada')continue;
    const tier=b.tier||0;
    const radius=hypot(beam[tier],lengthZ[tier]);
-   if(inView(planes,b.x,1.12,b.z,.3,radius,2.6,radius))drawRaft(b);
+   if(activeDeck()===b||inView(planes,b.x,1.12,b.z,.3,radius,2.6,radius))drawRaft(b);
   }
   for(const layout of cabins){
    const {b,eave}=layout;

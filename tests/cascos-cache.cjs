@@ -18,7 +18,7 @@ for(let tier=0;tier<=2;tier++){
 const dry=mesh(()=>drawRaft(boat));state.economy.regen=60;
 const crops=mesh(()=>drawRaft(boat));assert.ok(crops.length>dry.length);
 state.sailing=true;state.vessel=0;state.third=true;
-const cut=mesh(()=>drawRaft(boat));assert.equal(crops.length-cut.length,60);
+const cut=mesh(()=>drawRaft(boat));assert.equal(crops.length-cut.length,mesh(()=>hull({x:0,z:0,tier:2},true,true)).length-mesh(()=>hull({x:0,z:0,tier:2},true,false)).length);assert.ok(crops.length>cut.length);
 motion.rudder=.75;const steered=mesh(()=>drawRaft(boat));assert.notDeepEqual(steered,cut);
 boat.cargo.fiber=14;assert.notDeepEqual(mesh(()=>drawRaft(boat)),steered);
 assert.ok(raftHullCache.size<=6);
