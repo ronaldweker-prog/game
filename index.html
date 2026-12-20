@@ -592,6 +592,26 @@ void main(){
    albedo=mix(C,vec3(.36,.32,.25),.57)*(.79+.34*bark+.11*scar+.21*fiber*grainFade);
    albedo+=vec3(.058,.044,.024)*scar*grainFade;
   }
+  if(M==46){
+   // Broadleaf/mangrove bark: long split ridges rather than palm rings.
+   // Project in three world planes so grain does not collapse at seams.
+   vec3 w=n*n;w*=w;w/=max(.001,w.x+w.y+w.z);
+   float barkTint=rockNoise(P*vec3(5.2,1.3,5.2),w)+.5;
+   float close=(1.-smoothstep(8.,23.,dist))*(1.-smoothstep(.012,.066,length(fwidth(P))));
+   float ridges=.5,dark=.0,micro=.0;
+   if(close>.01){
+    vec3 q=P*vec3(23.,2.7,23.)+vec3(2.,0.,5.)*barkTint;
+    float splits=rockNoise(q,w)+.5;
+    ridges=smoothstep(.26,.69,splits);
+    dark=1.-smoothstep(.15,.40,splits);
+    micro=rockNoise(P*vec3(58.,9.,58.),w);
+   }
+   albedo=C*(.72+.51*barkTint+close*(.25*ridges-.30*dark+.26*micro));
+   // Lichen and rain-darkened fissures remain attached to the surface.
+   float lichen=smoothstep(.63,.82,barkTint)*(.28+.41*max(0.,n.y));
+   albedo=mix(albedo,vec3(.29,.34,.20),lichen*.42);
+   albedo*=1.-storm*(.11+.13*dark*close);
+  }
   if(M==44){
    // Two-sided leaf tissue: soft transmission and smaller specular lobe
    // with the detailed normal rather than a flat billboard.
@@ -716,6 +736,10 @@ void main(){
    float rear=.28+.72*abs(dot(n,sun));
    float vein=.85+.15*sin(P.y*23.+P.x*4.+P.z*2.);
    c=C*vein*(.32+.62*rear*light)+C*.18*edge;
+  }
+  if(M==46){
+   float glint=pow(max(0.,dot(reflect(v,n),sun)),24.);
+   c+=vec3(.075,.067,.045)*glint*storm*light;
   }
   if(M==44){
    float sheen=pow(max(0.,dot(reflect(v,n),sun)),22.);
@@ -1172,7 +1196,7 @@ const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.
 function rod(a,b,r,s,color,mat=0,res=8,caps=true){
  const delta=sub(b,a),length=hypot(...delta),axis=unit(delta),side=unit(cross(axis,abs(axis[1])>.9?[1,0,0]:[0,1,0])),front=cross(axis,side);
  const dir=t=>add(mul(side,cos(t)),mul(front,sin(t)));
- const round=res>=8&&length>.00001&&(mat===0||mat===8||mat===37||mat===39);
+ const round=res>=8&&length>.00001&&(mat===0||mat===8||mat===37||mat===39||mat===46);
  const slope=round?mul(axis,(r-s)/length):null;
  let u=side,nu=round?unit(add(u,slope)):null;
  for(let i=1;i<=res;i++){
@@ -2052,20 +2076,20 @@ function groveLeafCluster(center,width,angle,tint,detail=true){
  }
 }
 function forestTree(x,z,h,a,mangrove=false,detail=true,register=true){
- const y=floorAt(x,z),root=[x,y+(mangrove?.7:0),z],woodColor=[.30,.225,.145];
+ const y=floorAt(x,z),root=[x,y+(mangrove?.7:0),z],woodColor=mangrove?[.32,.27,.18]:[.36,.26,.17];
  const crown=[x+.25*cos(a),y+h,z+.25*sin(a)],middle=mix(root,crown,.52);
  for(let i=0;i<(mangrove?6:4);i++){
   const b=a+i*TAU/(mangrove?6:4),r=h*(mangrove?.25:.15),px=x+r*cos(b),pz=z+r*sin(b);
   const foot=[px,floorAt(px,pz)-.08,pz];
   const joint=mix(foot,root,.45);joint[1]+=mangrove?.40:.08;
-  rod(foot,joint,h*.021,h*.029,woodColor,33,detail?7:5);rod(joint,add(root,[0,h*.22,0]),h*.029,h*.037,woodColor,33,detail?7:5);
+  rod(foot,joint,h*.021,h*.029,mul(woodColor,.74),46,detail?8:5);rod(joint,add(root,[0,h*.22,0]),h*.029,h*.037,woodColor,46,detail?8:5);
  }
- rod(root,middle,h*.063,h*.043,woodColor,33,detail?10:6);rod(middle,crown,h*.043,h*.012,woodColor,33,detail?8:6);
+ rod(root,middle,h*.063,h*.043,woodColor,46,detail?10:6);rod(middle,crown,h*.043,h*.012,woodColor,46,detail?8:6);
  const leaf=mangrove?[.21,.43,.18]:[.14,.33,.135];
  for(let i=0;i<6;i++){
   const b=a+i*2.39996,q=.53+.08*i;
   const branch=mix(root,crown,q),tip=[branch[0]+cos(b)*h*(.21-.016*i),branch[1]+h*.16,branch[2]+sin(b)*h*(.21-.016*i)];
-  rod(branch,tip,h*.024,h*.008,woodColor,33,detail?7:5);
+  rod(branch,tip,h*.024,h*.008,woodColor,46,detail?8:5);
   const width=h*(.135-.006*i);
   oval(tip,[width*.81,width*.48,width*.72],mul(leaf,.86+.09*i),44,detail?10:6,.32);
   groveLeafCluster(tip,width,a+i,leaf,detail);

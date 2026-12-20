@@ -15,7 +15,7 @@ for(const t of samples){
   counts.push(cursor/10);assert.ok(cursor>0&&cursor%30===0&&vertices.subarray(0,cursor).every(Number.isFinite));
   for(let i=0;i<cursor;i+=10){
    assert.ok(abs(vertices[i]-t.x)<t.rx&&abs(vertices[i+2]-t.z)<t.rz&&abs(vertices[i+1]-t.y)<t.ry);
-   assert.ok([33,44].includes(vertices[i+9]));
+   assert.ok([46,44].includes(vertices[i+9]));
   }
  }
  assert.equal(counts[0],t.count);assert.ok(counts[0]<counts[1]*.43,[counts,t.mangrove]);
