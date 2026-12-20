@@ -60,6 +60,41 @@ function game(origin,session={}){
   B.eval("motion.stroke=1.7;motion.effort=.8;motion.vertical=.4");
   await sync(B);await sync(A);
   A.eval("coopInterpolate(1);const swimmer=[...coop.peers.values()][0];assert.ok(abs(swimmer.pose.stroke-1.7)<.01&&abs(swimmer.pose.effort-.8)<.01);swimmer.pose.dive=1;cursor=0;drawCoopAvatar(swimmer);const swimMesh=vertices.slice(0,cursor);swimmer.pose.stroke=2.7;cursor=0;drawCoopAvatar(swimmer);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));assert.notDeepEqual(swimMesh,vertices.subarray(0,cursor));cursor=0");
+  // Wet gear is independent per explorer and follows the actual HTTP pose.
+  B.eval("state.suitWet=.82;state.bootWet=.94");
+  await sync(B);await sync(A);
+  A.eval(`{
+   const p=[...coop.peers.values()][0];
+   const slot=p.pose.slot;
+   assert.ok(p.target.suitWet>.81&&p.target.bootWet>.93);
+   assert.equal(moistureValue(state.suitWet),0);
+   coopInterpolate(.05);assert.ok(p.pose.suitWet>0&&p.pose.suitWet<p.target.suitWet);
+   coopInterpolate(1);assert.ok(abs(p.pose.bootWet-.94)<.002);
+   const savedPose={...p.pose};
+   Object.assign(p.pose,{dive:0,downed:false,crouch:0,run:0,pace:.75,air:0,phase:PI*.6,yaw:0});
+   p.pose.x=0;p.pose.z=18;p.pose.y=supportAt(0,18)+1.68;
+   cursor=0;drawCoopAvatar(p);
+   let tagged=0;for(let i=9;i<cursor;i+=10)if(floor(vertices[i])===52+slot)tagged++;
+   assert.ok(tagged>1000);assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));
+   cursor=0;motion.bootPrints.length=0;
+   peerWetEffects(p,0,p.pose.y,18.1,PI*.4,.1);
+   assert.equal(motion.bootPrints.length,1);
+   peerWetEffects(p,0,p.pose.y,18.1,PI*.6,.1);
+   assert.equal(motion.bootPrints.length,1);
+   motion.waterRings.length=0;motion.waterCooldown=.09;
+   // Select water close to the expedition boundary, and hold camera elsewhere.
+   let water;for(let z=20;z<35&&!water;z+=.2)if(supportAt(0,z)<.03)water=z;
+   assert.ok(water);state.x=0;state.z=water-5;
+   Object.assign(p.pose,{x:0,z:water,y:1.55,dive:.45});
+   peerWetEffects(p,0,1.9,water,.2,.1);
+   assert.equal(motion.waterRings.length,1);assert.equal(motion.waterCooldown,.09);
+   tickWaterEffects(16);assert.equal(motion.waterRings.length,0);assert.equal(motion.bootPrints.length,0);
+   p.pose=savedPose;
+  }`);
+  // Malformed/out-of-range moisture is bounded by the server.
+  now+=500;
+  const normalized=await api('sync',{token:B.eval('coop.token'),revive:0,pose:{x:B.eval('state.x'),y:B.eval('state.y'),z:B.eval('state.z'),suitWet:5,bootWet:-1}});
+  assert.equal(normalized.self.suitWet,1);assert.equal(normalized.self.bootWet,0);
   // Both clients attempt the same deposit through the game's real action.
   at(A,-1,12);at(B,-1,12);await sync(A,B);
   A.eval("coopInteract();assert.equal(coop.action.kind,'collect')");
@@ -99,6 +134,7 @@ function game(origin,session={}){
   B.eval("assert.equal(storage['renascer.coral1'],existing)");
   // Gather the remainder via the actual authoritative request endpoint.
   // The UI path, movement, rendering and gesture were exercised above.
+  A.eval('state.suitWet=.61;state.bootWet=.73');await sync(A);
   const AToken=A.eval('coop.token'),BToken=B.eval('coop.token');
   const resumed=game(origin,A.session);
   resumed.eval("state=fresh();state.fiber=99;save();const prior=storage['renascer.coral1'];screen('home');coopMenu()");
@@ -108,6 +144,7 @@ function game(origin,session={}){
   assert.equal(resumed.eval('coop.code'),code);
   assert.equal(resumed.eval('coop.seq'),A.eval('coop.seq'));
   assert.equal(resumed.eval('coop.totals.fiber'),2);
+  assert.equal(resumed.eval('state.suitWet'),.61);assert.equal(resumed.eval('state.bootWet'),.73);
   resumed.eval("save();assert.equal(storage['renascer.coral1'],prior)");
   let seq=100;
   const get=async(token)=>{now+=80;return api('sync',{token,revive:0})};

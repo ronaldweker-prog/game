@@ -37,7 +37,7 @@ function localHost(value){
   return a===127||a===10||a===192&&b===168||a===172&&b>=16&&b<=31||a===169&&b===254;
  }catch{return false}
 }
-const spawn = slot=>({x:(slot-1.5)*.85,y:3,z:16.8,yaw:0,pitch:-.14,dive:0,crouch:0,pace:0,air:0,phase:0,stroke:0,effort:0,vertical:0,run:0});
+const spawn = slot=>({x:(slot-1.5)*.85,y:3,z:16.8,yaw:0,pitch:-.14,dive:0,crouch:0,pace:0,air:0,phase:0,stroke:0,effort:0,vertical:0,run:0,suitWet:0,bootWet:0});
 function appearance(v,slot){
  const q=v&&typeof v==='object'?v:{};
  return {skin:Math.floor(number(q.skin,0,3,1)),hair:Math.floor(number(q.hair,0,3)),eyes:Math.floor(number(q.eyes,0,3)),style:Math.floor(number(q.style,0,2)),trim:Math.floor(number(q.trim,0,3,slot)),sealed:q.sealed===true};
@@ -55,7 +55,7 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
    const slots=new Set();
    for(const m of raw.members){
     if(typeof m.id!=='string'||!(/^[0-9a-f]{48}$/).test(m.token)||sessions.has(m.token)||r.members.has(m.id)||!Number.isInteger(m.slot)||m.slot<0||m.slot>=MAX_PLAYERS||slots.has(m.slot)||!Number.isFinite(m.seen)||!Number.isFinite(m.revive)||!m.pose||!Object.values(m.pose).every(Number.isFinite)||!m.look)throw Error('Tripulante persistido inválido.');
-    migrateSupply(m);m.pose={stroke:0,effort:0,vertical:0,...m.pose};slots.add(m.slot);delete m.lastSync;r.members.set(m.id,m);sessions.set(m.token,{r,m});
+    migrateSupply(m);m.pose={stroke:0,effort:0,vertical:0,...m.pose,suitWet:number(m.pose.suitWet,0,1),bootWet:number(m.pose.bootWet,0,1)};slots.add(m.slot);delete m.lastSync;r.members.set(m.id,m);sessions.set(m.token,{r,m});
    }
    rooms.set(r.code,r);
   }
@@ -113,7 +113,7 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
   // client-side in this private cooperative mode, not anti-cheat.
   const elapsed=clamp((t-m.lastPose)/1000,.05,10);
   if(Math.hypot(x,z)<35&&Math.hypot(x-p.x,y-p.y,z-p.z)<=8.5*elapsed+3){
-   m.pose={x,y,z,yaw:angle(v.yaw),pitch:number(v.pitch,-1.35,1.26),dive:number(v.dive,0,1),crouch:number(v.crouch,0,1),pace:number(v.pace,0,1),air:number(v.air,0,1),phase:angle(v.phase),stroke:angle(v.stroke),effort:number(v.effort,0,1),vertical:number(v.vertical,-5,5),run:number(v.run,0,1)};
+   m.pose={x,y,z,yaw:angle(v.yaw),pitch:number(v.pitch,-1.35,1.26),dive:number(v.dive,0,1),crouch:number(v.crouch,0,1),pace:number(v.pace,0,1),air:number(v.air,0,1),phase:angle(v.phase),stroke:angle(v.stroke),effort:number(v.effort,0,1),vertical:number(v.vertical,-5,5),run:number(v.run,0,1),suitWet:number(v.suitWet,0,1),bootWet:number(v.bootWet,0,1)};
    m.lastPose=t;
   }
  }

@@ -104,8 +104,9 @@ out vec2 clothUV;
 flat out int M,viewHand,clothType,playerCloth;
 void main(){
  P=pos;N=norm;C=tint;M=int(mat);viewHand=0;
- playerCloth=(M==49||M==24||M==51)?1:0;
- if(M==49)M=8;else if(M==51)M=37;
+ // IDs 52-55 identify the four server-approved room slots.
+ playerCloth=(M>=52&&M<=55)?M-50:(M==49||M==24||M==51)?1:0;
+ if(M==49||M>=52&&M<=55)M=8;else if(M==51)M=37;
  // An exact 18-bit payload in the fractional material index keeps the
  // 40-byte vertex layout unchanged. Decoding before interpolation avoids
  // texture swimming when the skin is posed or moved into camera space.
@@ -181,7 +182,7 @@ in vec2 clothUV;
 flat in int M,viewHand,clothType,playerCloth;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 waterRingA,waterRingB,waterRingC,waterRingStrength;
-uniform vec3 suitMoisture;
+uniform vec3 suitMoisture,peerMoisture[4];
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 climbPalmL,climbPalmR,climbPalmWeight;
 uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
@@ -813,9 +814,10 @@ void main(){
     c*=.92+.11*weave+.12*fibers+.11*creases;
     c+=vec3(.064,.098,.12)*edge*(.82+.3*weave);
    }
-   if(playerCloth==1){
-    float moisture=suitMoisture.x;
-    if(viewHand==0)moisture=max(moisture,suitMoisture.y*(1.-smoothstep(.35,.86,P.y-suitMoisture.z)));
+   if(playerCloth>0){
+    vec3 wet=playerCloth==1?suitMoisture:peerMoisture[clamp(playerCloth-2,0,3)];
+    float moisture=wet.x;
+    if(viewHand==0)moisture=max(moisture,wet.y*(1.-smoothstep(.35,.86,P.y-wet.z)));
     if(moisture>.005){
      float grain=clothType!=0?noise(clothUV*vec2(24.,31.)):noise(P.xz*19.+P.y*23.);
      float film=moisture*(.77+.23*grain);
@@ -1060,6 +1062,7 @@ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfo
 gl.useProgram(program);
 const loc={};
 for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','suitMoisture','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(let i=0;i<4;i++)loc['peerMoisture'+i]=gl.getUniformLocation(program,'peerMoisture['+i+']');
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -5349,6 +5352,10 @@ function wetPrint(foot,side){
  if(state.zone!==0||strength<.16||swimming||state.sailing||activeHabitat())return;
  const yaw=state.yaw+bootTurn(foot,side),fx=sin(yaw),fz=-cos(yaw);
  const x=(foot.boot?.x??foot.x)+fx*.045,z=(foot.boot?.z??foot.z)+fz*.045;
+ addWetPrint(x,z,fx,fz,strength);
+}
+function addWetPrint(x,z,fx,fz,strength){
+ if(state.zone!==0||strength<.16)return;
  const ground=floorAt(x,z);
  if(ground<.035||ground>4.5||abs(supportAt(x,z)-ground)>.025)return;
  const p={x,z,y:ground,fx,fz,age:0,strength};
@@ -5367,11 +5374,11 @@ function drawBootPrints(planes){
   }
  }
 }
-function waterContact(x,z,strength,splash=true){
+function waterContact(x,z,strength,splash=true,local=true){
  const m=motion;
  m.waterRings.push({x,z,age:0,strength:clamp(strength,0,1)});
  if(m.waterRings.length>3)m.waterRings.shift();
- m.waterCooldown=.22;
+ if(local)m.waterCooldown=.22;
  if(!splash)return;
  const count=Math.ceil(7+strength*15);
  for(let i=0;i<count;i++){
@@ -5727,7 +5734,7 @@ function climbHands(cam){
 
 function update(dt){
  if(dt<=0)return;
- if(coop&&(coop.localDown||Date.now()-coop.lastOK>3500)){state.clock+=dt;state.calendar+=dt;release();return}
+ if(coop&&(coop.localDown||Date.now()-coop.lastOK>3500)){tickWaterEffects(dt);state.clock+=dt;state.calendar+=dt;release();return}
  if(dt>.02){
   const steps=Math.ceil(dt/.02);
   for(let step=0;step<steps;step++)update(dt/steps);
@@ -8170,8 +8177,8 @@ function marineLife(cam,planes){
  }
 }
 // Tag only the local explorer's cloth, leaving NPCs' and scenery materials intact.
-function markPlayerCloth(start){
- for(let i=start+9;i<cursor;i+=10)if(floor(vertices[i])===8)vertices[i]+=41;
+function markPlayerCloth(start,material=49){
+ for(let i=start+9;i<cursor;i+=10)if(floor(vertices[i])===8)vertices[i]+=material-8;
 }
 function actors(cam=camera(),planes=viewingVolume(cam)){
  shoeShadows[0].center[1]=-500;
@@ -8459,6 +8466,7 @@ function frame(now){
   meshView={forward:cam.forward,eye:cam.eye,aspect,zoom:viewZoom()};
   climbPalmWeight[0]=climbPalmWeight[1]=0;
   actors(cam,planes);
+  peerClothUniforms();
   gl.uniform3fv(loc.climbPalmWeight,climbPalmWeight);
   const hands=motion.climb?.hands;
   if(hands){gl.uniform3fv(loc.climbPalmL,hands[0]);gl.uniform3fv(loc.climbPalmR,hands[1])}
@@ -11309,6 +11317,7 @@ function launchCoop(data){
  state=fresh();state.stage=3;state.look=look;state.loot=Array.from({length:resources.length-12},(_,i)=>i+12);
  respawn();makeWorld();state.x=data.self.x;state.z=data.self.z;state.y=data.resume?data.self.y:supportAt(state.x,state.z)+1.68;
  if(data.self.downed)state.hp=0;
+ restoreCoopMoisture(data.self);
  state.yaw=data.self.yaw;state.pitch=data.self.pitch;
  coopApply(data);beginAudio();play();
  toast('PAC · Sala '+coop.code+' · Compartilhe o código');
@@ -11325,8 +11334,13 @@ function leaveCoop(notify=true){
  $('play').textContent=saved?'Continuar':'Iniciar história';
  screen('home');return request;
 }
+function restoreCoopMoisture(p){
+ for(const k of ['suitWet','bootWet']){
+  const v=moistureValue(p[k]);if(v>.001)state[k]=v;else delete state[k];
+ }
+}
 function coopPose(){
- return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:clamp(motion.crouch+.54*impactFlex()*(1-motion.crouch),0,1),pace:motion.pace,air:motion.air,phase:motion.phase,stroke:motion.stroke,effort:motion.effort,vertical:motion.vertical,run:motion.run};
+ return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:clamp(motion.crouch+.54*impactFlex()*(1-motion.crouch),0,1),pace:motion.pace,air:motion.air,phase:motion.phase,stroke:motion.stroke,effort:motion.effort,vertical:motion.vertical,run:motion.run,suitWet:moistureValue(state.suitWet),bootWet:moistureValue(state.bootWet)};
 }
 function coopApply(data){
  const room=coop;if(!room||data.id!==room.id)return;
@@ -11341,7 +11355,7 @@ function coopApply(data){
   room.revive=data.self.revive;room.localDown=false;
   state.x=data.self.x;state.z=data.self.z;
   state.y=data.self.recoveredBy?max(supportAt(state.x,state.z)+1.68,data.self.y):supportAt(state.x,state.z)+1.68;
-  state.hp=55;state.oxygen=80;state.stamina=70;state.cold=min(state.cold,45);
+  state.hp=55;state.oxygen=80;state.stamina=70;state.cold=min(state.cold,45);restoreCoopMoisture(data.self);
   swimming=state.y<.52;velocity=0;resetMotion();release();
   toast(data.self.recoveredBy?'Tripulante resgatou você':'PAC · Resgate de emergência');
  }
@@ -11351,8 +11365,8 @@ function coopApply(data){
  for(const p of data.members){
   ids.add(p.id);
   let peer=room.peers.get(p.id);
-  if(!peer){peer={pose:{...p},target:p,mesh:null};room.peers.set(p.id,peer)}
-  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5)peer.pose={...p};
+  if(!peer){peer={pose:{...p},target:p,mesh:null,trail:0};room.peers.set(p.id,peer)}
+  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p};peer.trail=0;}
   peer.target=p;
  }
  for(const id of room.peers.keys())if(!ids.has(id))room.peers.delete(id);
@@ -11391,10 +11405,49 @@ function coopInterpolate(dt){
  const blend=1-exp(-12*dt);
  for(const p of coop.peers.values()){
   const a=p.pose,b=p.target;
+  const ox=a.x,oy=a.y,oz=a.z,phase=a.phase,down=a.downed;
   for(const k of ['x','y','z','pitch','dive','crouch','pace','air','run','effort','vertical'])a[k]+=(b[k]-a[k])*blend;
   for(const k of ['yaw','phase','stroke'])a[k]+=atan2(sin(b[k]-a[k]),cos(b[k]-a[k]))*blend;
+  for(const k of ['suitWet','bootWet'])a[k]=approach(moistureValue(a[k]),moistureValue(b[k]),8,dt);
   a.downed=b.downed;a.look=b.look;
+  if(mode==='game'&&!down&&!a.downed&&Date.now()-coop.lastOK<3500)
+   peerWetEffects(p,ox,oy,oz,phase,dt);
+  else p.trail=0;
  }
+}
+// Cosmetics reconstructed from already interpolated movement, not a second
+// network event stream. Remote effects never alter local stride, cooldown or physics.
+function peerWetEffects(peer,ox,oy,oz,phase,dt){
+ const a=peer.pose,d=hypot(a.x-ox,a.z-oz);
+ if(state.zone!==0||dt<=0||hypot(a.x-state.x,a.z-state.z)>23||hypot(d,a.y-oy)>1.5){peer.trail=0;return}
+ const support=supportAt(a.x,a.z);
+ if(support<.03){
+  if(oy>1.72&&a.y<=1.72)waterContact(a.x,a.z,clamp((oy-a.y)/dt/10+d/dt*.08,.14,.85),true,false);
+  else if(a.dive>.25&&a.y>-.28&&((oy<-.12)!==(a.y<-.12)))waterContact(a.x,a.z,.24,false,false);
+  if(a.dive>.25&&a.y>.05&&d/dt>.4){
+   peer.trail=(peer.trail||0)+d;
+   if(peer.trail>=.85){peer.trail%=.85;waterContact(a.x,a.z,min(.42,.14+d/dt*.075),false,false)}
+  }else peer.trail=0;
+ }else peer.trail=0;
+ if(a.bootWet<.16||a.dive>.12||a.air>.12||a.pace<.12||d<.001||abs(a.y-1.68-support)>.24)return;
+ const delta=atan2(sin(a.phase-phase),cos(a.phase-phase));
+ if(delta<=0||delta>PI/2)return;
+ for(const side of [-1,1]){
+  if(side*cos(phase)<=0||side*cos(a.phase)>0)continue;
+  const cy=cos(a.yaw),sy=sin(a.yaw),u=side*.118;
+  const v=side*sin(a.phase)*(.26+.16*a.run)*a.pace;
+  const x=a.x+cy*u+sy*(v+.045),z=a.z+sy*u-cy*(v+.045);
+  addWetPrint(x,z,sy,-cy,a.bootWet);
+ }
+}
+function peerClothUniforms(){
+ const values=Array.from({length:4},()=>[0,0,0]);
+ if(mode==='game'&&coop)for(const peer of coop.peers.values()){
+  const p=peer.pose;
+  if(Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4)
+   values[p.slot]=[moistureValue(p.suitWet),moistureValue(p.bootWet),p.y-1.68];
+ }
+ for(let i=0;i<4;i++)gl.uniform3fv(loc['peerMoisture'+i],values[i]);
 }
 function coopSummary(){
  const n=coop.totals;
@@ -11546,6 +11599,7 @@ function drawCoopAvatar(peer){
   const pos=j===i,x=vertices[j],y=vertices[j+1]-(pos?pivot:0)+(pos&&torso?hip-.969:0),z=vertices[j+2],v=y*sa+z*ca;
   vertices[j]=cy*x+sy*v+(pos?p.x:0);vertices[j+1]=y*ca-z*sa+(pos?root+pivot:0);vertices[j+2]=sy*x-cy*v+(pos?p.z:0);
  }
+ if(Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4)markPlayerCloth(first,52+p.slot);
  // An emissive locator is part of the rescue objective, not an invisible
  // collision shape. It is culled together with the figure.
  if(down)oval([p.x,max(supportAt(p.x,p.z)+1.25,p.y+.12),p.z],[.10,.16,.10],[1,.23,.08],4,8);
