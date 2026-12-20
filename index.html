@@ -495,6 +495,8 @@ void main(){
  vec3 v=normalize(M==5?P:P-eye);
  float dist=M==5?260.:length(P-eye);
  bool dryHand=viewHand==1&&habInteriorPower>=0.;
+ // Iris coordinates and eye color index are not surface reflectance.
+ vec3 reflectance=M==11?vec3(.24,.22,.20):clamp(C,0.,1.);
  bool wet=eye.y<-.12 && zone==0&&!dryHand;
  vec3 c;float alpha=1.;
  if(M==41){
@@ -715,8 +717,13 @@ void main(){
    vec3 ring=pigment*fibers*(1.25-.37*xy.y)*(1.-.67*smoothstep(.78,.99,iris));
    c=mix(vec3(.013,.011,.014),ring,smoothstep(.35,.44,iris));
    c=mix(c,vec3(.78,.74,.67),smoothstep(.97,1.05,iris));
-   c*=clamp(.88-.27*xy.y-.04*xy.x*xy.x,.39,1.);
-   c+=.87*(1.-smoothstep(.07,.21,length(xy-vec2(-.31,.39))));
+   float sclera=smoothstep(.97,1.08,iris);
+   float edgeTint=smoothstep(1.45,2.6,abs(xy.x));
+   c=mix(c,c*vec3(.98,.83,.79),sclera*edgeTint*.41);
+   c*=clamp(.87-.18*xy.y-.032*xy.x*xy.x,.44,1.);
+   float cornea=pow(max(0.,dot(reflect(v,n),sun)),38.);
+   c+=vec3(.31,.37,.38)*cornea*(.38+.62*light);
+   c+=vec3(.12,.16,.18)*pow(max(0.,dot(reflect(v,n),vec3(-.35,.63,.69))),22.);
   }
   if(M==12){
    float rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
@@ -787,7 +794,7 @@ void main(){
   if(zone==1 && M!=4){
    float pool=pow(.5+.5*cos(P.z*1.17),4.)*smoothstep(.1,5.,abs(P.x));
    c*=vec3(.38,.62,.78)+vec3(.03,.55,.63)*pow(max(.0,1.-dist/14.),2.);
-   c+=pool*vec3(.02,.33,.47);
+   c+=pool*vec3(.02,.33,.47)*(M==11?.13:1.);
    // Warm capsule light on the face, fading into the blue cave ambience.
    if(M==9 || M==12 || M==8){
     float key=.23+.77*max(0.,dot(n,vec3(.71,.48,.51)));
@@ -907,7 +914,7 @@ void main(){
  if(M==4)c+=C*(.16+.72*(1.-light));
  if(M!=5 && M!=37 && lamp>.5){
   float spot=smoothstep(.8,.982,dot(v,forward));
-  c+=vec3(.88,.94,.85)*spot*(.17+.62*clamp(C,0.,1.))/(1.+.047*dist*dist);
+  c+=vec3(.88,.94,.85)*spot*(.17+.62*reflectance)/(1.+.047*dist*dist);
  }
  if(zone==0&&M!=5&&M!=37&&M!=2&&M!=43&&roverLamp>0.){
   vec3 delta=P-(roverOrigin+vec3(0.,1.12,0.)+roverAxis*1.88);
@@ -917,7 +924,7 @@ void main(){
    vec3 axis=normalize(roverAxis+vec3(0.,-.105,0.));
    float cone=smoothstep(.80,.965,dot(ray,axis));
    float surface=.23+.77*max(0.,dot(normalize(N),-ray));
-   c+=vec3(.96,.9,.76)*cone*surface*roverLamp*(.3+.7*clamp(C,0.,1.))/(1.+.046*d*d);
+   c+=vec3(.96,.9,.76)*cone*surface*roverLamp*(.3+.7*reflectance)/(1.+.046*d*d);
   }
  }
  if(M!=5&&M!=37&&M!=2&&subLampPower>0.){
@@ -925,7 +932,7 @@ void main(){
   if(energy>0.){
    vec3 ray=normalize(subLampOrigin-P);
    float surface=.26+.74*max(.0,dot(normalize(N),ray));
-   c+=vec3(.68,.88,.82)*energy*surface*(.13+.83*clamp(C,0.,1.))*exp(-.026*dist);
+   c+=vec3(.68,.88,.82)*energy*surface*(.13+.83*reflectance)*exp(-.026*dist);
   }
  }
  if(M!=5&&M!=37&&M!=2&&habLampPower>0.&&P.y<-.05&&!dryHand){
@@ -933,7 +940,7 @@ void main(){
   if(energy>0.){
    vec3 ray=normalize((distance(P,habLampA)<distance(P,habLampB)?habLampA:habLampB)-P);
    float diffuse=.25+.75*max(.0,dot(normalize(N),ray));
-   c+=vec3(.85,.93,.73)*energy*diffuse*(.20+.92*clamp(C,0.,1.))*exp(-.046*dist);
+   c+=vec3(.85,.93,.73)*energy*diffuse*(.20+.92*reflectance)*exp(-.046*dist);
   }
  }
  if(M==37){
@@ -959,7 +966,7 @@ void main(){
   vec3 normal=normalize(N);
   float diffuse=.22+.78*max(.0,normal.y);
   c*=1.-.58*inside*roof*light;
-  c+=inside*hangarLamp*vec3(.90,.78,.58)*(.07+.28*diffuse*clamp(C,0.,1.))*(.65+.35*roof);
+  c+=inside*hangarLamp*vec3(.90,.78,.58)*(.07+.28*diffuse*reflectance)*(.65+.35*roof);
  }
  color=vec4(pow(max(c,vec3(0.)),vec3(.92)),alpha);
 }`;
@@ -6058,8 +6065,7 @@ function characterMenu(){
 function updateStudio(dt){
  if(!studio)return;
  studio.elapsed=(studio.elapsed+dt)%4.6;
- const d=studio.elapsed-2.7;
- const blink=state.look.sealed?1:d<-.09||d>.14?1:(d<-.035||d>.05 ? .5 : 0);
+ const blink=state.look.sealed?1:max(.018,Math.round(blinkOpening(studio.elapsed,4.6,2.7)*5)/5);
  const changed=blink!==studio.blink;
  studio.blink=blink;
  if(changed||studio.dirty)portrait(false,changed);
@@ -6165,13 +6171,17 @@ function headSurface(count){
 // Eyelid contours and sclera share their edge. Iris coordinates are in metres,
 // so closing the lid crops the pupil instead of scaling it vertically.
 const irises=[[.25,.117,.046],[.29,.35,.12],[.079,.29,.36],[.48,.29,.105]];
-function eyelids(sign,skin,look,open){
+function blinkOpening(time,period,center){
+ const d=(time%period+period)%period-center;
+ return clamp(d<0?smoothPart(-d/.075):smoothPart(d/.135),.018,1);
+}
+function eyelids(sign,skin,look,open,gazeX=0,gazeY=0,focus=0){
  const dark=mul(skin,.42);
  const shade=mix(skin,[.40,.19,.15],.14);
  let previous;
  for(let i=0;i<=16;i++){
   const u=i/8-1,x=sign*(.033+.0147*u),arch=1-u*u;
-  const line=1.6595+.001*u-.0037*arch;
+  const line=1.6595+.001*u-.0037*arch+.0011*arch*(1-open);
   const y=line+arch*.0096*open;
   const bulge=.0014+.0026*arch;
   const seat=(h,offset)=>[x,h,faceDepth(x,h)+offset];
@@ -6182,8 +6192,10 @@ function eyelids(sign,skin,look,open){
   const rim=seat(y+.00065+.00055*arch,bulge+.0004);
   if(previous){
    const p=previous;
-   for(const [v,normal] of [[p.a,p.n],[a,n],[b,n],[p.a,p.n],[b,n],[p.b,p.n]]){
-    point(v,normal,[v[0]-sign*.0325,v[1]-1.661,look.eyes??0],11);
+   for(const v of [p.a,a,b,p.a,b,p.b]){
+    const normal=unit([sign*.29+(v[0]-sign*.033)*42.,(v[1]-1.661)*64.,1]);
+    point(v,normal,[v[0]-sign*.0325-clamp(gazeX-sign*focus,-.0045,.0045),
+                   v[1]-1.661-clamp(gazeY,-.0032,.0032),look.eyes??0],11);
    }
    quad(p.lo,lo,a,p.a,shade,9,unit([sign*.3,.45,1]));
    quad(p.b,b,hi,p.hi,shade,9,unit([sign*.3,-.36,1]));
@@ -6192,21 +6204,57 @@ function eyelids(sign,skin,look,open){
   previous={a,b,n,lo,hi,rim};
  }
 }
-function lips(skin,steps=14){
+// A short, deterministic visual articulation track for subtitled speech.
+// This is not generated audio or phoneme recognition. The timed mouth
+// movements are driven by the phrase already displayed by the PAC.
+function speechPlan(text,duration){
+ const units=[];let total=0;
+ for(const ch of text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')){
+  let weight=.45,open=.16,round=0,spread=0;
+  if(ch==='a'){weight=1.15;open=.85}
+  else if(ch==='e'){weight=1;open=.42;spread=.48}
+  else if(ch==='i'){weight=.9;open=.26;spread=.70}
+  else if(ch==='o'){weight=1.1;open=.61;round=.83}
+  else if(ch==='u'){weight=1;open=.35;round=1}
+  else if('mbp'.includes(ch)){weight=.72;open=0}
+  else if(ch===' '||'.,!?;:'.includes(ch)){weight=ch===' '? .72:1.65;open=0}
+  else if(!/[a-z]/.test(ch))continue;
+  units.push({start:total,weight,open,round,spread});total+=weight;
+ }
+ return {units,total,duration:max(.1,duration)};
+}
+function speechShape(plan,elapsed){
+ if(!plan||elapsed<0||elapsed>=plan.duration||!plan.total)return [0,0,0];
+ const target=elapsed/plan.duration*plan.total;
+ const i=plan.units.findIndex(p=>target<p.start+p.weight);
+ if(i<0)return [0,0,0];
+ const p=plan.units[i],u=clamp((target-p.start)/p.weight,0,1);
+ const left=plan.units[i-1],right=plan.units[i+1];
+ const envelope=smoothPart(elapsed/.09)*(1-smoothPart((elapsed-plan.duration+.13)/.13));
+ return ['open','round','spread'].map(k=>{
+  const a=(p[k]+(left?.[k]??0))*.5,b=(p[k]+(right?.[k]??0))*.5;
+  const v=u<.35?a+(p[k]-a)*smoothPart(u/.35):u>.65?p[k]+(b-p[k])*smoothPart((u-.65)/.35):p[k];
+  return v*envelope;
+ });
+}
+function lips(skin,steps=14,shape=[0,0,0]){
  const upper=mix(skin,[.43,.18,.155],.38),lower=mix(skin,[.64,.26,.22],.31);
  let prev;
+ const [opening,rounding,spread]=shape,span=.024*(1-.22*rounding+.12*spread);
  for(let i=-steps;i<=steps;i++){
-  const u=i/steps,x=u*.024,f=1-u*u;
+  const u=i/steps,x=u*span,f=1-u*u;
   const y=1.596+.0022*u*u-.00065*exp(-((u/.19)**2));
-  const seat=(h,d)=>[x,h,faceDepth(x,h)+d];
-  const a=seat(y+.00034*f,.001+.0028*f),b=seat(y-.00034*f,.001+.0028*f);
-  const high=seat(y+f*(.0045+.0011*exp(-(((abs(u)-.31)/.18)**2))),.0007);
-  const low=seat(y-.0056*f,.0007);
-  const round=seat(y-.0029*f,.001+.0034*f);
+  const gap=.0105*opening*f;
+  const projection=.0017*rounding*f;
+  const seat=(h,d)=>[x,h,faceDepth(x,h)+d+projection];
+  const a=seat(y+.00034*f+.28*gap,.001+.0028*f),b=seat(y-.00034*f-.72*gap,.001+.0028*f);
+  const high=seat(y+f*(.0045+.0011*exp(-(((abs(u)-.31)/.18)**2)))+.22*gap,.0007);
+  const low=seat(y-.0056*f-.64*gap,.0007);
+  const round=seat(y-.0029*f-.69*gap,.001+.0034*f);
   if(prev){
    const p=prev;
    quad(p.a,a,high,p.high,upper,9,unit([u*.39,.31,1]));
-   quad(p.a,a,b,p.b,mul(upper,.36),9,[0,0,1]);
+   quad(p.a,a,b,p.b,mix(mul(upper,.36),[.032,.015,.019],smoothPart(opening*3)),9,[0,0,1]);
    quad(p.b,b,round,p.round,lower,9,unit([u*.34,.36,1]));
    quad(p.round,round,low,p.low,mul(lower,.83),9,unit([u*.34,-.59,1]));
   }
@@ -6247,7 +6295,7 @@ function face(look,close){
 
  rod([0,1.5,0],[0,1.64,.005],.06,.053,mul(skin,.81),9,close?24:12);
  for(const [p,normal,tone] of headSurface(close?72:detailed?36:24))point(p,normal,tone?mul(skin,tone):skin,9);
- lips(skin,detailed?14:6);
+ if(look!==liaLook)lips(skin,detailed?14:6);
  for(const sign of [-1,1]){
   earShell(sign,skin,detailed);
   if(detailed){
@@ -6434,7 +6482,7 @@ function wearSuit(sealed,pitch){
   vertices.set(suitCache.data,cursor);cursor+=suitCache.data.length;
  }
  if(!sealed){
-  const blink=clamp(abs((t%4.8)-2.3)*12,.08,1);
+  const blink=blinkOpening(t,4.8,2.3);
   for(const side of [-1,1])eyelids(side,skinTones[look.skin],look,blink);
  }
  // A helmet can pivot only slightly around the regulator connections.
@@ -7246,6 +7294,7 @@ function firstPersonHands(){
 }
 // Save route progress only. Poses, collision handles and buffers are rebuilt.
 const liaLook={skin:2,hair:1,style:2,trim:2,eyes:3};
+const rescueSpeech=speechPlan(rescueCaptions[1][1],2.1);
 let lia=null;
 function routeX(zone,z){
  // Leave the capsule on its open side before turning towards the lift.
@@ -7263,7 +7312,7 @@ function placeLia(){
  const x=routeX(zone,z),y=supportAt(x,z);
  block(x,z,.32,y-.16,y+1.8);
  lia={zone,x,y,z,yaw,finish,body:obstacles.at(-1),waiting:record?.waiting===true,
-  turn:0,pitch:0,greet:0,speed:0,quiet:0,phase:0,pace:0,run:0,crouch:0,stairs:0,
+  turn:0,pitch:0,eyeX:0,eyeY:0,focus:0,speech:null,greet:0,speed:0,quiet:0,phase:0,pace:0,run:0,crouch:0,stairs:0,
   feet:[{},{}],jump:0,cycle:-1,land:0,air:0};
  stepContacts(0,0,0,0,true,lia,lia);
 }
@@ -7373,7 +7422,10 @@ function talkToLia(){
   'Não sei qual memória eu escolheria. Só sei que agora temos tempo para decidir.'
  ];
  lia.greet=1;
- toast('Lia • '+lines[state.stage-6]);toastTimer=t+6;
+ const text=lines[state.stage-6]||lines.at(-1);
+ lia.speech={plan:speechPlan(text,min(5.7,max(1.35,text.length*.056))),elapsed:0};
+ lia.uploaded=false;
+ toast('Lia • '+text);toastTimer=t+6;
 }
 function liaGaze(dt){
  if(!lia)return;
@@ -7385,6 +7437,15 @@ function liaGaze(dt){
  const pitch=atan2(state.y-.395*motion.crouch-y-1.66,max(.3,r));
  lia.turn=approach(lia.turn,attention*angle,6,dt);
  lia.pitch=approach(lia.pitch,attention*clamp(pitch,-.46,.32),7,dt);
+ // Eyes lead the slower head turn, then settle on the person. Close
+ // conversation introduces a little binocular convergence.
+ lia.eyeX=approach(lia.eyeX,attention*clamp(.0115*sin(angle-lia.turn),-.0041,.0041),17,dt);
+ lia.eyeY=approach(lia.eyeY,attention*clamp(.0115*sin(pitch-lia.pitch),-.0029,.0029),17,dt);
+ lia.focus=approach(lia.focus,attention*clamp(.00065/max(.6,r),0,.001),13,dt);
+ if(lia.speech){
+  lia.speech.elapsed+=dt;
+  if(lia.speech.elapsed>=lia.speech.plan.duration)lia.speech=null;
+ }
  lia.greet=max(0,lia.greet-dt*.34);
 }
 // Lower the pelvis on long strides or sloping ground before solving the
@@ -7429,8 +7490,12 @@ function drawLia(cam=camera()){
   lia.torso=vertices.slice(upper,cursor);
  }else{vertices.set(lia.torso,cursor);cursor+=lia.torso.length}
  if(!sealed){
-  const blink=clamp(abs((t%4.17)-2.8)*13,.06,1)*(rescue?smoothPart((filmTime-.12)/.57):1);
-  for(const side of [-1,1])eyelids(side,skinTones[liaLook.skin],liaLook,max(.015,blink));
+  const blink=blinkOpening(t,4.17,2.8)*(rescue?smoothPart((filmTime-.12)/.57):1);
+  const speech=rescue?speechShape(rescueSpeech,filmTime-1.5):speechShape(lia.speech?.plan,lia.speech?.elapsed??0);
+  lips(skinTones[liaLook.skin],14,speech);
+  const gx=rescue?-.0017*check:lia.eyeX,gy=rescue?-.0028*check:lia.eyeY;
+  const convergence=rescue?.00025+.0006*check:lia.focus;
+  for(const side of [-1,1])eyelids(side,skinTones[liaLook.skin],liaLook,max(.015,blink),gx,gy,convergence);
  }
  const head=upper+lia.head;
  tiltMesh(head,[0,1.56,0],sealed?clamp(pitch,-.17,.17):pitch);
