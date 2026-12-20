@@ -3050,6 +3050,7 @@ function wreckRadio(){
 }
 function workshopRequired(){return !!(state.workshopMode&&wreckPresent())}
 function workshopReady(){
+ const h=activeHabitat();if(h)return habWorkshopReady(h);
  if(!wreckInside()||state.stage<1||swimming||state.sailing||motion.transfer||motion.task)return false;
  const cam=camera(),delta=sub(wreck.workshop,cam.eye),d=hypot(...delta);
  return d<2.05&&d>.25&&delta.reduce((a,v,i)=>a+v*cam.forward[i],0)/d>.70&&cameraLimit(cam.eye,delta,wreck)>.97;
@@ -3061,31 +3062,34 @@ const gearRecipes=[
  {id:'collector',name:'Fabricar coletor',fiber:0,alloy:1,known:()=>state.stage>=3,done:()=>state.hasCollector}
 ];
 function gearCanBuild(r){
+ const h=activeHabitat();
  return state.zone===0&&r.known()&&!r.done()&&state.fiber>=r.fiber&&state.alloy>=r.alloy&&
-  (!workshopRequired()||workshopReady())&&(!swimming||r.id==='collector'&&!workshopRequired())&&!state.sailing&&!motion.transfer;
+  (h?habWorkshopReady(h)&&h.charge>=habWorkshopEnergy(r):!workshopRequired()||workshopReady())&&(!swimming||r.id==='collector'&&!workshopRequired())&&!state.sailing&&!motion.transfer&&!habTransfer&&!motion.task;
 }
 function buildGear(r){
  if(!gearCanBuild(r))return false;
  if(r.id==='tank'){if(!installDiveTank())return false;play();return true}
+ const h=activeHabitat();if(h)h.charge-=habWorkshopEnergy(r);
  state.fiber-=r.fiber;state.alloy-=r.alloy;
  if(r.id==='breath'){delete state.pin;nextStage();return true}
  if(r.id==='liner')state.liner=true;
  if(r.id==='collector')state.hasCollector=state.collector=true;
  chime(560,.25);save();play();toast(r.name+' · equipamento instalado');return true;
 }
-function gearLabel(r){return r.name+' • '+(r.fiber?r.fiber+' fibras + ':'')+r.alloy+' liga'+(r.alloy>1?'s':'')}
+function gearLabel(r){return r.name+' • '+(r.fiber?r.fiber+' fibras + ':'')+r.alloy+' liga'+(r.alloy>1?'s':'')+(activeHabitat()?' + '+habWorkshopEnergy(r)+'% energia':'')}
 function gearButtons(){
  for(const r of gearRecipes){
   if(!r.known())continue;
   if(r.done()){if(r.id==='breath')pacCopy('<p>Respirador equipado</p>');else pacCopy('<p>'+r.name+' · instalado</p>');continue}
-  button(gearLabel(r),()=>{if(!buildGear(r))toast('Aproxime-se da bancada e confirme os materiais')},r.id==='breath').disabled=!gearCanBuild(r);
+  button(gearLabel(r),()=>{if(!buildGear(r))toast(activeHabitat()?'Confira alcance, materiais e energia da oficina':'Aproxime-se da bancada e confirme os materiais')},r.id==='breath').disabled=!gearCanBuild(r);
  }
 }
 function workshopPanel(){
  if(!workshopReady())return false;
- beginPAC('Bancada de fabricação','Cabine · terminal de montagem','craft');
+ const h=activeHabitat();
+ beginPAC('Bancada de fabricação',h?'Pelágia · '+floor(h.charge)+'% de energia':'Cabine · terminal de montagem','craft');
  const bag=pacGroup('bag','Materiais','Suprimentos reais disponíveis');pacResources(bag);
- pacGroup('craft','Receitas','Escolha o equipamento. Os materiais só são consumidos após confirmar uma receita disponível.');
+ pacGroup('craft','Receitas',h?'Materiais e energia da Pelágia são debitados ao confirmar uma receita disponível.':'Escolha o equipamento. Os materiais só são consumidos após confirmar uma receita disponível.');
  gearButtons();endPAC('Sair da bancada');return true;
 }
 function markWorkshop(){
@@ -4162,7 +4166,9 @@ function marinePanel(){
  button('Voltar ao mapa',chart);
 }
 function installDiveTank(){
- if(state.stage<3||state.zone!==0||state.extendedTank||swimming||motion.transfer||state.y<0||state.fiber<2||state.alloy<3)return false;
+ const h=activeHabitat(),cost=habWorkshopEnergy({id:'tank'});
+ if(state.stage<3||state.zone!==0||state.extendedTank||swimming||motion.transfer||habTransfer||state.sailing||(!h&&state.y<0)||state.fiber<2||state.alloy<3||workshopRequired()&&!workshopReady()||h&&(!habWorkshopReady(h)||h.charge<cost))return false;
+ if(h)h.charge-=cost;
  state.fiber-=2;state.alloy-=3;state.extendedTank=true;save();toast('Respirador reforçado • consumo de O₂ reduzido');return true;
 }
 const cargoTypes=[['fiber','fibra'],['alloy','liga'],['fruit','fruto'],['rations','ração'],['flasks','cantil']];
@@ -4213,7 +4219,7 @@ function interact(){
  if(nearAir())return enterExitAir();
  if(nearHangarControl())return airPanel();
  if(nearHabitat())return enterExitHabitat();
- if(activeHabitat())return habitatPanel();
+ if(activeHabitat())return workshopReady()?workshopPanel():habitatPanel();
  if(activeSub())return enterExitSub();
  if(draft)return finishSite(true);
  if(workshopReady())return workshopPanel();
@@ -5499,7 +5505,7 @@ function inventory(){
  if(habTransfer||subMotion.transfer||airMotion.transfer||roverMotion.transfer)return;
  if(activeRover())return roverPanel();
  if(activeAir())return airPanel();
- if(activeHabitat())return habitatPanel();
+ if(activeHabitat())return habitatInventory();
  if(activeSub())return subPanel();
  const g=target();
  beginPAC('Inventário',g.area,state.stage===2?'craft':'bag');
@@ -6884,7 +6890,7 @@ function hud(){
  }
  if(activeSub())subHud();
  const h=activeHabitat(),access=nearHabitat();
- if(h||access){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(h?(access?'Sair pela escotilha':'Painel Pelágia'):'Entrar na Pelágia');if(h)$('goal').textContent='Pelágia · Energia '+floor(h.charge)+'% · Ar '+floor(h.air)+'%'}
+ if(h||access){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(h?(access?'Sair pela escotilha':habWorkshopReady(h)?'Usar bancada':'Painel Pelágia'):'Entrar na Pelágia');if(h)$('goal').textContent='Pelágia · Energia '+floor(h.charge)+'% · Ar '+floor(h.air)+'%'}
  if(habTransfer){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;$('goal').textContent=habTransfer.entering?'Pelágia · Equalizando entrada':'Pelágia · Equalizando saída'}
  if(subMotion.transfer){
   $('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;
@@ -10585,6 +10591,35 @@ function activeHabitat(){
  return state.zone===0&&!state.sailing&&!state.subPilot&&Number.isInteger(state.habitatInside)?habitats()[state.habitatInside]||null:null;
 }
 function habLocal(h,x,z){const c=cos(h.heading),s=sin(h.heading),dx=x-h.x,dz=z-h.z;return [c*dx+s*dz,s*dx-c*dz]}
+// Fabricator coordinates are local to the pressure hull, including rotated modules.
+const habWorkshopCost={fiber:2,alloy:4},habWorkshopBounds={u:.68,lo:-1.70,hi:-.30};
+function habWorkshopEnergy(r){return ({breath:4,tank:5,liner:3,collector:2})[r.id]||0}
+function habWorkshopBlocked(u,v){const b=habWorkshopBounds;return u>b.u+1e-6&&v>b.lo+1e-6&&v<b.hi-1e-6}
+function habWorkshopReady(h){
+ if(!h?.workshop||activeHabitat()!==h||habTransfer||motion.transfer||motion.task||swimming||state.sailing)return false;
+ if(habLocal(h,state.x,state.z)[0]>.93)return false;
+ const eye=[state.x,state.y,state.z],delta=sub(subPoint(h,1.07,1.38,-1),eye),d=hypot(...delta);
+ const f=[sin(state.yaw)*cos(state.pitch),sin(state.pitch),-cos(state.yaw)*cos(state.pitch)];
+ return d>.25&&d<1.95&&delta.reduce((a,v,i)=>a+v*f[i],0)/d>.70;
+}
+function installHabWorkshop(h){
+ if(!h||activeHabitat()!==h||habTransfer||motion.transfer||motion.task||h.workshop||state.fiber<habWorkshopCost.fiber||state.alloy<habWorkshopCost.alloy||habWorkshopBlocked(...habLocal(h,state.x,state.z)))return false;
+ state.fiber-=habWorkshopCost.fiber;state.alloy-=habWorkshopCost.alloy;h.workshop=true;
+ save();chime(510,.20);toast('Oficina instalada · bancada a estibordo');return true;
+}
+function habitatInventory(){
+ const h=activeHabitat();if(!h||habTransfer)return false;
+ beginPAC('Inventário','Pelágia · '+floor(h.charge)+'% de energia','bag');
+ pacResources(pacGroup('bag','Mochila','Equipamento e suprimentos pessoais.'));
+ waterInventory();
+ if(state.hasCollector)button(state.collector?'Guardar coletor':'Equipar coletor',()=>{state.collector=!state.collector;save();play()});
+ pacGroup('craft','Fabricação',h.workshop?'Receitas da oficina pressurizada. Aproxime-se e olhe para o painel da bancada a estibordo.':'Instale uma oficina no painel da Pelágia para fabricar equipamentos a bordo.');
+ if(habWorkshopReady(h))button('Abrir bancada de fabricação',workshopPanel,true);
+ gearButtons();
+ pacGroup('build','Habitat','Gerencie energia, carga, oficinas, expansão e acoplamento.');
+ button('Painel Pelágia',()=>habitatPanel(h),true);
+ endPAC();return true;
+}
 function habPenetration(x,y,z,margin=0){
  let hit=0;
  if(state.zone!==0)return hit;
@@ -10602,9 +10637,24 @@ function habPlayerOverlap(x,y,z){
 function habPlayerSlide(x,z){
  const h=activeHabitat();
  if(h){
-  const [u,v]=habLocal(h,x,z),p=subPoint(h,clamp(u,-1.17,1.17),0,clamp(v,h.annex?-5.02:-2.18,2.14));
-  if(abs(u)>1.17||v>(2.14)||v<(h.annex?-5.02:-2.18))motion.vx=motion.vz=0;
-  return [p[0],p[2]];
+  const [u,v]=habLocal(h,x,z);
+  let U=clamp(u,-1.17,1.17),V=clamp(v,h.annex?-5.02:-2.18,2.14);
+  if(h.workshop){
+   const [oldU,oldV]=habLocal(h,state.x,state.z),b=habWorkshopBounds;
+   // Sweep the forward slab and resolve along its free edge, rather than
+   // allowing diagonal movement through the equipment.
+   if(oldU>b.u&&((oldV<=b.lo&&V>b.lo)||(oldV>=b.hi&&V<b.hi))){
+    const edge=oldV<=b.lo?b.lo:b.hi,hit=(edge-oldV)/(V-oldV),uAt=oldU+(U-oldU)*hit;
+    if(uAt>b.u)V=edge;
+   }
+   if(habWorkshopBlocked(U,V))U=b.u;
+   if(oldV>b.lo&&oldV<b.hi&&oldU<=b.u&&U>b.u&&V!==oldV){
+    const hit=(b.u-oldU)/(U-oldU),vAt=oldV+(V-oldV)*hit;
+    if(vAt>b.lo&&vAt<b.hi)U=b.u;
+   }
+  }
+  if(U!==u||V!==v)motion.vx=motion.vz=0;
+  const p=subPoint(h,U,0,V);return [p[0],p[2]];
  }
  const a=state.x,b=state.z,y=state.y,old=habPlayerOverlap(a,y,b);
  if(habPlayerOverlap(x,y,z)<=old+.0001)return [x,z];
@@ -10678,7 +10728,7 @@ function nearHabitat(){
 function restoreHabitat(){
  const h=activeHabitat();if(!h)return false;
  const [u,v]=habLocal(h,state.x,state.z);
- if(abs(u)>1.18||v>2.15||v<(h.annex?-5.03:-2.19)){state.x=h.x;state.z=h.z}
+ if(abs(u)>1.18||v>2.15||v<(h.annex?-5.03:-2.19)||h.workshop&&habWorkshopBlocked(u,v)){state.x=h.x;state.z=h.z}
  state.y=h.y+1.68;state.third=false;swimming=false;resetMotion();return true;
 }
 function enterExitHabitat(){
@@ -10739,6 +10789,12 @@ function habitatPanel(h=activeHabitat()){
    button('Retirar 1 '+name,()=>{if(activeHabitat()===h&&h.cargo[k]>0){h.cargo[k]--;state[k]++;save()}habitatPanel(h)}).disabled=!h.cargo[k];
   }
   button('Instalar célula de reserva • 1 liga',()=>{if(activeHabitat()===h&&state.alloy>0&&h.charge<90){state.alloy--;h.charge=min(100,h.charge+35);save()}habitatPanel(h)}).disabled=state.alloy<1||h.charge>=90;
+  if(!h.workshop)button('Instalar oficina • 2 fibras + 4 ligas',()=>{if(!installHabWorkshop(h))toast('Libere espaço a estibordo e confira os materiais');habitatPanel(h)}).disabled=state.fiber<2||state.alloy<4||habWorkshopBlocked(...habLocal(h,state.x,state.z));
+  else{
+   $('panel').insertAdjacentHTML('beforeend','<p>Oficina instalada · bancada a estibordo, junto à janela. Cada receita consome materiais e energia.</p>');
+   button('Usar bancada de fabricação',workshopPanel,true).disabled=!habWorkshopReady(h);
+  }
+  button('Abrir inventário PAC',habitatInventory);
   if(!h.annex)button('Montar extensão • 4 fibras + 6 ligas',()=>{if(!extendHabitat(h))toast('PAC • Leito irregular ou materiais insuficientes');habitatPanel(h)}).disabled=state.fiber<4||state.alloy<6;
   if(!h.dock)button('Instalar berço Nimbo • 3 fibras + 5 ligas',()=>{if(!buildDock(h))toast('PAC • Área lateral insuficiente');habitatPanel(h)}).disabled=state.fiber<3||state.alloy<5||!dockSite(h);
   else{
@@ -10765,6 +10821,35 @@ function lightHabitat(eye){
  gl.uniform3fv(loc.habLampDir,unit([side*cos(h.heading)*.68,-.73,side*sin(h.heading)*.68]));
  gl.uniform1f(loc.habLampPower,h.charge>0?min(1,h.charge/5)*smoothPart((22-range)/5):0);
  gl.uniform1f(loc.habInteriorPower,inside?min(1,h.charge/5):-1);
+}
+// Original rigid fabrication cabinet: cache local mesh per power indicator
+// and material, transform per habitat. No new shader, texture or draw pass.
+const habWorkshopMeshes=new Map();
+function drawHabWorkshop(h,mat){
+ const powered=h.charge>=2,key=mat+':'+powered;
+ const mesh=cachedPart(habWorkshopMeshes,key,()=>{
+  const body=[.46,.55,.55],frame=[.10,.17,.19],top=[.63,.69,.66],accent=[.84,.39,.12];
+  const box=(x,X,y,Y,z,Z,c,m=mat)=>{
+   const a=[x,y,z],b=[X,y,z],d=[x,y,Z],e=[x,Y,z],f=[X,Y,z],g=[X,y,Z],j=[x,Y,Z],k=[X,Y,Z];
+   quad(a,e,f,b,c,m);quad(b,f,k,g,c,m);quad(g,k,j,d,c,m);quad(d,j,e,a,c,m);quad(e,j,k,f,c,m);quad(d,a,b,g,c,m);
+  };
+  box(.91,1.49,.04,.86,-1.51,-.49,frame);box(.95,1.43,.09,.78,-1.45,-.55,body);
+  for(const z of [-1.42,-.58])box(.94,1.45,.06,.81,z-.035,z+.035,accent);
+  box(.89,1.52,.84,.96,-1.57,-.43,top);box(1.30,1.53,.96,1.56,-1.52,-.48,frame);
+  box(1.06,1.38,1.19,1.56,-1.35,-.65,body);
+  box(1.045,1.065,1.24,1.51,-1.29,-.71,[.025,.085,.105]);
+  for(let i=0;i<6;i++){
+   const z=-1.25+i*.092;box(1.035,1.045,1.27,1.39+i%3*.035,z,z+.052,powered?aqua:accent,powered?4:mat);
+  }
+  // Recessed work pad and a short material-press spindle.
+  box(.93,1.28,.96,.985,-1.30,-.88,frame);
+  rod([1.39,.97,-.69],[1.39,1.31,-.69],.048,.048,top,mat,8);
+  rod([1.39,1.31,-.69],[1.16,1.31,-.69],.038,.038,body,mat,8);
+  rod([1.16,1.31,-.69],[1.16,1.14,-.69],.072,.056,accent,mat,8);
+  for(let i=0;i<5;i++)box(.902,.918,.19+i*.095,.22+i*.095,-1.34,-1.08,frame);
+ });
+ const c=cos(h.heading),s=sin(h.heading);
+ appendPart(mesh,[h.x,h.y,h.z],[[c,0,s],[0,1,0],[s,0,-c]]);
 }
 function drawHabitat(h,cam){
  const p=(u,k,v)=>subPoint(h,u,k,v),steel=[.32,.45,.47],white=[.68,.78,.77],dark=[.05,.14,.17],seal=[.12,.19,.20],stripe=[.87,.44,.13];
@@ -10887,6 +10972,7 @@ function drawHabitat(h,cam){
   rod(top,foot,.14,.16,steel,39,7);rod(add(foot,[0,-.06,0]),add(foot,[0,.13,0]),.29,.22,seal,39,8);
   if(detail)rod(p(side*.65,.15,v+.42),add(foot,[0,.21,0]),.065,.065,steel,39,6);
  }
+ if(h.workshop&&detail)drawHabWorkshop(h,mat);
  const tether=p(.68,2.47,-1.1),buoy=[tether[0],-.03,tether[2]];
  rod(tether,buoy,.037,.037,dark,39,5);
  oval(buoy,[.63,.23,.63],stripe,0,12);
