@@ -1,0 +1,32 @@
+// Regression for reported physical-device issues: resolution, precipitation, prologue apnea, loot.
+require('./jogo.cjs')(`
+state=fresh();state.stage=1;respawn();play();
+assert.equal(precipitationLevel(.25,0),0);assert.equal(precipitationLevel(.24,2),0);
+assert.ok(precipitationLevel(.65,0)>.9);assert.equal(precipitationLevel(1,1),0);
+assert.ok(precipitationLevel(.15,3)>0);assert.equal(weatherLabel(.25,0),'Tempo aberto');
+window.devicePixelRatio=2.6;innerWidth=840;innerHeight=390;settings.quality=1;renderTier=1;renderRatio=1;resize();
+assert.ok(canvas.width>=1300&&canvas.width<=1440);
+for(let j=0;j<80;j++)measure(.05);
+assert.equal(renderTier,0);assert.ok(renderRatio<1&&renderRatio>=.76);
+for(let j=0;j<300;j++)measure(.05);
+assert.ok(renderRatio>=.76&&canvas.width>=1000&&canvas.width<=1152);
+settings.auto=false;renderTier=1;renderRatio=1;resize();const w=canvas.width;
+for(let j=0;j<80;j++)measure(.05);
+assert.equal(canvas.width,w);assert.equal(renderTier,1);
+state=fresh();state.stage=1;state.x=0;state.z=42;state.y=.44;swimming=true;resetMotion();play();hud();
+assert.equal($('dive').hidden,false);assert.match($('goal').innerHTML,/apneia/);
+keys.add('KeyC');for(let i=0;i<90;i++)update(1/60);release();
+assert.ok(state.y<-.12&&state.y>=-2.4);assert.ok(state.oxygen<100);
+keys.add('KeyC');for(let i=0;i<180;i++)update(1/60);release();
+assert.ok(state.y>=-2.4&&state.oxygen<90);
+keys.add('Space');for(let i=0;i<100;i++)update(1/60);release();
+assert.ok(state.y>0);
+state.stage=3;state.y=.44;resetMotion();keys.add('KeyC');for(let i=0;i<180;i++)update(1/60);release();
+assert.ok(state.y<-2.4);
+state=fresh();state.stage=1;collectMaterial(0);
+assert.equal($('lootFeed').hidden,false);assert.match($('lootFeed').innerHTML,/[+]1 .*mochila: 1/);
+assert.equal(collectMaterial(0),false);assert.equal(pickupFeed.length,1);
+toast('Outro aviso');hud();assert.equal($('lootFeed').hidden,false);
+t+=5.1;renderPickupFeed();assert.equal($('lootFeed').hidden,true);
+`);
+console.log('Mobile: densidade, redução por níveis, clima, apneia, notificações de coleta.');

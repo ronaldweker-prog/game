@@ -29,6 +29,9 @@ meter{width:76px;height:12px;margin-left:6px;vertical-align:middle;accent-color:
 #goal{left:50%;top:14px;transform:translateX(-50%);width:min(43%,410px);text-align:center;background:linear-gradient(90deg,transparent,#021f32a3 20% 80%,transparent);padding:6px 10px;font-weight:600;font-size:14px}
 #pointer{top:25%;color:#ffdf8e;transform:translateX(-50%);font-size:15px;font-weight:800}
 #aim{left:50%;top:50%;width:6px;height:6px;border-radius:50%;background:white;box-shadow:0 0 3px #00112c}
+#lootFeed{position:absolute;bottom:27%;left:50%;transform:translateX(-50%);display:grid;gap:4px;text-align:center;pointer-events:none}
+#lootFeed div{background:#062a35e8;border:1px solid #78d7c077;border-radius:8px;padding:5px 12px;font-size:12px;color:#d8fff3;white-space:nowrap}
+#lootFeed b{color:#99ffe1}#lootFeed[hidden]{display:none}
 #toast{bottom:21%;left:50%;transform:translateX(-50%);max-width:50%;border-radius:18px;padding:8px 15px;background:#001822c9;text-align:center}
 #stick{width:112px;height:112px;border:2px solid #fff7;border-radius:50%;background:#09374855;bottom:30px;left:45px;pointer-events:none!important}
 #nub{position:absolute;inset:30px;border-radius:100%;background:#ddffff80;border:2px solid #fff9}
@@ -69,7 +72,7 @@ h2{margin:0 0 12px}
 <div id="cover"><small>Crônicas do degelo</small><h1>RENASCER</h1><div id="sub">NOVO MUNDO</div>
 <button class="main" id="play">Iniciar história</button><button id="coopSetup">Expedição cooperativa</button><button id="setup">Opções e controles</button></div>
 <div id="hud" hidden>
-<div id="stats"></div><div id="goal"></div><div id="pointer"></div><div id="aim"></div>
+<div id="stats"></div><div id="lootFeed" hidden aria-live="polite"></div><div id="goal"></div><div id="pointer"></div><div id="aim"></div>
 <div id="tools"><button hidden id="orbit" aria-label="Olhar em volta">◎</button><button id="camera" aria-label="Câmera">1ª</button><button id="bag" aria-label="Mochila e construção"><svg width="22" height="24" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="19" rx="5"/><path d="M8 5V2h8v3M6 22v-8h12v8M9 10h6"/></svg></button><button id="pause" aria-label="Pausar">Ⅱ</button></div>
 <div id="stick"><div id="nub"></div></div>
 <div hidden id="siteControls"><button id="rotateSite">Girar</button><button class="main" id="placeSite">Confirmar</button><button id="cancelSite">Cancelar</button></div><button id="act">Usar</button><button id="jump" aria-label="Pular ou subir">↑</button><button id="dive" aria-label="Mergulhar">↓</button><div id="toast" hidden></div></div>
@@ -197,7 +200,7 @@ uniform float subLampPower;
 uniform vec3 habLampA,habLampB,habLampDir;
 uniform float habLampPower,habInteriorPower;
 uniform float time,light,storm,lamp,wave;
-uniform int zone;
+uniform int zone,renderTier;
 uniform sampler2D noiseMap,shadeMap;
 out vec4 color;
 float noise(vec2 q){return texture(noiseMap,q/256.).r;}
@@ -236,14 +239,14 @@ float palmShade(){
 vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
  vec3 w=n*n;
  w*=w;w/=max(.001,w.x+w.y+w.z);
- float broad=rockNoise(P*.62,w);
- float chips=rockNoise(P*3.8+vec3(11.,38.,19.),w);
+ float broad=renderTier<2?noise(P.xz*.62+P.y*vec2(.41,.23))-.5:rockNoise(P*.62,w);
+ float chips=renderTier<2?noise(P.xz*3.8+P.y*vec2(2.1,1.7)+vec2(11.,19.))-.5:rockNoise(P*3.8+vec3(11.,38.,19.),w);
  float footprint=length(fwidth(P));
  float nearby=(1.-smoothstep(5.,21.,dist))*(1.-smoothstep(.025,.09,footprint));
  float grit=0.;
- if(nearby>0.)grit=rockNoise(P*22.7,w)*nearby;
+ if(nearby>0.&&renderTier>0)grit=(renderTier==2?rockNoise(P*22.7,w):noise(P.xz*22.7+P.y*vec2(7.,13.))-.5)*nearby;
  float detail=0.;
- if(dist<6.&&footprint<.021)
+ if(renderTier==2&&dist<6.&&footprint<.021)
   detail=rockNoise(P*96.,w)*(1.-smoothstep(.007,.021,footprint));
  float stone=boulder||zone==1?1.:1.-smoothstep(.54,.88,n.y+.28*broad+.12*chips);
  float variation=broad*.32+chips*.26+grit*.26+detail*.18;
@@ -301,6 +304,7 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
  }
  // Screen derivatives of the world position turn the same grain into
  // shallow relief. Fade out high frequencies before they shimmer.
+ if(renderTier>0){
  float bump=.036*chips+.009*grit+.0018*detail-.011*seam;
  vec3 dx=dFdx(P),dy=dFdy(P);
  vec3 u=cross(dy,n),v=cross(n,dx);
@@ -308,6 +312,7 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
  vec3 grad=(u*dFdx(bump)+v*dFdy(bump))*sign(det)/max(1.e-8,abs(det));
  float strength=zone==3?.29:mix(.55,1.,stone);
  n=normalize(n-strength*nearby*grad/(1.+length(grad)));
+ }
  return base*max(.35,1.+variation-.19*seam);
 }
 vec3 horizon(){
@@ -323,6 +328,8 @@ vec3 airSky(vec3 d){
  float air=1.-exp(-h*3.4);
  vec3 zenith=mix(vec3(.036,.22,.46),vec3(.17,.31,.47),float(zone==3));
  vec3 c=mix(horizon(),mix(vec3(.004,.013,.042),zenith,light),air);
+ float cover=smoothstep(.25,.68,storm);
+ c=mix(c,mix(vec3(.035,.048,.065),vec3(.37,.43,.48),light),cover*.94);
  float glare=max(0.,dot(d,sun));
  float twilight=(1.-smoothstep(.02,.46,abs(sun.y)))*light;
  c+=twilight*vec3(.38,.115,.03)*pow(glare,4.)*exp(-2.8*h)*(1.-storm);
@@ -359,10 +366,10 @@ vec3 sky(vec3 d){
   vec2 uv=d.xz/(h+.09)*2.35+vec2(time*(.016+storm*.052),time*.006);
   vec2 warp=vec2(noise(uv*.49+vec2(13.7,92.)),noise(uv*.55+vec2(29.,17.)))-.5;
   uv+=warp*1.2;
-  float broad=fb(uv);
-  float curls=noise(uv*3.72+warp*3.)*.67+noise(uv*9.4)*.33;
+  float broad=renderTier==0?noise(uv)*.66+noise(uv*2.17)*.34:fb(uv);
+  float curls=renderTier==0?noise(uv*3.72+warp*3.):noise(uv*3.72+warp*3.)*.67+noise(uv*9.4)*.33;
   float f=broad*.83+curls*.17;
-  float coverage=.497-.18*storm;
+  float coverage=.497-.18*storm-.12*smoothstep(.25,.68,storm);
   float density=smoothstep(coverage,coverage+.135,f);
   float toward=noise(uv+sun.xz*.44)-noise(uv-sun.xz*.27);
   float edge=smoothstep(.004,.3,toward)*smoothstep(coverage,coverage+.095,f);
@@ -378,7 +385,7 @@ vec3 sky(vec3 d){
   c=mix(c,vec3(.75,.86,.93)*(.2+.8*light),wisps*.16*(1.-density)*(1.-storm)*smoothstep(.18,.65,h));
  }
  float s=max(0.,dot(d,sun));
- return c+light*(1.-storm)*vec3(1.,.86,.63)*(.22*pow(s,35.)+.66*pow(s,220.)+2.3*smoothstep(.99965,.99987,s));
+ return c+light*(1.-smoothstep(.23,.50,storm))*vec3(1.,.86,.63)*(.22*pow(s,35.)+.66*pow(s,220.)+2.3*smoothstep(.99965,.99987,s));
 }
 // Reflection approximation samples the same cloud deck at reduced detail.
 // Water uses this instead of running the full sky shader for every fragment.
@@ -387,7 +394,7 @@ vec3 skyReflection(vec3 r){
  vec3 c=airSky(r);
  float h=r.y;
  vec2 uv=r.xz/(h+.09)*2.35+vec2(time*(.016+storm*.052),time*.006);
- float f=noise(uv)*.6+noise(uv*2.17)*.28+noise(uv*4.74)*.12;
+ float f=renderTier==0?noise(uv)*.72+noise(uv*2.17)*.28:noise(uv)*.6+noise(uv*2.17)*.28+noise(uv*4.74)*.12;
  float veil=smoothstep(.50-.18*storm,.66-.15*storm,f)*smoothstep(.015,.17,h);
  vec3 clouds=mix(vec3(.59,.73,.81),vec3(.20,.29,.38),storm)*(.22+.78*light);
  return mix(c,clouds,veil);
@@ -414,7 +421,7 @@ vec2 waterSlope(vec2 p,float distance,float depth){
  grad+=b*(.073+.075*storm)*cos(dot(p,b)*3.36+time*2.36+gust2*3.4)*resolvedWave(3.36,pixel);
  grad+=c*.052*cos(dot(p,c)*5.57-time*3.38+gust*3.7)*near*resolvedWave(5.57,pixel);
  float detail=near*resolvedWave(7.4,pixel);
- if(detail>.01){
+ if(detail>.01&&renderTier>0){
   vec2 chop=vec2(noise(uv*3.7+vec2(16.,32.)),noise(uv*3.9+vec2(53.,14.)))-.5;
   grad+=chop*detail*(.12+.14*storm);
  }
@@ -563,7 +570,7 @@ void main(){
  }
  if(M==7){
   if(P.y<0. || dist<.8)discard;
-  float opacity=.5*storm;
+  float opacity=.5*smoothstep(.25,.58,storm);
   if(zone==3){
    vec2 q=(N.xy-vec2(0.,.34))*vec2(1.9,3.4);
    opacity=storm*1.6*(1.-smoothstep(.1,1.,dot(q,q)));
@@ -1061,7 +1068,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','suitMoisture','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','renderTier','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','suitMoisture','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
 for(let i=0;i<4;i++)loc['peerMoisture'+i]=gl.getUniformLocation(program,'peerMoisture['+i+']');
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -1089,6 +1096,14 @@ function quad(a,b,c,d,col,m=0,n){
  tri(a,b,c,col,m,n);tri(a,c,d,col,m,n);
 }
 function buffer(){return {id:gl.createBuffer(),count:0}}
+function bindBatch(batch){
+ gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
+ if(batch.vao){gl.bindVertexArray(batch.vao);return}
+ const vao=gl.createVertexArray();
+ if(vao){batch.vao=vao;gl.bindVertexArray(vao)}
+ for(let j=0;j<4;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===3?1:3,gl.FLOAT,false,40,j*12)}
+}
+function disposeBatch(batch){if(batch.vao)gl.deleteVertexArray(batch.vao);gl.deleteBuffer(batch.id)}
 const habGlass=buffer(),marineDust=buffer(),liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
 function makeMarineDust(){
  const before=seed;seed=93217;
@@ -1291,11 +1306,7 @@ function inView(planes,x,y,z,radius,rx=0,ry=0,rz=0){
 }
 function draw(batch,planes){
  if(!batch.count)return;
- gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
- for(let i=0;i<4;i++){
-  gl.enableVertexAttribArray(i);
-  gl.vertexAttribPointer(i,i===3?1:3,gl.FLOAT,false,40,i*12);
- }
+ bindBatch(batch);
  if(!batch.patches){gl.drawArrays(gl.TRIANGLES,0,batch.count);return}
  // Neighbouring visible patches are contiguous in the same GPU buffer.
  // Submit a run in one draw, preserving the original triangle order.
@@ -1576,13 +1587,13 @@ function drawPalms(cam,planes){
  // Hysteresis prevents the two silhouettes alternating at the boundary.
  for(const p of palmRanges){
   const d=hypot(cam.eye[0]-p.x,max(0,abs(cam.eye[1]-p.y)-p.ry),cam.eye[2]-p.z);
-  p.detail=d<(p.detail?17:14);
+  const limit=renderTier===2?14:renderTier===1?10:7;
+  p.detail=d<limit+(p.detail?3:0);
  }
  for(let i=0;i<2;i++){
   const batch=palmLOD[i];if(!batch.count)continue;
   const key=i?'high':'low';
-  gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
-  for(let j=0;j<4;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===3?1:3,gl.FLOAT,false,40,j*12)}
+  bindBatch(batch);
   let first=0,count=0;
   for(const p of palmRanges){
    if(p.detail===!!i&&inView(planes,p.x,p.y,p.z,.48,p.rx,p.ry,p.rz)){
@@ -1791,7 +1802,7 @@ function clearOuter(){
  }
  outerTiles.length=0;outerQueue=[];outerSector='';outerSea.count=0;
  if(state.zone!==0){
-  for(const b of [...outerPool,...outerLowPool])gl.deleteBuffer(b.id);
+  for(const b of [...outerPool,...outerLowPool])disposeBatch(b);
   outerPool.length=outerLowPool.length=0;
   gl.bindBuffer(gl.ARRAY_BUFFER,outerSea.id);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
  }
@@ -1867,7 +1878,7 @@ function clearFrontier(){
  frontierTiles.length=0;frontierQueue=[];frontierSector='';frontierSea.count=0;frontierScenery.count=0;
  clearOuter();
  if(state.zone!==0){
-  for(const b of frontierPool)gl.deleteBuffer(b.id);
+  for(const b of frontierPool)disposeBatch(b);
   frontierPool.length=0;
   for(const b of [frontierSea,frontierScenery]){
    gl.bindBuffer(gl.ARRAY_BUFFER,b.id);
@@ -2246,13 +2257,13 @@ function clearForest(){
  for(const tree of forestRanges)if(tree.high)forestPool.push(tree.high);
  forestRanges.length=0;forestLow.count=0;
  if(state.zone!==0){
-  for(const b of forestPool)gl.deleteBuffer(b.id);
+  for(const b of forestPool)disposeBatch(b);
   forestPool.length=0;
   gl.bindBuffer(gl.ARRAY_BUFFER,forestLow.id);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
  }
 }
-const forestBudget=()=>touch?9:15;
+const forestBudget=()=>renderTier===2?15:renderTier===1?9:3;
 function forestDistance(tree,eye){
  return hypot(tree.x-eye[0],tree.z-eye[2],max(0,abs(tree.y-eye[1])-tree.ry*.68));
 }
@@ -2265,6 +2276,7 @@ function streamForest(cam){
  const keep=new Set(active);
  for(const tree of forestRanges)if(tree.high&&!keep.has(tree)){forestPool.push(tree.high);tree.high=null}
  const next=active.find(tree=>!tree.high);
+ while(forestPool.length+forestRanges.filter(tree=>tree.high).length>forestBudget())disposeBatch(forestPool.pop());
  if(!next)return;
  next.high=forestPool.pop()||buffer();
  forestTree(next.x,next.z,next.h,next.a,next.mangrove,true,false);
@@ -2273,8 +2285,7 @@ function streamForest(cam){
 function drawForest(cam,planes){
  if(!forestLow.count)return;
  // Bind the resident buffer once, merging contiguous visible trees.
- gl.bindBuffer(gl.ARRAY_BUFFER,forestLow.id);
- for(let j=0;j<4;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===3?1:3,gl.FLOAT,false,40,j*12)}
+ bindBatch(forestLow);
  let first=0,count=0;
  const high=[];
  for(const tree of forestRanges){
@@ -2532,6 +2543,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
+ pickupFeed.length=0;renderPickupFeed();
  ecoRouteCache.clear();crabRoutesCache=null;ecology();obstacles.length=0;clearForest();palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
@@ -2694,11 +2706,13 @@ const fresh=()=>({calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:
 function read(key,fallback){
  try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}
 }
-const defaultControls={bob:.65,size:56,sensitivity:1,quality:.87,sound:true,distance:2.85,cameraHeight:.68};
+const defaultControls={bob:.65,size:56,sensitivity:1,quality:1,sound:true,distance:2.85,cameraHeight:.68};
 let state=read('renascer.coral1',fresh()),settings={...defaultControls,...read('coral.options',{})};
 let saved=!!read('renascer.coral1',null),mode='home',t=0,filmTime=0,shot,afterFilm,toastTimer=0,warning=false;
 let velocity=0,swimming=false,selected=null,lastSave=0;
 const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
+if(touch&&settings.quality===.87)settings.quality=1;
+if(touch&&settings.showFPS===undefined)settings.showFPS=true;
 $('hud').classList.toggle('pc',!touch);
 $('play').textContent=saved?'Continuar':'Iniciar história';
 function save(){
@@ -2712,6 +2726,16 @@ function save(){
 }
 function toast(message){
  $('toast').hidden=false;$('toast').textContent=message;toastTimer=t+3;
+}
+const pickupFeed=[];
+function pickupNotice(name,amount,total){
+ pickupFeed.unshift({name,amount,total,until:t+5});pickupFeed.length=min(pickupFeed.length,3);
+ renderPickupFeed();
+}
+function renderPickupFeed(){
+ while(pickupFeed.length&&pickupFeed.at(-1).until<=t)pickupFeed.pop();
+ const view=$('lootFeed'),html=pickupFeed.map(p=>'<div><b>+'+p.amount+' '+p.name+'</b> · mochila: '+p.total+'</div>').join('');
+ if(view.innerHTML!==html)view.innerHTML=html;view.hidden=!html;
 }
 let audio;
 function chime(hz,duration=.6,gain=.07){
@@ -2798,6 +2822,7 @@ function screen(next){
  if(next!=='game'){cancelClimb();motion.task=null;}
  studio=null;
  if(next!=='game')draft=null;
+ if(next==='home'){pickupFeed.length=0;renderPickupFeed()}
  mode=next;release();
  for(const [id,kind] of [['hud','game'],['film','film'],['cover','home'],['overlay','panel']])$(id).hidden=next!==kind;
  if(next!=='game'&&document.pointerLockElement)document.exitPointerLock();
@@ -2847,6 +2872,9 @@ function localWeather(at,zone,x=state.x,z=state.z){
  const weight=smoothPart((1.42-hypot(x-o.x,z-o.z)/o.r)/.35);
  const regional=o.biome==='dunas'?base*.18:o.biome==='basalto'?base*.62:o.biome==='mata'||o.biome==='mangue'?min(1,.19+base*1.08):o.biome==='serra'?min(1,.12+base*1.05):base*.82;
  return base+(regional-base)*weight;
+}
+function precipitationLevel(intensity,zone){
+ return zone===1?0:zone===3?max(0,intensity-.04):smoothPart((intensity-.25)/.33);
 }
 function weatherLabel(intensity,zone){
  if(zone===1)return 'Galeria protegida';
@@ -3320,7 +3348,7 @@ function collectMaterial(id){
  motion.pickup={type,origin:[x,supportAt(x,z)+.55,z]};
  motion.reach=.42;
  chime(type?665:510,.22);save();
- toast(type?'Liga +1':'Fibra +1');
+ pickupNotice(type?'Liga':'Fibra',1,type?state.alloy:state.fiber);
  return true;
 }
 // Map of local survey records. Existing saves require no migration, and
@@ -3376,7 +3404,7 @@ function collectMarine(){
  record.seenAt??=state.calendar;
  motion.meal=null;motion.pickup={type:p.type,origin:marinePoint(p),marine:true};motion.reach=.42;
  chime(p.type?665:510,.22);save();
- toast(p.type?'Recuperação submersa • Liga +2':'Fibra marinha +1 • broto preservado');
+ pickupNotice(p.type?'Liga':'Fibra marinha',p.type?2:1,p.type?state.alloy:state.fiber);
  return true;
 }
 function marinePanel(){
@@ -4932,7 +4960,7 @@ function options(fromHome=false){
   $('panel').appendChild(line);
  }
  button(settings.auto===false?'Resolução fixa':'Resolução adaptativa',()=>{
-  settings.auto=settings.auto===false;renderRatio=1;resize();options(fromHome);
+  settings.auto=settings.auto===false;renderRatio=1;renderTier=touch?1:2;resize();options(fromHome);
  });
  button(settings.showFPS?'Ocultar desempenho':'Mostrar desempenho',()=>{
   settings.showFPS=!settings.showFPS;options(fromHome);
@@ -4943,7 +4971,7 @@ function options(fromHome=false){
  });
  button('Tela cheia',()=>document.documentElement.requestFullscreen?.().catch(()=>{}));
  button('Restaurar ajustes',()=>{
-  renderRatio=1;settings={...defaultControls};beginAudio();resize();options(fromHome);
+  renderRatio=1;renderTier=touch?1:2;settings={...defaultControls,showFPS:touch};beginAudio();resize();options(fromHome);
  });
  if(saved)button('Recomeçar',reset);
  button('Voltar',()=>{
@@ -5139,7 +5167,7 @@ function thermalStep(dt,weather,sheltered){
 }
 function oxygenRate(effort,y){
  const pressure=waterPressure(y);
- return (3.05+1.12*effort)*(1+.21*(pressure-1.01)+.24*coldStress())*(state.extendedTank?.68:1);
+ return (3.05+1.12*effort)*(1+.21*(pressure-1.01)+.24*coldStress())*(state.extendedTank?.68:1)*(state.stage<3?2:1);
 }
 function needsAscent(depth){
  // Budget for braking the descent, starting the ascent and a reserve.
@@ -5161,7 +5189,8 @@ function diveReading(){
  return {seconds,urgent,label,arrow,speed,temperature,pressure};
 }
 function swimInput(intensity){
- let vertical=key('Space')-(state.stage>=3?key('KeyC'):0);
+ let vertical=key('Space')-key('KeyC');
+ if(state.stage<3&&state.y<=-2.4&&vertical<0)vertical=0;
  if(vertical<0&&state.y<=supportAt(state.x,state.z)+1.681)vertical=0;
  if(vertical>0&&state.y>=.51)vertical=0;
  const horizontal=min(1,intensity);
@@ -5327,11 +5356,11 @@ function exhale(dt,storm){
 function moistureValue(v){return Number.isFinite(v)?clamp(v,0,1):0}
 function wetClothesStep(dt,weather){
  const s=state;
- if(s.suitWet===undefined&&s.bootWet===undefined&&(s.zone!==0||(weather<=.22&&s.y>=1.68)))return;
+ if(s.suitWet===undefined&&s.bootWet===undefined&&(s.zone!==0||(weather<=.25&&s.y>=1.68)))return;
  // Water affects the suit, not the cabin air. Snow is not liquid rain.
  const enclosed=!!(activeSub()||activeRover()||activeAir()||activeHabitat());
  const roof=enclosed||sheltered();
- const rain=s.zone===0&&!roof?smoothPart((weather-.22)/.60):0;
+ const rain=s.zone===0&&!roof?precipitationLevel(weather,0):0;
  const immersion=s.zone===0&&!enclosed&&!s.sailing&&s.y<1.68?
   smoothPart((1.68-s.y)/1.12):0;
  const water=immersion>0&&supportAt(s.x,s.z)<.045;
@@ -5841,12 +5870,13 @@ function update(dt){
   velocity=0;
   const beforeY=state.y;
   if(!motion.verticalGoal&&!key('Space')&&state.y>.05)state.y=approach(state.y,.44,7,dt);
-  state.y=clamp(state.y+motion.vertical*dt,ground,.51);
+  const lower=max(ground,state.stage<3?min(beforeY,-2.4):ground);
+  state.y=clamp(state.y+motion.vertical*dt,lower,.51);
   if(state.sub&&state.zone===0&&subBodyOverlap(state.x,state.y,state.z)>subBodyOverlap(state.x,beforeY,state.z)+.0001){
    state.y=beforeY;motion.vertical=0;
   }
   if(habitats().length&&habPlayerOverlap(state.x,state.y,state.z)>habPlayerOverlap(state.x,beforeY,state.z)+.0001){state.y=beforeY;motion.vertical=0}
-  if((state.y===ground&&motion.vertical<0)||(state.y===.51&&motion.vertical>0))motion.vertical=0;
+  if((state.y===lower&&motion.vertical<0)||(state.y===.51&&motion.vertical>0))motion.vertical=0;
  }else if(raft){state.y=deckHeight(raft)+1.68;velocity=0}
  else{
   motion.vertical=0;
@@ -5883,13 +5913,14 @@ function update(dt){
  if(t-lastSave>6){save();lastSave=t}
 }
 function hud(){
+ renderPickupFeed();
  if(coop)return coopHud();
  const g=target();
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
  if(impactRecovery()>.32)$('stats').insertAdjacentHTML('beforeend','<small>Recuperando equilíbrio</small>');
  if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
  if(state.hydratedUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>');
- if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<div>'+frameRate+' FPS · '+canvas.width+' × '+canvas.height+'</div>');
+ if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+['Eco','Equilibrado','Detalhado'][renderTier]+'</small>');
  $('camera').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!!motion.transfer;
  $('orbit').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
@@ -5897,6 +5928,7 @@ function hud(){
  const dive=diveReading(),cue=waveCue();
  $('jump').classList.toggle('cue',!!dive?.urgent||cue.startsWith('Pule'));
  $('goal').innerHTML='<small>'+g.area+'</small><br>'+(cue||g.task);
+ if(state.zone===0&&!dive&&!state.sailing)$('goal').innerHTML+='<br><small>'+weatherLabel(localWeather(state.calendar,0),0)+'</small>';
  if(state.zone===3){
   const d=heatDistance(),weather=forecast(state.calendar,3);
   const cold=floor(state.cold||0);
@@ -5907,13 +5939,14 @@ function hud(){
  }
  if(dive){
   const flow=dive.arrow+' '+dive.speed.toFixed(1).replace('.',',')+' m/s';
-  const advice=dive.urgent?(touch?'Suba agora ↑':'Suba agora · Espaço'):g.task;
+  const advice=dive.urgent?(touch?'Suba agora ↑':'Suba agora · Espaço'):state.stage<3?'Apneia · até 2,4 m sem respirador':g.task;
   const profile=Math.round(dive.temperature)+' °C · '+dive.pressure.toFixed(2).replace('.',',')+' bar';
   const chill=state.cold>=20?' · Frio '+Math.floor(state.cold)+'%':'';
   const readout=dive.label+'<br>'+profile+' · '+flow+chill;
   $('goal').innerHTML='<div class="depth">'+readout+'</div><span class="'+(dive.urgent?'ascent':'')+'">'+advice+'</span>';
  }
- $('dive').hidden=state.sailing||(swimming&&state.stage<3);
+ $('dive').hidden=!!state.sailing;
+ if(swimming&&!dive&&state.stage<3)$('goal').innerHTML+='<br><small>Segure '+(touch?'↓':'C')+' para mergulhar em apneia</small>';
  $('dive').ariaLabel=swimming?'Mergulhar':'Agachar';
  $('dive').textContent=swimming?'↓':'⇣';
  const boat=nearRaft();
@@ -5936,7 +5969,7 @@ function hud(){
  let angle=atan2(nav.x-state.x,state.z-nav.z)-state.yaw-orbit.yaw;
  angle=atan2(sin(angle),cos(angle));
  $('pointer').style.left=clamp(50+angle*52*innerHeight/innerWidth,10,90)+'%';
- $('pointer').textContent=(abs(angle)>.63?(angle>0?'▶ ':'◀ '):'◇ ')+(pin?'Marca '+Math.ceil(hypot(pin.x-state.x,pin.z-state.z)):Math.ceil(g.dist))+' m'+(!pin&&g.y<state.y-4?' ↓':'');
+ $('pointer').textContent=(abs(angle)>.63?(angle>0?'▶ ':'◀ '):'◇ ')+(pin?'Marca '+Math.ceil(hypot(pin.x-state.x,pin.z-state.z)):Math.ceil(g.dist))+' m'+(!pin&&state.stage===1&&g.id>=0?' · '+(resources[g.id][2]?'Liga':'Fibra'):'')+(!pin&&g.y<state.y-4?' ↓':'');
  $('pointer').hidden=!pin&&g.ready;
  $('siteControls').hidden=!draft;
  if(draft){
@@ -6384,6 +6417,7 @@ function portrait(rebuild=true,blinkOnly=false){
  const values={eye,right,forward,up:cross(right,forward),sun:unit([-.45,.6,.82]),foot:[0,-500,0]};
  for(const [name,v] of Object.entries(values))gl.uniform3fv(loc[name],v);
  gl.uniform1i(loc.zone,0);gl.uniform3fv(loc.suitMoisture,[0,0,0]);
+ gl.uniform1i(loc.renderTier,2);
  for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0,cabinLamp:0,hangarFade:0,hangarLamp:0,roverLamp:0}))gl.uniform1f(loc[name],v);
  // Eyelids occupy the last fixed-size vertex range. Rotation needs only
  // new camera uniforms. A blink updates that range, never the whole suit.
@@ -8374,7 +8408,7 @@ function camera(dt=0){
  return {eye,forward,right,up:cross(right,forward)};
 }
 // Measure wall time, independent of the physics timestep. Ignore loading and focus changes.
-let frameRate=0,renderRatio=1,sampleSeconds=0,sampleFrames=0,stableWindows=0;
+let frameRate=0,renderRatio=1,renderTier=touch?1:2,sampleSeconds=0,sampleFrames=0,stableWindows=0;
 function measure(seconds){
  if(mode!=='game'||seconds>.25||seconds<=0){
   sampleSeconds=0;sampleFrames=0;stableWindows=0;return;
@@ -8384,26 +8418,29 @@ function measure(seconds){
  frameRate=Math.round(sampleFrames/sampleSeconds);
  sampleSeconds=0;sampleFrames=0;
  if(settings.auto===false)return;
- const before=renderRatio;
+ const before=renderRatio,oldTier=renderTier;
  if(frameRate<28){
-  renderRatio=max(.58,renderRatio-.105);
+  if(renderTier>0)renderTier--;else renderRatio=max(.76,renderRatio-.07);
   stableWindows=0;
  }else if(frameRate>=42){
-  if(++stableWindows>=3){renderRatio=min(1,renderRatio+.07);stableWindows=0}
+  if(++stableWindows>=3){if(renderRatio<.99)renderRatio=min(1,renderRatio+.06);else renderTier=min(touch?1:2,renderTier+1);stableWindows=0}
  }else stableWindows=0;
- if(before!==renderRatio)resize();
+ if(before!==renderRatio||oldTier!==renderTier)resize();
 }
 function resize(){
  if(studio)studio.dirty=true;
- const scale=min(max(.5,settings.quality*renderRatio),1650/max(innerWidth,innerHeight));
- canvas.width=floor(innerWidth*scale);canvas.height=floor(innerHeight*scale);
+ const density=touch?min(1.65,Number(window.devicePixelRatio)||1):1;
+ const cap=touch?(renderTier===0?1152:1440):1920;
+ const scale=min(max(.5,settings.quality*renderRatio*density),cap/max(1,innerWidth,innerHeight));
+ const w=max(1,floor(innerWidth*scale)),h=max(1,floor(innerHeight*scale));
+ if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
  gl.viewport(0,0,canvas.width,canvas.height);
  $('hud').classList.toggle('lefty',touch&&!!settings.lefty);
  $('hud').style.setProperty('--size',settings.size+'px');
 }
 window.onresize=resize;
 let meshView=null;
-let refreshWorld=false,last=0,hudTime=0,nextAnimation=0,lastZone=-1,previousPose='';
+let refreshWorld=false,last=0,hudTime=0,nextAnimation=0,nextForest=0,lastZone=-1,previousPose='';
 function frame(now){
  measure((now-last)/1000);
  const dt=min(.08,(now-last)/1000);last=now;
@@ -8433,7 +8470,7 @@ function frame(now){
  const storm=localWeather(state.calendar,state.zone);
  gl.uniform3fv(loc.sun,sun);
  gl.uniform1f(loc.light,clamp((sun[1]+.19)*2.75,0,1));
- gl.uniform1f(loc.storm,storm);
+ gl.uniform1i(loc.renderTier,renderTier);gl.uniform1f(loc.storm,storm);
  gl.uniform1f(loc.lamp,Number(state.lamp&&!activeSub()&&mode==='game'));
  const vessel=state.zone===0&&state.sub;
  const emitting=vessel&&subLights(vessel)&&hypot(vessel.x-cam.eye[0],vessel.y-cam.eye[1],vessel.z-cam.eye[2])<26;
@@ -8484,9 +8521,9 @@ function frame(now){
    gl.uniform3fv(loc.soleR,right.center);
    gl.uniform3fv(loc.axisR,right.axis);
   }
-  nextAnimation=now+33;lastZone=state.zone;previousPose=pose;
+  nextAnimation=now+(renderTier===0?50:renderTier===1?42:33);lastZone=state.zone;previousPose=pose;
  }
- streamFrontier();streamOuter();streamForest(cam);
+ streamFrontier();streamOuter();if(cut||now>=nextForest){streamForest(cam);nextForest=now+120;}
  updateDeposits();
  draw(scenery,planes);drawFrontier(planes);drawOuter(planes);if(state.zone===0){drawPalms(cam,planes);drawForest(cam,planes)}
  if(frontierScenery.count)draw(frontierScenery,planes);
@@ -8503,7 +8540,7 @@ function frame(now){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(marineDust);gl.depthMask(true);gl.disable(gl.BLEND);
  }
  drawBreath(planes);
- if(storm>.04&&cam.eye[1]>.05&&!sheltered()){
+ if(precipitationLevel(storm,state.zone)>0&&cam.eye[1]>.05&&!sheltered()){
   gl.enable(gl.BLEND);gl.depthMask(false);draw(rain);gl.depthMask(true);gl.disable(gl.BLEND);
  }
  requestAnimationFrame(frame);
@@ -11401,7 +11438,7 @@ function coopApply(data){
   else if(ack.kind==='collect'){
    const [x,z,type]=resources[ack.id];
    motion.meal=null;motion.pickup={type,origin:[x,supportAt(x,z)+.55,z]};motion.reach=.42;
-   chime(type?665:510,.22);toast((type?'Liga entregue à equipe':'Fibra entregue à equipe')+(ack.reward?' · +'+ack.reward+' fichas':''));
+   chime(type?665:510,.22);pickupNotice(type?'Liga':'Fibra',1,type?state.alloy:state.fiber);toast(ack.reward?'Equipe · +'+ack.reward+' fichas':'Material entregue à equipe');
   }else if(ack.kind==='rescue'){chime(686,.32);toast('Tripulante recuperado'+(ack.reward?' · +'+ack.reward+' fichas':''))}
   else if(ack.kind==='deliver'){chime(880,.5);toast('Expedição concluída em equipe')}
   else if(ack.kind==='buy'){chime(740,.3);toast('Equipamento instalado')}
@@ -11524,6 +11561,7 @@ function coopTarget(){
 function coopHud(){
  const g=coopTarget(),action=coopInteraction(),room=coop;
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
+ if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+['Eco','Equilibrado','Detalhado'][renderTier]+'</small>');
  $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes · '+room.credits+' fichas</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
  $('camera').hidden=$('orbit').hidden=$('siteControls').hidden=true;
  $('jump').hidden=$('dive').hidden=room.localDown;
