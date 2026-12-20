@@ -1025,7 +1025,8 @@ void main(){
   }
   if(M==40){
    float close=1.-smoothstep(5.,16.,dist);
-   float pores=noise(uv*33.)*.58+noise(uv*79.)*.42;
+   float pores=noise(uv*33.);
+   if(renderTier>0&&close>.1&&length(fwidth(P))<.024)pores=pores*.58+noise(uv*79.)*.42;
    float pits=smoothstep(.48,.77,pores);
    float tint=noise(uv*6.2);
    float scatter=.14+.28*abs(dot(n,sun));
@@ -2317,6 +2318,105 @@ function coralPlate(x,y,z,r,spin,col){
   rod(a1,b1,.023*r,.023*r,mul(col,1.15),0,4,false);
  }
 }
+// Original coastal organisms. Their static mesh is uploaded once; appearance
+// and illumination are world-space, and research records never depend on rendering.
+const tidalSpecies=[
+ {id:'calice',name:'Cálice de maré',note:'As pétalas filtram partículas da corrente. As linhas claras concentram colônias simbióticas.',color:[.67,.30,.18],glow:[.32,.91,.74]},
+ {id:'velario',name:'Velário púrpura',note:'Filamentos delicados sustentam lâminas de alimentação; os brotos emitem luz suave.',color:[.44,.25,.57],glow:[.75,.49,.98]},
+ {id:'alveolo',name:'Alvéolo de jade',note:'Um organismo mineralizado com cavidades protegidas da corrente e pigmentos fotossensíveis.',color:[.18,.49,.40],glow:[.37,.95,.63]}
+];
+const tidalGardens=[[-10,28,0],[11,28,2],[-16,25,1],[15,24,0],[-14,-25,2],[-10,-30,0],[-9,-34,1],[10,-29,2],[5,-35,1],[17,-26,0]];
+const tidalBatch=buffer(),tidalSamples=[];
+function tideCup(x,y,z,h,a,species){
+ const {color,glow}=species;
+ // Fluted body, shaped like a folded bell with a real inner surface.
+ const n=14,root=[x,y-.08,z];
+ const ring=(k,q,inside=false)=>{
+  const angle=a+k*TAU/n;
+  const curl=.18*sin(angle*4+a)*q*q;
+  const width=h*(.09+.46*q*q)*(1+curl)*(inside?.86:1);
+  return [x+cos(angle)*width+.13*h*q*q*cos(a),y+h*(q+.085*sin(angle*4+a)*q*q)-(inside?.065*h:0),z+sin(angle)*width+.13*h*q*q*sin(a)];
+ };
+ rod(root,[x,y+h*.19,z],h*.11,h*.12,mul(color,.65),40,8);
+ for(let k=0;k<n;k++){
+  for(let j=0;j<4;j++){
+   const q=.15+j*.85/4,r=q+.85/4;
+   const c=mix(mul(color,.56),color,r);
+   quad(ring(k,q),ring(k,r),ring(k+1,r),ring(k+1,q),c,40);
+  }
+  quad(ring(k,1),ring(k,1,true),ring(k+1,1,true),ring(k+1,1),mix(color,glow,.38),40);
+  quad(ring(k,1,true),ring(k,.43,true),ring(k+1,.43,true),ring(k+1,1,true),mul(color,.48),40);
+  tri([x,y+h*.39,z],ring(k,.43,true),ring(k+1,.43,true),mul(color,.32),40);
+  // Segmented symbionts: small luminous buds instead of neon strips.
+  if(k%2===0){
+   const p=ring(k,.91);
+   oval(p,[h*.026,h*.041,h*.026],glow,4,6);
+  }
+ }
+}
+function tidalWorld(){
+ tidalSamples.length=0;
+ if(state.zone!==0){tidalBatch.count=0;tidalBatch.patches=[];return}
+ const previous=seed;seed=53903;
+ for(const [i,[x,z,kind]] of tidalGardens.entries()){
+  const spec=tidalSpecies[kind];let sampleSet=false;
+  for(let j=0;j<9;j++){
+   const a=j*2.39996+i*.43,r=j===0?0:.8+1.85*random();
+   const px=x+cos(a)*r,pz=z+sin(a)*r,y=floorAt(px,pz);
+   if(y> -1.5||obstacles.some(b=>hypot(b.x-px,b.z-pz)<b.radius+.15&&b.high>y+.32))continue;
+   // Keep the large, catalogable specimen centred even if smaller
+   // polyps overlap natural outcrops.
+   const h=min(-y-.62,j===0?1.38:.48+.72*random());
+   if(!sampleSet){tidalSamples.push({i,kind,p:[px,y+h*.79,pz]});sampleSet=true;tideCup(px,y,pz,h,a,spec)}
+   else if(kind===0)tideCup(px,y,pz,h,a,spec);
+   else if(kind===1){
+    fanCoral(px,y,pz,h,a,spec.color);
+    for(let k=-2;k<=2;k++){
+     const q=k/2,tip=[px+cos(a)*q*h*.46,y+h*(.87-.08*abs(q)),pz+sin(a)*q*h*.46];
+     oval(tip,[.034,.05,.034],spec.glow,4,6);
+    }
+   }else tubeColony(px,y-.04,pz,h*.72,a,spec.color);
+   if(j>0&&j%2===0)seaGrass(px+.27,y-.04,pz-.24,a,.46);
+  }
+ }
+ spatialUpload(tidalBatch);seed=previous;
+}
+function drawTidalGardens(planes){
+ if(state.zone===0)draw(tidalBatch,planes,renderTier===0?28:renderTier===1?40:52);
+}
+function tidalResearchTarget(){
+ if(coop||state.zone!==0||state.stage<3||!swimming||state.y>-.35||state.sailing||motion.transfer||motion.task||motion.pickup||motion.scan>.1||!state.collector)return null;
+ const cam=camera(),records=state.tidalResearch||{};
+ let best=null,score=Infinity;
+ for(const {i,kind,p} of tidalSamples){
+  const spec=tidalSpecies[kind];
+  if(records[spec.id]!=null)continue;
+  const d=sub(p,cam.eye),range=hypot(...d);
+  if(range<.25||range>4.8)continue;
+  const aim=d.reduce((sum,v,k)=>sum+v*cam.forward[k],0)/range;
+  if(aim<.86||range-aim*2>=score||cameraLimit(cam.eye,d)<.94)continue;
+  best={i,spec,p};score=range-aim*2;
+ }
+ return best;
+}
+function researchTidal(){
+ const found=tidalResearchTarget();if(!found)return false;
+ state.tidalResearch??={};state.tidalResearch[found.spec.id]=state.calendar;
+ motion.scan=.85;chime(792,.28);save();toast('PAC · '+found.spec.name+' registrado');return true;
+}
+function tidalJournal(){
+ const records=state.tidalResearch||{};
+ panel('PAC • Atlas costeiro','<p>'+tidalSpecies.filter(t=>records[t.id]!=null).length+' / '+tidalSpecies.length+' organismos identificados. Equipe o coletor e observe um exemplar a curta distância.</p>');
+ for(const spec of tidalSpecies){
+  const known=records[spec.id]!=null;
+  $('panel').insertAdjacentHTML('beforeend','<p><strong>'+(known?spec.name:'Organismo não identificado')+'</strong><br><small>'+(known?spec.note:'Explore os jardins submersos junto às costas da ilha inicial.')+'</small></p>');
+ }
+ for(let i=0;i<tidalSpecies.length;i++)if(records[tidalSpecies[i].id]==null){
+  const sample=tidalSamples.find(g=>g.kind===i);if(!sample)continue;const [x,,z]=sample.p;
+  button('Marcar sinal biológico '+(i+1),()=>{state.pin={x,z};save();play()});
+ }
+ button('Voltar ao PAC',inventory,true);
+}
 function fanCoral(x,y,z,h,spin,col){
  const direction=[cos(spin),0,sin(spin)],lift=[0,1,0];
  const root=[x,y-.05,z],stem=add(root,[0,h*.32,0]);
@@ -3138,7 +3238,7 @@ function makeWorld(){
  }
  spatialUpload(ocean);
  if(zone===0){generateFrontier();generateOuter();makeOuterGrass();}
- marineWorld();
+ marineWorld();tidalWorld();
  rebuildShelters();trimGrass();
 }
 
@@ -3483,7 +3583,8 @@ function chart(){
   if(hypot(x,z)<worldRadius&&hypot(x-cx,z-cz)<radius){s.pin={x,z};save();play()}
  };
  button(chartLocal?'Mapa completo':'Ampliar setor local',()=>{chartLocal=!chartLocal;chart()});
- if(s.stage>=3){button('Carta batimétrica',marinePanel);button('Observatório natural',ecologyPanel)}
+ if(s.stage>=3){button('Carta batimétrica',marinePanel);
+  button('Atlas costeiro · pesquisa biológica',tidalJournal);button('Observatório natural',ecologyPanel)}
  if(s.stage>=3)button('Atlas de fronteira',outerAtlas);
  if(s.rover)button('Talude 6×6 · '+floor(s.rover.charge)+'%',roverPanel);
  if(s.sub)button('Submersível · '+floor(s.sub.charge)+'%',subPanel);
@@ -4029,7 +4130,7 @@ function interact(){
   if(collectMarine()){hud();return}
   if(nearSub())return enterExitSub();
   if(nearRaft())return changeCrew();
-  if(nearbyMaterial()<0){const survey=outerSurveyTarget();if(survey&&surveyOuter(survey)){hud();return}if(recordWildlife())return}
+  if(nearbyMaterial()<0){const survey=outerSurveyTarget();if(survey&&surveyOuter(survey)){hud();return}if(researchTidal()||recordWildlife())return}
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
  if(!goal.ready){if(beginClimb())return;toast('Siga o marcador dourado');return}
@@ -5380,6 +5481,7 @@ function inventory(){
  button('Mapa e frota · M',chart,true);
  if(state.zone===0&&state.stage>=3){
   button('Carta batimétrica',marinePanel);
+  button('Atlas costeiro · pesquisa biológica',tidalJournal);
   const region=outerIslands.find(o=>outerSurveyReady(o)&&!state.outerSurvey?.[o.id]);
   if(region)button('Ler estação de '+region.name,()=>{if(surveyOuter(region))play()});
  }
@@ -6676,6 +6778,7 @@ function hud(){
  $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):marine?(marine.type?'Recuperar liga':'Colher alga'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(!g.ready&&!direct&&!tap&&!garden&&!kitchen&&!marine&&nearSub()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Entrar na cabine'}
  if($('act').hidden&&!g.ready&&outerSurveyTarget()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Ler estação'}
+ if($('act').hidden&&!g.ready&&tidalResearchTarget()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Catalogar organismo'}
  if($('act').hidden&&!g.ready&&!motion.transfer&&!motion.task&&wildlifeTarget()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Observar fauna'}
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.pin&&(state.pin.zone??0)===state.zone&&state.pin;
@@ -7940,7 +8043,7 @@ function helmHands(){
 }
 function gatherPose(wrist,cam,reach){
  const m=motion,job=m.pickup;
- const equipped=state.zone===0&&state.collector&&(!swimming||job?.marine);
+ const equipped=state.zone===0&&state.collector;
  if(!job&&!equipped)return;
  let dx=0,dy=0;
  if(job){
@@ -7964,7 +8067,15 @@ function gatherProp(wrist,reach,equipped,origin,grasp){
  if(equipped){
   const p=(x,y,z)=>add(wrist,[x,y,z]);
   const trim=suitColors[(state.look||basicLook).trim];
-  rod(p(-.024,-.102,.099),p(-.024,.027,.099),.022,.025,rubber,8,10);
+  rod(p(-.024,-.102,.099),p(-.024,.027,.099),.025,.028,rubber,8,10);
+  for(let k=0;k<4;k++)rod(p(-.024,-.089+.019*k,.099),p(-.024,-.082+.019*k,.099),.027,.027,metal,8,8,false);
+  // Split composite housing and protected optical aperture, original tool.
+  oval(p(-.024,.033,.105),[.052,.041,.072],ceramic,0,10);
+  oval(p(-.024,.052,.083),[.041,.026,.042],metal,8,8);
+  rod(p(-.024,.061,.083),p(-.024,.078,.083),.018,.018,job?aqua:[.19,.42,.44],job?4:0,10);
+  for(const sign of [-1,1]){
+   rod(p(-.024+sign*.039,.034,.08),p(-.024+sign*.039,.034,.143),.008,.008,trim,8,8);
+  }
   rod(p(-.024,.026,.043),p(-.024,.026,.164),.037,.033,ceramic,0,12);
   rod(p(-.024,.026,.049),p(-.024,.026,.059),.039,.039,trim,8,12);
   rod(p(-.024,.026,.042),p(-.024,.026,.039),.021,.021,job?aqua:metal,job?4:0,10);
@@ -8316,7 +8427,7 @@ function firstPersonHands(){
   // screens and leave object, rail and workstation targets unchanged.
   const working=m.task?.side===side;
   const eating=side>0&&m.meal&&!swimming;
-  const gripping=side>0&&state.zone===0&&state.collector&&(!swimming||m.pickup?.marine);
+  const gripping=side>0&&state.zone===0&&state.collector;
   const mealWeight=eating?smoothPart(min(m.meal.elapsed,.95-m.meal.elapsed)/.14):0;
   const jobWeight=working?smoothPart(m.task.time/.14)*(1-smoothPart((m.task.time-m.task.contact-.46)/.13)):0;
   const occupied=max(gripping?1:0,mealWeight,jobWeight,m.hold?.side===side?m.grasp:0,smoothPart(reach*1.5));
@@ -8326,6 +8437,7 @@ function firstPersonHands(){
   const restWrist=[side*(.235-.15*reach),-.244+(side<0?.025:0)+.004*sin(t*2.3)+.036*sway+.056*m.run+.11*reach,.36+.065*sway+.24*reach];
   const swimReach=side>0&&m.pickup?.marine?smoothPart(reach*1.3):0;
   const wrist=stroke?mix(restWrist,stroke.wrist,m.dive*(1-swimReach*.94)):restWrist;
+  if(gripping&&stroke)wrist.splice(0,3,...mix(wrist,[.188-.064*narrow,-.236-.045*narrow,.42+.16*reach],m.dive));
   const brace=state.zone===3?(1-occupied)*coldStress()*(1-.6*m.pace):0;
   if(brace){
    wrist[0]-=side*.063*brace;
@@ -9322,7 +9434,7 @@ function frame(now){
  updateDeposits();
  draw(scenery,planes);drawFrontier(planes);drawOuter(planes);if(state.zone===0){drawPalms(cam,planes);drawForest(cam,planes)}
  if(frontierScenery.count)draw(frontierScenery,planes);
- drawMarine(cam,planes);
+ drawMarine(cam,planes);drawTidalGardens(planes);
  if(deposits.count)draw(deposits,planes);
  if(frontierDeposits.count)draw(frontierDeposits,planes);
  const grassDistance=renderTier===0?34:renderTier===1?62:Infinity;
@@ -9600,6 +9712,7 @@ function subPanel(){
    if(berth){$('panel').insertAdjacentHTML('beforeend','<p>Acoplado à Pelágia '+(habitats().indexOf(berth)+1)+' · recarga '+(berth.charge>27?'ativa':'em espera: reserva de vida')+'</p>');button('Desacoplar e elevar',()=>startDock(berth,false),true)}
    else if(approachDock){$('panel').insertAdjacentHTML('beforeend','<small>Berço Pelágia detectado. Pare a nave e mantenha-se acima da plataforma; o PAC valida o trajeto antes de mover.</small>');button('Autorizar acoplamento assistido',()=>startDock(approachDock,true),true).disabled=!dockRoute(b,approachDock,true)}
    button('Carta batimétrica',marinePanel);
+  button('Atlas costeiro · pesquisa biológica',tidalJournal);
    button('Mapa e frota',chart);
   }
   if(activeSub()||nearSub())button(subLights(b)?'Desligar faróis':'Ligar faróis',()=>{toggleSubLights(b);subPanel()});

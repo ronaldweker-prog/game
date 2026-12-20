@@ -59,6 +59,8 @@
 - PAC no relógio deve abrir terminal visual bonito e funcional, com objetos e quantidades reais, receitas/estruturas desbloqueadas por exploração e construção. Rádio integrado aos veículos e cenas vinculadas a descobertas da história.
 - O movimento aparente da água deve privilegiar ondas e reflexos por shader, evitando simulação de fluido pesada; manter interações físicas de navegação, mergulho e flutuação coerentes.
 
+- Ronald reforçou a referência central de exploração oceânica para mecânicas, controles, perspectiva, veículos, hábitats, equipamentos, narrativa ambiental e qualidade visual. Projeto original: conduzir a descoberta pela história de Lia, VISÃO e demais sistemas de RENASCER; não importar nem reproduzir personagens, designs, interface, níveis ou cenas da obra de referência. Prioridade de redesign: experiência no mar desde a primeira sessão, equipamento realmente visível, naves de escala humana com interiores percorríveis e funções concretas.
+
 ## Regras de preservação
 1. Quando confirmado, não substituir por proposta ou conteúdo genérico.
 2. Quando proposto, rotular como proposta.
