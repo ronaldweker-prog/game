@@ -101,9 +101,11 @@ uniform float time,aspect,zoom,storm;
 uniform int zone;
 out vec3 P,N,C;
 out vec2 clothUV;
-flat out int M,viewHand,clothType;
+flat out int M,viewHand,clothType,playerCloth;
 void main(){
  P=pos;N=norm;C=tint;M=int(mat);viewHand=0;
+ playerCloth=(M==49||M==24||M==51)?1:0;
+ if(M==49)M=8;else if(M==51)M=37;
  // An exact 18-bit payload in the fractional material index keeps the
  // 40-byte vertex layout unchanged. Decoding before interpolation avoids
  // texture swimming when the skin is posed or moved into camera space.
@@ -176,9 +178,10 @@ precision highp float;
 precision highp int;
 in vec3 P,N,C;
 in vec2 clothUV;
-flat in int M,viewHand,clothType;
+flat in int M,viewHand,clothType,playerCloth;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 waterRingA,waterRingB,waterRingC,waterRingStrength;
+uniform vec3 suitMoisture;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 climbPalmL,climbPalmR,climbPalmWeight;
 uniform vec3 wildFoot0,wildFoot1,wildAxis0,wildAxis1;
@@ -519,6 +522,16 @@ void main(){
   color=vec4(mix(vec3(.19,.61,.72),vec3(.95,1.,1.),glint+.38*rim)*(.4+.6*light),opacity*C.x);
   return;
  }
+ if(M==50){
+  // Broken tread transfer from a wet boot, projected into the ground.
+  vec2 q=N.xy;
+  float toe=1.-smoothstep(.74,1.,length(vec2(q.x/.90,(q.y-.33)/.67)));
+  float heel=1.-smoothstep(.76,1.,length(vec2(q.x/.72,(q.y+.48)/.48)));
+  float tread=smoothstep(.18,.37,abs(sin(q.y*19.+abs(q.x)*2.8)));
+  float coverage=max(toe,heel)*(.23+.77*tread);
+  color=vec4(vec3(.065,.085,.067)*(.42+.58*light),C.x*coverage*(.67+.33*noise(P.xz*68.)));
+  return;
+ }
  if(M==48){
   if(zone!=0||wet||C.x>-.025||dist>75.)discard;
   // Broken, elongated foam: the patch follows the same swell as the sea.
@@ -800,6 +813,29 @@ void main(){
     c*=.92+.11*weave+.12*fibers+.11*creases;
     c+=vec3(.064,.098,.12)*edge*(.82+.3*weave);
    }
+   if(playerCloth==1){
+    float moisture=suitMoisture.x;
+    if(viewHand==0)moisture=max(moisture,suitMoisture.y*(1.-smoothstep(.35,.86,P.y-suitMoisture.z)));
+    if(moisture>.005){
+     float grain=clothType!=0?noise(clothUV*vec2(24.,31.)):noise(P.xz*19.+P.y*23.);
+     float film=moisture*(.77+.23*grain);
+     float shine=pow(max(0.,dot(reflect(v,n),sun)),35.);
+     float absorption=clothType==1?.34:clothType==3?.13:.22;
+     c*=1.-absorption*film;
+     c+=film*(vec3(.045,.065,.076)*edge+vec3(.22,.25,.26)*shine*light);
+     if(clothType!=0&&dist<3.2){
+      vec2 bead=clothUV*vec2(49.,57.);
+      vec2 cell=floor(bead);
+      float hash=noise(cell*7.7);
+      vec2 offset=vec2(.28+.44*hash,.24+.52*noise(cell*9.1+3.));
+      vec2 d=(fract(bead)-offset)*vec2(1.,.75);
+      float detail=1.-smoothstep(.12,.48,length(fwidth(bead)));
+      float droplet=(1.-smoothstep(.11,.20,length(d)))*smoothstep(.45,.78,hash)*smoothstep(.28,.85,moisture)*detail;
+      float glimmer=1.-smoothstep(.025,.11,length(d-vec2(-.055,.065)));
+      c=mix(c,c*.74+vec3(.26,.34,.37)*glimmer*(.35+.65*light),droplet*.84);
+     }
+    }
+   }
   }
   if(M==15){
    float tip=smoothstep(.78,.89,C.g);
@@ -983,6 +1019,11 @@ void main(){
   float fill=.48+.24*max(0.,normal.y)+.12*max(0.,dot(normal,-forward));
   float grain=.94+.12*noise((P.xz+P.y*vec2(.43,.71))*49.);
   c=C*fill*grain+vec3(.035,.052,.055)+vec3(.04,.065,.07)*pow(1.-abs(dot(normal,v)),3.);
+  if(playerCloth==1){
+   float wetness=suitMoisture.x;
+   c*=1.-wetness*.26;
+   c+=wetness*vec3(.12,.15,.16)*pow(max(0.,dot(normal,normalize(vec3(0.,1.,0.)-v))),24.);
+  }
   if(habInteriorPower>=0.){
    float ceiling=.25+.75*max(0.,normal.y);
    float bounce=.4+.6*max(0.,-normal.y);
@@ -1018,7 +1059,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','suitMoisture','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>random()*256));
@@ -3212,7 +3253,7 @@ function respawn(){
  centerView();resetMotion();
  [state.x,state.z]=spawns[state.zone];
  state.y=supportAt(state.x,state.z)+1.68;
- state.yaw=0;state.pitch=-.14;state.oxygen=state.hp=100;state.cold=0;
+ state.yaw=0;state.pitch=-.14;state.oxygen=state.hp=100;state.cold=0;delete state.suitWet;delete state.bootWet;
  velocity=0;swimming=false;
 }
 function nextStage(){
@@ -5044,7 +5085,7 @@ function drawPulse(planes){
 // Locomotion in world space. Reconstruct the pose from displacement, never the frame count.
 const motion={};
 function resetMotion(){
- Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
+ Object.assign(motion,{step:null,task:null,climb:null,stepOffset:0,stairs:0,grade:0,descent:0,quiet:0,grasp:0,hold:null,headPitch:0,bubbles:[],waterRings:[],spray:[],vesselPatches:[],vesselTracks:new WeakMap(),bootPrints:[],wakeDistance:0,waterCooldown:0,breath:.26,remaining:0,releaseIn:0,flowX:0,flowZ:0,verticalGoal:0,effort:0,lagX:0,lagY:0,drag:0,drift:0,sideSpeed:0,forwardSpeed:0,meal:null,pickup:null,transfer:null,throttle:0,rudder:0,feet:[{},{}],boom:1,closeView:false,crouch:0,vx:0,vz:0,phase:0,run:0,pace:0,front:0,dive:0,land:0,impact:null,air:0,stroke:0,reach:0,scan:0,jumpHeld:false,vertical:0});
 }
 resetMotion();
 function approach(value,goal,rate,dt){
@@ -5214,7 +5255,10 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   }
   const phase=(m.phase/TAU+.25+.5*i)%1;
   const support=.445-.23*m.run*(1-careful);
-  if(phase<advance&&speed>.16)footSound(foot.boot?.x??foot.x,foot.boot?.z??foot.z,.54+.42*m.run+.16*m.stairs,side,m);
+  if(phase<advance&&speed>.16){
+   footSound(foot.boot?.x??foot.x,foot.boot?.z??foot.z,.54+.42*m.run+.16*m.stairs,side,m);
+   if(m===motion)wetPrint(foot,side);
+  }
   const error=hypot(foot.x-restX,foot.z-restZ);
   if(speed<.075){
    const settle=1-exp(-13*dt);
@@ -5277,6 +5321,52 @@ function exhale(dt,storm){
  }
 }
 // Short-lived local effects only: no changes to saved coordinates or economy.
+function moistureValue(v){return Number.isFinite(v)?clamp(v,0,1):0}
+function wetClothesStep(dt,weather){
+ const s=state;
+ if(s.suitWet===undefined&&s.bootWet===undefined&&(s.zone!==0||(weather<=.22&&s.y>=1.68)))return;
+ // Water affects the suit, not the cabin air. Snow is not liquid rain.
+ const enclosed=!!(activeSub()||activeRover()||activeAir()||activeHabitat());
+ const roof=enclosed||sheltered();
+ const rain=s.zone===0&&!roof?smoothPart((weather-.22)/.60):0;
+ const immersion=s.zone===0&&!enclosed&&!s.sailing&&s.y<1.68?
+  smoothPart((1.68-s.y)/1.12):0;
+ const water=immersion>0&&supportAt(s.x,s.z)<.045;
+ const upper=max(rain*.9,water?immersion:0);
+ const boots=max(rain*.67,water?smoothPart((1.68-s.y)/.19):0);
+ const drying=roof?.045:.017;
+ const change=(old,target,rate)=>{
+  const value=moistureValue(old);
+  return approach(value,target,target>value?rate:drying,dt);
+ };
+ const a=change(s.suitWet,upper,water?3.4:.22),b=change(s.bootWet,boots,water?5:.3);
+ // Optional numeric fields, safe for old saves; no footprint geometry is saved.
+ if(a>.001)s.suitWet=a;else delete s.suitWet;
+ if(b>.001)s.bootWet=b;else delete s.bootWet;
+}
+function wetPrint(foot,side){
+ const strength=moistureValue(state.bootWet);
+ if(state.zone!==0||strength<.16||swimming||state.sailing||activeHabitat())return;
+ const yaw=state.yaw+bootTurn(foot,side),fx=sin(yaw),fz=-cos(yaw);
+ const x=(foot.boot?.x??foot.x)+fx*.045,z=(foot.boot?.z??foot.z)+fz*.045;
+ const ground=floorAt(x,z);
+ if(ground<.035||ground>4.5||abs(supportAt(x,z)-ground)>.025)return;
+ const p={x,z,y:ground,fx,fz,age:0,strength};
+ motion.bootPrints.push(p);
+ if(motion.bootPrints.length>24)motion.bootPrints.shift();
+}
+function drawBootPrints(planes){
+ if(state.zone!==0)return;
+ for(const p of motion.bootPrints){
+  if(!inView(planes,p.x,p.y,p.z,.22)||hypot(p.x-state.x,p.z-state.z)>20)continue;
+  const fade=p.strength*.49*(1-smoothPart(p.age/15));
+  // Split down the center to follow the terrain rather than one flat quad.
+  for(const [u,v] of [[-1,-1],[1,-1],[1,0],[-1,-1],[1,0],[-1,0],[-1,0],[1,0],[1,1],[-1,0],[1,1],[-1,1]]){
+   const x=p.x-p.fz*u*.083+p.fx*v*.163,z=p.z+p.fx*u*.083+p.fz*v*.163;
+   point([x,floorAt(x,z)+.013,z],[u,v,0],[fade,0,0],50);
+  }
+ }
+}
 function waterContact(x,z,strength,splash=true){
  const m=motion;
  m.waterRings.push({x,z,age:0,strength:clamp(strength,0,1)});
@@ -5295,7 +5385,11 @@ function waterContact(x,z,strength,splash=true){
 }
 function tickWaterEffects(dt){
  const m=motion;
- if(state.zone!==0){m.waterRings.length=m.spray.length=m.vesselPatches.length=0;m.vesselTracks=new WeakMap();m.wakeDistance=0;return}
+ if(state.zone!==0){m.waterRings.length=m.spray.length=m.vesselPatches.length=m.bootPrints.length=0;m.vesselTracks=new WeakMap();m.wakeDistance=0;return}
+ for(let i=m.bootPrints.length-1;i>=0;i--){
+  const p=m.bootPrints[i];p.age+=dt;
+  if(p.age>=15)m.bootPrints.splice(i,1);
+ }
  for(let i=m.vesselPatches.length-1;i>=0;i--){
   const p=m.vesselPatches[i];p.age+=dt;
   if(p.age>=3.6)m.vesselPatches.splice(i,1);
@@ -5393,7 +5487,7 @@ function waterUniforms(){
 }
 function drawBreath(planes){
  if(mode!=='game')return;
- drawVesselWake(planes);
+ drawVesselWake(planes);drawBootPrints(planes);
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
  for(const b of motion.bubbles){
   if(b.age<=0||!inView(planes,b.x,b.y,b.z,.035))continue;
@@ -5653,7 +5747,7 @@ function update(dt){
  state.calendar+=dt;
  if(floor(state.calendar)!==previousSecond)tendAll();
  const weather=localWeather(state.calendar,state.zone);
- tickWildlife(dt);
+ wetClothesStep(dt,weather);tickWildlife(dt);
  motion.scan=max(0,(motion.scan||0)-dt);
  if(before<=.74&&weather>.74)toast('PAC • '+weatherLabel(weather,state.zone)+' à vista');
  if(state.free){
@@ -6282,7 +6376,7 @@ function portrait(rebuild=true,blinkOnly=false){
  const right=unit(cross(forward,[0,1,0]));
  const values={eye,right,forward,up:cross(right,forward),sun:unit([-.45,.6,.82]),foot:[0,-500,0]};
  for(const [name,v] of Object.entries(values))gl.uniform3fv(loc[name],v);
- gl.uniform1i(loc.zone,0);
+ gl.uniform1i(loc.zone,0);gl.uniform3fv(loc.suitMoisture,[0,0,0]);
  for(const [name,v] of Object.entries({zoom:1.68,light:1,aspect:1,time:t,storm:0,lamp:0,cabinFade:0,cabinLamp:0,hangarFade:0,hangarLamp:0,roverLamp:0}))gl.uniform1f(loc[name],v);
  // Eyelids occupy the last fixed-size vertex range. Rotation needs only
  // new camera uniforms. A blink updates that range, never the whole suit.
@@ -8075,6 +8169,10 @@ function marineLife(cam,planes){
   }
  }
 }
+// Tag only the local explorer's cloth, leaving NPCs' and scenery materials intact.
+function markPlayerCloth(start){
+ for(let i=start+9;i<cursor;i+=10)if(floor(vertices[i])===8)vertices[i]+=41;
+}
 function actors(cam=camera(),planes=viewingVolume(cam)){
  shoeShadows[0].center[1]=-500;
  wildShadows.length=0;
@@ -8124,6 +8222,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
   drawCoopAvatars(planes);
   const g=target();
   if(!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
+  const playerStart=cursor;
   if(roverMotion.transfer)roverTransferHands(cam);
  else if(activeRover()){}
  else if(airMotion.transfer)airTransferHands(cam);
@@ -8131,6 +8230,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  else if(habTransfer)habitatTransferHands(cam);
   else if(subMotion.transfer)subTransferHands(cam);
   else if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
+  markPlayerCloth(playerStart);
  }
  upload(moving);
  if(s.zone===0)for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,7))drawHabGlass(h);
@@ -8317,6 +8417,7 @@ function frame(now){
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const cam=camera(dt);
  lightShelter(cam.eye);lightHangar(cam.eye);waterUniforms();
+ gl.uniform3fv(loc.suitMoisture,mode==='game'?[moistureValue(state.suitWet),moistureValue(state.bootWet),state.y-1.68]:[0,0,0]);
  for(const [name,value] of Object.entries(cam))gl.uniform3fv(loc[name],value);
  gl.uniform3fv(loc.liaFoot,lia?[lia.x,lia.y,lia.z]:[0,-500,0]);
  gl.uniform3fv(loc.foot,mode==='game'&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&!roverMotion.transfer?[state.x,motion.climb?supportAt(state.x,state.z):state.y-1.68,state.z]:[0,-500,0]);
@@ -8922,7 +9023,7 @@ function drawSub(b,cabin){
   const S=a(...shoulder),E=a(...pose.elbow),W=a(...pose.wrist),first=cursor;
   limb(S,E,.073,.056);fieldSleeve(E,W,side);
   glove(W,unit(sub(a(...handle),W)),side,.91,[cos(b.heading),0,sin(b.heading)],true);
-  for(let k=first+9;k<cursor;k+=10)if(vertices[k]!==4)vertices[k]=37;
+  for(let k=first+9;k<cursor;k+=10)if(vertices[k]!==4)vertices[k]=floor(vertices[k])===8?vertices[k]+43:37;
   if(side<0)wristPAC(sub(E,W),W);
  }
 }
@@ -10383,7 +10484,7 @@ function drawAirframe(a,cam,cabin){
   const shoulder=[side*.235,.04,.14],wrist=add(handle,[0,-.005,-.125]),pose=solveArm(side,shoulder,wrist),S=at(...shoulder),E=at(...pose.elbow),W=at(...pose.wrist),first=cursor;
   limb(S,E,.073,.056);fieldSleeve(E,W,side);
   glove(W,unit(sub(at(...handle),W)),side,.91,unit(sub(at(1,0,0),at(0,0,0))),true);
-  for(let j=first+9;j<cursor;j+=10)if(vertices[j]!==4)vertices[j]=37;
+  for(let j=first+9;j<cursor;j+=10)if(vertices[j]!==4)vertices[j]=floor(vertices[j])===8?vertices[j]+43:37;
   if(side<0)wristPAC(sub(E,W),W);
  }
 }
@@ -11091,6 +11192,7 @@ function drawRoverDriver(p,cabin){
   else drawArm(side,S,E,W,trim,1,.91,false,0);
   if(side<0)wristPAC(E,W);
  }
+ markPlayerCloth(first);
  const origin=roverPoint(p,0,0,0),x=sub(roverPoint(p,1,0,0),origin),y=sub(roverPoint(p,0,1,0),origin),z=sub(roverPoint(p,0,0,1),origin);
  for(let i=first;i<cursor;i+=10)for(let k=0;k<=3;k+=3){
   const a=vertices[i+k],b=vertices[i+k+1],c=vertices[i+k+2];
