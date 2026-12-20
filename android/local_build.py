@@ -2,14 +2,13 @@
 DEX and binary XML emitted explicitly; no third-party application code.
 APK signed with v2 RSA-SHA256. Physical device validation remains necessary.
 """
-import struct as S, zlib, hashlib as H, io, zipfile, datetime, pathlib, os
+import struct as S, zlib, hashlib as H, io, zipfile, pathlib, os
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization as ser
-from cryptography.hazmat.primitives.asymmetric import rsa,padding
-from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives.asymmetric import padding
 P=pathlib.Path(__file__).resolve().parent.parent
 OUT=pathlib.Path(os.environ.get("OUTPUT_DIR",P/"android/out")).resolve();OUT.mkdir(parents=True,exist_ok=True)
-KEYDIR=pathlib.Path(os.environ.get("RENASCER_SIGNING_DIR",pathlib.Path.home()/".local/share/renascer-signing")).resolve();KEYDIR.mkdir(parents=True,exist_ok=True,mode=0o700)
+KEYDIR=pathlib.Path(os.environ.get("RENASCER_SIGNING_DIR",pathlib.Path.home()/".local/share/renascer-signing")).resolve()
 u=lambda *v:S.pack('<'+'I'*len(v),*v)
 h=lambda *v:S.pack('<'+'H'*len(v),*v)
 def leb(n):
@@ -106,7 +105,7 @@ dex=bytearray(header+body);dex[12:32]=H.sha1(dex[32:]).digest();dex[8:12]=u(zlib
 # Binary Android XML, resource identifiers for framework attributes.
 ids={'label':0x1010001,'name':0x1010003,'exported':0x1010010,'screenOrientation':0x101001e,'configChanges':0x101001f,'versionCode':0x101021b,'versionName':0x101021c,'minSdkVersion':0x101020c,'targetSdkVersion':0x1010270,'hardwareAccelerated':0x10102d3,'usesCleartextTraffic':0x10104ec}
 N=0xffffffff; uri='http://schemas.android.com/apk/res/android'; pkg='br.renascer.novomundo.avaliacao'
-tags=[('manifest',[(None,'package',pkg),(uri,'versionCode',20261224),(uri,'versionName','0.49-avaliacao')]),('uses-permission',[(uri,'name','android.permission.INTERNET')]),('/uses-permission',[]),('uses-sdk',[(uri,'minSdkVersion',26),(uri,'targetSdkVersion',34)]),('/uses-sdk',[]),('application',[(uri,'label','RENASCER: NOVO MUNDO'),(uri,'hardwareAccelerated',True),(uri,'usesCleartextTraffic',True)]),('activity',[(uri,'name',pkg+'.MainActivity'),(uri,'exported',True),(uri,'screenOrientation',6),(uri,'configChanges',0x484)]),('intent-filter',[]),('action',[(uri,'name','android.intent.action.MAIN')]),('/action',[]),('category',[(uri,'name','android.intent.category.LAUNCHER')]),('/category',[]),('/intent-filter',[]),('/activity',[]),('/application',[]),('/manifest',[])]
+tags=[('manifest',[(None,'package',pkg),(uri,'versionCode',20261225),(uri,'versionName','0.50-avaliacao')]),('uses-permission',[(uri,'name','android.permission.INTERNET')]),('/uses-permission',[]),('uses-sdk',[(uri,'minSdkVersion',26),(uri,'targetSdkVersion',34)]),('/uses-sdk',[]),('application',[(uri,'label','RENASCER: NOVO MUNDO'),(uri,'hardwareAccelerated',True),(uri,'usesCleartextTraffic',True)]),('activity',[(uri,'name',pkg+'.MainActivity'),(uri,'exported',True),(uri,'screenOrientation',6),(uri,'configChanges',0x484)]),('intent-filter',[]),('action',[(uri,'name','android.intent.action.MAIN')]),('/action',[]),('category',[(uri,'name','android.intent.category.LAUNCHER')]),('/category',[]),('/intent-filter',[]),('/activity',[]),('/application',[]),('/manifest',[])]
 resource_names=sorted(ids,key=ids.get);pool=resource_names+sorted(({uri,'android'}|{x.lstrip('/') for x,_ in tags}|{v for _,attrs in tags for ns,k,v in attrs if isinstance(v,str)}|{k for _,attrs in tags for ns,k,v in attrs})-set(resource_names))
 ix={x:i for i,x in enumerate(pool)}; raw=bytearray(); offsets=[]
 for s in pool:
@@ -142,18 +141,24 @@ def digest(sections):
  return H.sha256(b'\x5a'+u(len(d))+b''.join(d)).digest()
 d=digest([unsigned[:central],unsigned[central:e],unsigned[e:]])
 keypath=KEYDIR/'private-key.pem';certpath=KEYDIR/'private-cert.der'
-if keypath.exists():key=ser.load_pem_private_key(keypath.read_bytes(),None);cert=x509.load_der_x509_certificate(certpath.read_bytes())
-else:
- key=rsa.generate_private_key(public_exponent=65537,key_size=2048);name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'RENASCER Android avaliacao')]);now=datetime.datetime.now(datetime.timezone.utc)
- cert=x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-datetime.timedelta(days=1)).not_valid_after(now+datetime.timedelta(days=3650)).sign(key,hashes.SHA256())
- keypath.write_bytes(key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption()));keypath.chmod(0o600);certpath.write_bytes(cert.public_bytes(ser.Encoding.DER))
+# Never regenerate an evaluation key on a fresh executor: doing so makes
+# Android reject the update and may prompt players to erase their saves.
+expected_cert='64c6e5f8cc3cb0c069d54f775155ca98869128d91b96df271a43774b730bf8c4'
+if not keypath.is_file() or not certpath.is_file():
+ raise SystemExit('Chave original ausente: configure RENASCER_SIGNING_DIR. Nenhuma chave nova foi criada.')
+cert=x509.load_der_x509_certificate(certpath.read_bytes())
+if H.sha256(cert.public_bytes(ser.Encoding.DER)).hexdigest()!=expected_cert:
+ raise SystemExit('Certificado incompatível com as avaliações 0.45–0.48: APK não gerado.')
+key=ser.load_pem_private_key(keypath.read_bytes(),None)
+if key.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo)!=cert.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo):
+ raise SystemExit('Chave e certificado não correspondem.')
 certbytes=cert.public_bytes(ser.Encoding.DER);pub=key.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo);alg=0x103
 signed=lp(lp(u(alg)+lp(d)))+lp(lp(certbytes))+lp(b'')
 sig=key.sign(signed,padding.PKCS1v15(),hashes.SHA256());v2=lp(lp(lp(signed)+lp(lp(u(alg)+lp(sig)))+lp(pub)))
 pair=S.pack('<Q',len(v2)+4)+u(0x7109871a)+v2
 size=len(pair)+24;block=S.pack('<Q',size)+pair+S.pack('<Q',size)+b'APK Sig Block 42'
 end=bytearray(unsigned[e:]);end[16:20]=u(central+len(block));apk=unsigned[:central]+block+unsigned[central:e]+end
-out=OUT/'RENASCER-Android-0.49.apk';out.write_bytes(apk)
+out=OUT/'RENASCER-Android-0.50.apk';out.write_bytes(apk)
 # Independent signature checks of final archive and manifest/dex structure.
 ed=apk.rfind(b'PK\x05\x06');cd2=S.unpack_from('<I',apk,ed+16)[0];bs=S.unpack_from('<Q',apk,cd2-24)[0];st=cd2-bs-8;assert st==central and apk[cd2-16:cd2]==b'APK Sig Block 42'
 fixed=bytearray(apk[ed:]);fixed[16:20]=u(st);assert digest([apk[:st],apk[cd2:ed],fixed])==d

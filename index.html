@@ -314,12 +314,21 @@ vec3 groundColor(vec3 base,inout vec3 n,float dist,bool boulder){
    base*=1.-.22*smoothstep(.8,2.2,P.y)*(1.-cloud);
   }
   float sand=(1.-stone)*max(1.-smoothstep(.67,1.56,P.y),frontier*smoothstep(.10,.29,base.r-base.g));
-  float ripple=sin(dot(P.xz,vec2(9.,39.))+broad*12.+chips*2.);
-  variation=mix(variation,.11*broad+.12*chips+.15*grit+.27*detail+nearby*ripple*.058,sand);
+  // Dunes and damp sand: alternating shallow troughs and broader crests,
+  // warped by the same two noise samples. Fade unresolved fine ripples.
+  float ripplePhase=dot(P.xz,vec2(7.4,28.))+broad*12.+chips*2.4;
+  float ripple=sin(ripplePhase);
+  float rippleMask=nearby*(1.-smoothstep(.025,.062,footprint));
+  float sandCrest=smoothstep(.22,.91,ripple);
+  variation=mix(variation,.14*broad+.16*chips+.20*grit+.27*detail+rippleMask*(.077*sandCrest-.054),sand);
+  base=mix(base,base*vec3(1.04,1.015,.96),sand*sandCrest*rippleMask*.7);
   if(!boulder){
    float soil=smoothstep(1.4,2.12,P.y)*(1.-stone);
    float moss=smoothstep(-.24,.29,broad+.68*chips+.44*grit);
-   vec3 turf=mix(vec3(.303,.313,.145),vec3(.214,.413,.127),moss);
+   vec3 turf=mix(vec3(.32,.29,.145),vec3(.195,.38,.135),moss);
+   // Small exposed earth gaps inside short vegetation make the terrain
+   // read as soil and grass, not a single green painted surface.
+   turf=mix(turf,vec3(.36,.29,.17),smoothstep(.17,.36,chips-.44*broad)*(.38+.25*nearby));
    base=mix(base,turf,.82*soil*(1.-frontier));
    variation=mix(variation,.18*broad+.12*chips+.31*grit+.32*detail,soil);
    float path=1.-smoothstep(.43,1.64,abs(P.x+.41*sin(P.z*.68))+.35*broad+.28*chips);
@@ -656,22 +665,7 @@ void main(){
   }
   vec3 n=normalize(vec3(-slope.x,1.,-slope.y));
   float nv=clamp(abs(dot(n,v)),0.,1.);
-  float fres=.02+.98*pow(1.-nv,5.);
-  vec3 r=reflect(v,n);
-  float glaze=max(.0,dot(r,sun));
   float unresolved=1.-resolvedWave(3.36,length(fwidth(P.xz)));
-  float rough=.045+.14*storm+.075*unresolved+.035*smoothstep(15.,125.,dist);
-  float lobed=pow(glaze,2./max(.007,rough*rough));
-  float spread=pow(glaze,26.);
-  // Absorption changes continuously from transparent shallows to open sea.
-  vec3 water=mix(vec3(.028,.46,.42),vec3(.008,.135,.204),1.-exp(-depth*.31));
-  water=mix(water,vec3(.024,.19,.23),storm*.48);
-  vec3 reflected=skyReflection(r);
-  // Unresolved microfacets mix a compact cone around the horizon
-  // instead of raising contrast on every sub-pixel wave at distance.
-  reflected=mix(reflected,mix(horizon(),airSky(vec3(r.x,.16,r.z)),.30),unresolved*.38);
-  c=mix(water,reflected,clamp(fres*.94+.07,.0,1.));
-  c+=light*(1.-.76*storm)*vec3(1.,.88,.67)*(1.52*lobed+.12*spread);
   // Shoaling wavefronts run parallel to the actual depth contours.
   // Broken foam lace and little wind streaks are advected, not static spots.
   vec2 uv=P.xz*.83+vec2(-time*.095,time*.065);
@@ -683,8 +677,6 @@ void main(){
   float whitecaps=storm*.39*smoothstep(.60,.93,length(slope)*1.44+broken*.64)*smoothstep(2.,6.,depth)*(1.-.75*unresolved);
   whitecaps*=smoothstep(.33,.72,noise(uv*.48+vec2(time*.036,0.)));
   float foam=clamp(max(lace*.72,rim*.88)+whitecaps+wakeFoam,0.,1.);
-  c=mix(c,vec3(.80,.91,.88)*(.35+.65*light),foam);
-  alpha=clamp(.10+.76*(1.-exp(-depth*.48))+fres*.83+foam*.5,.10,.98);
   if(wet){
    // An underwater observer sees a soft bright Snell window; beyond it
    // the surface reflects the water, not a solid cyan ceiling.
@@ -692,6 +684,26 @@ void main(){
    c=mix(vec3(.023,.23,.28),skyReflection(vec3(-v.x,max(.08,abs(v.y)), -v.z))*.64+vec3(.01,.10,.09),window);
    c+=vec3(.04,.14,.13)*foam;
    alpha=mix(.67,.33,window);
+  }else{
+   // Underwater pixels never evaluate the above-water specular lobe or
+   // its unused reflection. Surface pixels retain the original lighting.
+   float fres=.02+.98*pow(1.-nv,5.);
+   vec3 r=reflect(v,n);
+   float glaze=max(.0,dot(r,sun));
+   float rough=.045+.14*storm+.075*unresolved+.035*smoothstep(15.,125.,dist);
+   float lobed=pow(glaze,2./max(.007,rough*rough));
+   float spread=pow(glaze,26.);
+   // Absorption changes continuously from transparent shallows to open sea.
+   vec3 water=mix(vec3(.028,.46,.42),vec3(.008,.135,.204),1.-exp(-depth*.31));
+   water=mix(water,vec3(.024,.19,.23),storm*.48);
+   vec3 reflected=skyReflection(r);
+   // Unresolved microfacets mix a compact cone around the horizon
+   // instead of raising contrast on every sub-pixel wave at distance.
+   reflected=mix(reflected,mix(horizon(),airSky(vec3(r.x,.16,r.z)),.30),unresolved*.38);
+   c=mix(water,reflected,clamp(fres*.94+.07,.0,1.));
+   c+=light*(1.-.76*storm)*vec3(1.,.88,.67)*(1.52*lobed+.12*spread);
+   c=mix(c,vec3(.80,.91,.88)*(.35+.65*light),foam);
+   alpha=clamp(.10+.76*(1.-exp(-depth*.48))+fres*.83+foam*.5,.10,.98);
   }
  }else{
   vec3 n=(M==13||M==32)?vec3(0.,1.,0.):normalize(N);
@@ -1262,7 +1274,72 @@ function bindBatch(batch){
  if(vao){batch.vao=vao;gl.bindVertexArray(vao)}
  for(let j=0;j<4;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===3?1:3,gl.FLOAT,false,40,j*12)}
 }
-function disposeBatch(batch){if(batch.vao)gl.deleteVertexArray(batch.vao);gl.deleteBuffer(batch.id)}
+// Static grid surfaces reuse identical vertices. Keep the element buffer
+// attached to its own VAO (WebGL2 stores ELEMENT_ARRAY_BUFFER in the VAO).
+const indexedBatches=new Set();
+function dropIndices(batch){
+ if(batch.element){if(batch.vao){gl.bindVertexArray(batch.vao);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,null)}gl.deleteBuffer(batch.element);batch.element=null}
+ batch.indexType=0;batch.indexStride=0;batch.unique=0;batch.geometryBytes=0;
+ indexedBatches.delete(batch);
+}
+function disposeBatch(batch){dropIndices(batch);if(batch.vao)gl.deleteVertexArray(batch.vao);gl.deleteBuffer(batch.id)}
+function emptyBatch(batch){
+ dropIndices(batch);batch.count=0;batch.patches=null;
+ gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
+}
+// Exact matching is restricted to terrain and sea grid vertices. Rock,
+// foliage, flat normals, skin and cloth attributes keep their original
+// vertex boundaries and triangle order. A coordinate collision is never
+// merged unless all ten Float32 attributes match.
+function compactGrid(data){
+ let compact=new Float32Array(min(data.length,max(100,Math.ceil(data.length/40)*10)));
+ const raw=new Uint32Array(data.length/10),lookup=new Map(),bits=new Uint32Array(data.buffer,data.byteOffset,data.length);
+ let packedBits=new Uint32Array(compact.buffer);
+ let unique=0;
+ for(let i=0,j=0;i<data.length;i+=10,j++){
+  const mat=data[i+9],grid=mat===1||mat===2;
+  const x=data[i]*2,z=data[i+2]*2;
+  // The regular half-meter lattice fits in an exact integer key. Use
+  // the general key for other coordinates; equality is still verified.
+  const key=!grid?null:Number.isInteger(x)&&Number.isInteger(z)&&abs(x)<=4096&&abs(z)<=4096?
+   ((x+4096)*8193+z+4096)*2+mat-1:data[i]+':'+data[i+2]+':'+mat;
+  let index=grid?lookup.get(key):undefined;
+  if(index!==undefined){
+   const start=index*10;let same=true;
+   for(let k=0;k<10;k++)if(packedBits[start+k]!==bits[i+k]){same=false;break}
+   if(!same)index=undefined;
+  }
+  if(index===undefined){
+   index=unique++;let start=index*10;
+   if(start+10>compact.length){const bigger=new Float32Array(min(data.length,max(start+10,compact.length*2)));bigger.set(compact);compact=bigger;packedBits=new Uint32Array(compact.buffer)}
+   for(let k=0;k<10;k++)compact[start+k]=data[i+k];
+   if(grid)lookup.set(key,index);
+  }
+  raw[j]=index;
+ }
+ const indices=unique<=65536?new Uint16Array(raw):raw;
+ return {data:compact.subarray(0,unique*10),indices,unique};
+}
+function indexGridBatch(batch,data){
+ if(!data.length||typeof gl.ELEMENT_ARRAY_BUFFER!=='number'||typeof gl.drawElements!=='function')return false;
+ const packed=compactGrid(data),bytes=packed.data.byteLength+packed.indices.byteLength;
+ // Avoid allocating a more expensive representation for non-grid data.
+ if(bytes>=data.byteLength*.97)return false;
+ if(!batch.element)batch.element=gl.createBuffer();
+ if(!batch.element)return false;
+ bindBatch(batch);
+ gl.bufferData(gl.ARRAY_BUFFER,packed.data,gl.STATIC_DRAW);
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,batch.element);
+ gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,packed.indices,gl.STATIC_DRAW);
+ batch.count=packed.indices.length;batch.unique=packed.unique;
+ batch.indexStride=packed.indices.BYTES_PER_ELEMENT;batch.indexType=batch.indexStride===2?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT;
+ batch.geometryBytes=bytes;indexedBatches.add(batch);return true;
+}
+function geometrySavings(){
+ let original=0,resident=0,unique=0;
+ for(const b of indexedBatches){original+=b.count*40;resident+=b.geometryBytes;unique+=b.unique}
+ return {original,resident,unique,batches:indexedBatches.size};
+}
 const habGlass=buffer(),marineDust=buffer(),liaBatch=buffer(),breathBatch=buffer(),shelters=buffer(),portraitBatch=buffer(),scenery=buffer(),moving=buffer(),ocean=buffer(),rain=buffer();
 function makeMarineDust(){
  const before=seed;seed=93217;
@@ -1285,10 +1362,16 @@ function precipitation(){
  upload(rain);
  seed=oldSeed;
 }
-function upload(batch){
+function upload(batch,grid=false){
+ const data=vertices.subarray(0,cursor);
+ if(grid&&indexGridBatch(batch,data)){cursor=0;return}
+ uploadRawBatch(batch,data);
+}
+function uploadRawBatch(batch,data){
+ dropIndices(batch);
  gl.bindBuffer(gl.ARRAY_BUFFER,batch.id);
- gl.bufferData(gl.ARRAY_BUFFER,vertices.subarray(0,cursor),batch===moving||batch===breathBatch||batch===portraitBatch?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);
- batch.count=cursor/10;cursor=0;
+ gl.bufferData(gl.ARRAY_BUFFER,data,batch===moving||batch===breathBatch||batch===portraitBatch?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);
+ batch.count=data.length/10;cursor=0;
 }
 // Group nearby triangles and skip patches outside the viewing frustum.
 function spatialUpload(batch=scenery){
@@ -1318,7 +1401,9 @@ function spatialUpload(batch=scenery){
   patches.push({first:start/10,count:(index-start)/10,x:(minX+maxX)/2,y:(minY+maxY)/2,z:(minZ+maxZ)/2,
    rx:(maxX-minX)*.5,ry:(maxY-minY)*.5,rz:(maxZ-minZ)*.5,pad,sky:batch===scenery&&start===0});
  }
- vertices.set(sorted);batch.patches=patches;upload(batch);
+ batch.patches=patches;
+ if((batch===scenery||cursor&&[1,2].includes(sorted[9]))&&indexGridBatch(batch,sorted)){cursor=0;return}
+ uploadRawBatch(batch,sorted);
 }
 // Camera-space clip planes expressed in world space. The right/up axes
 // also cover orbit, cutscenes, portrait aspect and the helm's wider lens.
@@ -1464,13 +1549,15 @@ function inView(planes,x,y,z,radius,rx=0,ry=0,rz=0){
   !(planes.panel&&behindPanel(planes.panel,x,y,z,rx+radius,ry+radius,rz+radius));
 }
 let sceneDraws=0,sceneVertices=0;
-function submit(first,count){
- sceneDraws++;sceneVertices+=count;gl.drawArrays(gl.TRIANGLES,first,count);
+function submit(first,count,batch){
+ sceneDraws++;sceneVertices+=count;
+ if(batch?.element)gl.drawElements(gl.TRIANGLES,count,batch.indexType,first*batch.indexStride);
+ else gl.drawArrays(gl.TRIANGLES,first,count);
 }
 function draw(batch,planes,range=Infinity){
  if(!batch.count)return;
  bindBatch(batch);
- if(!batch.patches){submit(0,batch.count);return}
+ if(!batch.patches){submit(0,batch.count,batch);return}
  // Neighbouring visible patches are contiguous in the same GPU buffer.
  // Submit a run in one draw, preserving the original triangle order.
  let first=0,count=0;
@@ -1479,10 +1566,10 @@ function draw(batch,planes,range=Infinity){
    if(!count)first=p.first;
    count+=p.count;
   }else if(count){
-   submit(first,count);count=0;
+   submit(first,count,batch);count=0;
   }
  }
- if(count)submit(first,count);
+ if(count)submit(first,count,batch);
 }
 const metal=[.075,.135,.18],porcelain=[.83,.88,.87],aqua=[.1,.94,.91],amber=[1,.53,.11],wood=[.42,.24,.11],basalt=[.34,.36,.34];
 function rod(a,b,r,s,color,mat=0,res=8,caps=true){
@@ -1967,7 +2054,7 @@ function clearOuter(){
  if(state.zone!==0){
   for(const b of [...outerPool,...outerLowPool])disposeBatch(b);
   outerPool.length=outerLowPool.length=0;
-  gl.bindBuffer(gl.ARRAY_BUFFER,outerSea.id);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
+  emptyBatch(outerSea);
  }
 }
 // Coarse tiles keep the exact fine-grid samples along shared borders.
@@ -1994,7 +2081,7 @@ function generateOuter(){
   const tile={x:x+27,z:z+27,land,batch:null,low:null};outerTiles.push(tile);
   if(land){
    tile.low=outerLowPool.pop()||buffer();
-   coarseTile(x,z);upload(tile.low);
+   coarseTile(x,z);upload(tile.low,true);
   }
  }
  // The sea is tiled separately, with 3 m samples at every land coast
@@ -2050,10 +2137,7 @@ function clearFrontier(){
  if(state.zone!==0){
   for(const b of frontierPool)disposeBatch(b);
   frontierPool.length=0;
-  for(const b of [frontierSea,frontierScenery]){
-   gl.bindBuffer(gl.ARRAY_BUFFER,b.id);
-   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(0),gl.STATIC_DRAW);
-  }
+  for(const b of [frontierSea,frontierScenery])emptyBatch(b);
  }
 }
 function generateFrontier(){
@@ -2091,7 +2175,7 @@ function streamFrontier(force=false){
   const tile=frontierQueue.shift();
   tile.batch=frontierPool.pop()||buffer();
   gridRegion(coordinates(tile.x-27,tile.x+27,1.5),coordinates(tile.z-27,tile.z+27,1.5));
-  upload(tile.batch);
+  upload(tile.batch,true);
   if(!force)break;
  }
 }
@@ -5161,6 +5245,12 @@ function graphicsMenu(back){
  const info=document.createElement('p');
  info.textContent='Último quadro: '+sceneDraws.toLocaleString('pt-BR')+' chamadas 3D · '+Math.round(sceneVertices/3).toLocaleString('pt-BR')+' triângulos · '+canvas.width+' × '+canvas.height+' px';
  $('panel').appendChild(info);
+ const geo=geometrySavings();
+ if(geo.batches){
+  const storage=document.createElement('p');
+  storage.textContent='Malhas estáticas indexadas: '+(geo.resident/1048576).toFixed(1)+' MiB · economia de '+Math.round(100*(1-geo.resident/geo.original))+'% nestas malhas ('+geo.batches+' lotes; inclui cache).';
+  $('panel').appendChild(storage);
+ }
  button('Voltar',back,true);
 }
 function saveOptions(){

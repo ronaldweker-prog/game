@@ -20,7 +20,10 @@ javac -encoding UTF-8 --release 8 -cp "$PLATFORM" -d "$WORK/classes" android/src
 "$BT/zipalign" -f -p 4 "$WORK/base.apk" "$OUT/renascer-unsigned.apk"
 "$BT/zipalign" -c 4 "$OUT/renascer-unsigned.apk"
 if [[ -n "${RENASCER_KEYSTORE:-}" ]]; then
-    "$BT/apksigner" sign --ks "$RENASCER_KEYSTORE" --ks-pass env:RENASCER_KEYSTORE_PASS --key-pass env:RENASCER_KEY_PASS --out "$OUT/RENASCER-Android.apk" "$OUT/renascer-unsigned.apk"
-    "$BT/apksigner" verify --verbose --print-certs "$OUT/RENASCER-Android.apk"
+    "$BT/apksigner" sign --ks "$RENASCER_KEYSTORE" --ks-pass env:RENASCER_KEYSTORE_PASS --key-pass env:RENASCER_KEY_PASS --out "$WORK/signed.apk" "$OUT/renascer-unsigned.apk"
+    CERT_INFO="$("$BT/apksigner" verify --verbose --print-certs "$WORK/signed.apk")"
+    echo "$CERT_INFO"
+    grep -qi 'certificate SHA-256 digest: 64c6e5f8cc3cb0c069d54f775155ca98869128d91b96df271a43774b730bf8c4' <<< "$CERT_INFO" || { echo "Certificado incompatível com a avaliação original; APK assinado não disponibilizado." >&2; exit 1; }
+    mv "$WORK/signed.apk" "$OUT/RENASCER-Android.apk"
 fi
 "$BT/aapt2" dump badging "$OUT/renascer-unsigned.apk"
