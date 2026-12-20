@@ -100,9 +100,16 @@ uniform vec3 eye,forward,right,up;
 uniform float time,aspect,zoom,storm;
 uniform int zone;
 out vec3 P,N,C;
-flat out int M,viewHand;
+out vec2 clothUV;
+flat out int M,viewHand,clothType;
 void main(){
  P=pos;N=norm;C=tint;M=int(mat);viewHand=0;
+ // An exact 18-bit payload in the fractional material index keeps the
+ // 40-byte vertex layout unchanged. Decoding before interpolation avoids
+ // texture swimming when the skin is posed or moved into camera space.
+ int woven=int(fract(mat)*262144.+.5);
+ clothType=woven/65536;
+ clothUV=vec2(float((woven/256)%256)*1.5,float(woven%256))/255.;
  // View-space arms follow the current camera even between animation uploads.
  if(M>=16 && M<32){
   M-=16;viewHand=1;
@@ -168,7 +175,8 @@ const fragment=`#version 300 es
 precision highp float;
 precision highp int;
 in vec3 P,N,C;
-flat in int M,viewHand;
+in vec2 clothUV;
+flat in int M,viewHand,clothType;
 uniform vec3 eye,sun,forward,foot,liaFoot;
 uniform vec3 soleL,axisL,soleR,axisR;
 uniform vec3 climbPalmL,climbPalmR,climbPalmWeight;
@@ -718,14 +726,38 @@ void main(){
    c=C*(.62+.68*diffuse+.15*fibers)+vec3(.063,.067,.082)*sheen+vec3(.033,.048,.061)*rim;
   }
   if(M==8){
-   vec2 tex=vec2(P.x+P.z,P.y);
-   float weave=noise(tex*145.);
-   float resolution=1.-smoothstep(.0018,.012,length(fwidth(P)));
-   float fibers=resolution>.01?(noise(tex*vec2(410.,178.))-.5)*resolution:0.;
-   float creases=noise(tex*23.);
    float edge=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
-   c*=.92+.11*weave+.12*fibers+.11*creases;
-   c+=vec3(.064,.098,.12)*edge*(.82+.3*weave);
+   if(clothType!=0){
+    // Surface-space warp and weft. The thread contrast fades before the
+    // texture aliases; cloth, rubber and ceramic have different sheen.
+    vec2 q=clothUV;
+    float nearDetail=(1.-smoothstep(1.8,5.,dist))*(1.-smoothstep(.002,.009,length(fwidth(q))));
+    float wrinkle=noise(q*vec2(47.,19.))-.5;
+    vec2 thread=q*160.;
+    vec2 fiber=sin(thread*6.2831853);
+    float weave=.43*fiber.x+.24*fiber.y+.33*fiber.x*fiber.y;
+    float fine=(nearDetail>.01?noise(q*vec2(610.,420.))-.5:0.);
+    float glint=max(0.,dot(reflect(v,n),sun));
+    if(clothType==1){
+     c*=1.02+.26*wrinkle+nearDetail*(.18*weave+.25*fine);
+     c+=vec3(.045,.059,.069)*edge*(.78+.22*nearDetail*weave)+vec3(.021)*pow(glint,9.)*light;
+    }else if(clothType==2){
+     float groove=.5+.5*sin(q.y*314.159265);
+     c*=.91+.15*wrinkle+nearDetail*(.12*groove+.15*fine);
+     c+=vec3(.027,.034,.045)*edge+vec3(.028)*pow(glint,18.)*light;
+    }else{
+     c*=.98+.14*wrinkle+.08*nearDetail*fine;
+     c+=vec3(.063,.071,.074)*pow(glint,30.)*light+vec3(.034,.044,.05)*edge;
+    }
+   }else{
+    vec2 tex=vec2(P.x+P.z,P.y);
+    float weave=noise(tex*145.);
+    float resolution=1.-smoothstep(.0018,.012,length(fwidth(P)));
+    float fibers=resolution>.01?(noise(tex*vec2(410.,178.))-.5)*resolution:0.;
+    float creases=noise(tex*23.);
+    c*=.92+.11*weave+.12*fibers+.11*creases;
+    c+=vec3(.064,.098,.12)*edge*(.82+.3*weave);
+   }
   }
   if(M==15){
    float tip=smoothstep(.78,.89,C.g);
@@ -5766,11 +5798,29 @@ function manta(x,y,z,size,clock=t){
 }
 // Ring profiles define the suit silhouette in metres, with seams at material changes.
 const neoprene=[.052,.098,.144],rubber=[.023,.038,.055],ceramic=[.68,.77,.77];
+// Surface chart in metres. 2 bits for finish, 8+8 for U,V.
+// Integer parts 8/24 keep the existing world/FP material convention.
+function clothType(color){
+ return color===rubber?2:color===neoprene||color===graphite?1:3;
+}
+function clothMat(type,u,v){
+ const a=Math.round(clamp(u/1.5,0,1)*255),b=Math.round(clamp(v,0,1)*255);
+ return 8+(type*65536+a*256+b)/262144;
+}
+function clothSpan(radius){return max(.01,Math.round(TAU*radius*100)/100)}
+function clothQuad(a,b,c,d,color,u0,u1,v0,v1){
+ const type=clothType(color),m0=clothMat(type,u0,v0),m1=clothMat(type,u1,v0),
+       m2=clothMat(type,u1,v1),m3=clothMat(type,u0,v1);
+ const n=unit(cross(sub(b,a),sub(c,a))),n2=unit(cross(sub(c,a),sub(d,a)));
+ point(a,n,color,m0);point(b,n,color,m1);point(c,n,color,m2);
+ point(a,n2,color,m0);point(c,n2,color,m2);point(d,n2,color,m3);
+}
 function profile(rows,segments=14){
  // Shared normals follow the cross-section and the vertical curvature of
  // the tailored suit. A seam may change colour without splitting its shade.
  const edge=(i,a)=>{const [y,w,d,z]=rows[i];return [w*cos(a),y,z+d*sin(a)]};
  let prior;
+ const span=clothSpan(Math.max(...rows.map(row=>(row[1]+row[2])*.5)));
  for(let i=0;i<rows.length;i++){
   const [,width,depth,,col]=rows[i],ring=[];
   for(let j=0;j<segments;j++){
@@ -5782,7 +5832,9 @@ function profile(rows,segments=14){
   }
   if(prior)for(let j=0;j<segments;j++){
    const k=(j+1)%segments;
-   for(const [q,n] of [prior[j],ring[j],ring[k],prior[j],ring[k],prior[k]])point(q,n,col,8);
+   const u0=span*j/segments,u1=span*(j+1)/segments,v0=rows[i-1][0]-rows[0][0],v1=rows[i][0]-rows[0][0];
+   const type=clothType(col),a=clothMat(type,u0,v0),b=clothMat(type,u0,v1),c=clothMat(type,u1,v1),d=clothMat(type,u1,v0);
+   for(const [vertex,m] of [[prior[j],a],[ring[j],b],[ring[k],c],[prior[j],a],[ring[k],c],[prior[k],d]])point(vertex[0],vertex[1],col,m);
   }
   prior=ring;
  }
@@ -5807,7 +5859,11 @@ function suitSweep(path,widths,depths,colors,across,sides=8){
  const circle=sleeveCircle[sides]??=Array.from({length:sides},(_,j)=>[cos(j*TAU/sides),sin(j*TAU/sides)]);
  let last;
  const end=path.length-1;
+ const span=clothSpan(Math.max(...widths.map((w,i)=>(w+depths[i])*.5)));
+ let progress=0;
  for(let i=0;i<=end;i++){
+  const previous=progress;
+  if(i)progress+=hypot(...sub(path[i],path[i-1]));
   const forward=unit(sub(path[min(end,i+1)],path[max(0,i-1)]));
   const up=unit(cross(forward,across)),right=cross(up,forward);
   const slope=(widths[max(0,i-1)]-widths[min(end,i+1)])/
@@ -5827,8 +5883,10 @@ function suitSweep(path,widths,depths,colors,across,sides=8){
   if(last)for(let j=0;j<sides;j++){
    const k=(j+1)%sides,c=colors[i-1];
    const a=last[j],b=last[k],d=ring[j],e=ring[k];
-   point(a[0],a[1],c,8);point(b[0],b[1],c,8);point(d[0],d[1],c,8);
-   point(d[0],d[1],c,8);point(b[0],b[1],c,8);point(e[0],e[1],c,8);
+   const type=clothType(c),u0=span*j/sides,u1=span*(j+1)/sides;
+   const ma=clothMat(type,u0,previous),mb=clothMat(type,u1,previous),md=clothMat(type,u0,progress),me=clothMat(type,u1,progress);
+   point(a[0],a[1],c,ma);point(b[0],b[1],c,mb);point(d[0],d[1],c,md);
+   point(d[0],d[1],c,md);point(b[0],b[1],c,mb);point(e[0],e[1],c,me);
    if(i===end)tri(path[i],d[0],e[0],c,8,forward);
   }
   last=ring;
@@ -6388,7 +6446,8 @@ function wearSuit(sealed,pitch){
 function trouser(hip,knee,side,trim){
  const axis=unit(sub(knee,hip)),forward=unit(cross(axis,[1,0,0])),right=cross(forward,axis);
  const rows=[[0,.087,.091],[.15,.104,.111],[.35,.1,.109],[.63,.092,.095],[.84,.075,.082],[1,.067,.065]];
- let previous;
+ let previous,prevV=0;
+ const span=clothSpan(.107),length=hypot(...sub(knee,hip));
  for(const [v,width,depth] of rows){
   const center=mix(hip,knee,v),row=[];
   for(let j=0;j<12;j++){
@@ -6400,9 +6459,11 @@ function trouser(hip,knee,side,trim){
   if(previous)for(let j=0;j<12;j++){
    const k=(j+1)%12;
    const col=j===1?metal:j===2&&v===.63?trim:j===3?neoprene:rubber;
-   for(const [p,n] of [previous[j],row[j],row[k],previous[j],row[k],previous[k]])point(p,n,col,8);
+   const type=clothType(col),u0=span*j/12,u1=span*(j+1)/12;
+   const a=clothMat(type,u0,prevV*length),b=clothMat(type,u0,v*length),c=clothMat(type,u1,v*length),d=clothMat(type,u1,prevV*length);
+   for(const [vert,m] of [[previous[j],a],[row[j],b],[row[k],c],[previous[j],a],[row[k],c],[previous[k],d]])point(vert[0],vert[1],col,m);
   }
-  previous=row;
+  previous=row;prevV=v;
  }
 }
 // Each cross section runs from the sole to the instep. The ball is
@@ -6440,7 +6501,7 @@ function buildBoot(side,trim,close){
      if(!welt&&strap)color=k===4||k===7?ceramic:rubber;
      if(j===12&&(k===5||k===6))color=trim;
     }
-    quad(last[k],last[n],ring[n],ring[k],color,8);
+    clothQuad(last[k],last[n],ring[n],ring[k],color,.44*k/12,.44*(k+1)/12,bootSections[j-1][0]+.106,z+.106);
    }
   }
   if(!j||j===bootSections.length-1){
