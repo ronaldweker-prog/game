@@ -9,6 +9,18 @@ const {isIP}=require('node:net');
 const PORT = 8080, MAX_ROOMS = 32, MAX_PLAYERS = 4;
 const DEPOTS = [[-1,12,0],[3,11,1],[5,8,0],[1,6,1],[-3,5,0],[9,5,0],[-8,9,1],[-7,1,0],[8,1,1],[0,-2,0],[-2,-5,0],[8,-6,1]];
 const GOAL = {fiber:5,alloy:4};
+// A separate, room-bound economy. It never reads or writes campaign saves.
+const SUPPLY = Object.freeze({x:7,z:15,radius:2.8});
+const SHOP = Object.freeze({cable:4,beacon:6});
+function migrateSupply(m){
+ if(m.credits===undefined)m.credits=0;
+ if(m.equipment===undefined)m.equipment={cable:false,beacon:false};
+ if(m.rewarded===undefined)m.rewarded=[];
+ if(!Number.isSafeInteger(m.credits)||m.credits<0||m.credits>40||
+    !m.equipment||typeof m.equipment.cable!=='boolean'||typeof m.equipment.beacon!=='boolean'||
+    !Array.isArray(m.rewarded)||m.rewarded.length>3||new Set(m.rewarded).size!==m.rewarded.length||
+    m.rewarded.some(id=>typeof id!=='string'||!(/^[a-f0-9]{12}$/).test(id)))throw Error('Suprimentos persistidos inválidos.');
+}
 const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const makeCode = () => Array.from(randomBytes(8),v=>codeAlphabet[v%codeAlphabet.length]).join('');
 const token = () => randomBytes(24).toString('hex');
@@ -43,7 +55,7 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
    const slots=new Set();
    for(const m of raw.members){
     if(typeof m.id!=='string'||!(/^[0-9a-f]{48}$/).test(m.token)||sessions.has(m.token)||r.members.has(m.id)||!Number.isInteger(m.slot)||m.slot<0||m.slot>=MAX_PLAYERS||slots.has(m.slot)||!Number.isFinite(m.seen)||!Number.isFinite(m.revive)||!m.pose||!Object.values(m.pose).every(Number.isFinite)||!m.look)throw Error('Tripulante persistido inválido.');
-    m.pose={stroke:0,effort:0,vertical:0,...m.pose};slots.add(m.slot);delete m.lastSync;r.members.set(m.id,m);sessions.set(m.token,{r,m});
+    migrateSupply(m);m.pose={stroke:0,effort:0,vertical:0,...m.pose};slots.add(m.slot);delete m.lastSync;r.members.set(m.id,m);sessions.set(m.token,{r,m});
    }
    rooms.set(r.code,r);
   }
@@ -79,9 +91,9 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
  }
  function snapshot(r,m){
   const t=now();tick(r);
-  return {code:r.code,id:m.id,slot:m.slot,calendar:240+(t-r.start)/1000,loot:[...r.loot].sort((a,b)=>a-b),totals:totals(r),goal:GOAL,done:r.done,
-   self:{...m.pose,look:m.look,lastSeq:m.lastAction?.seq||0,downed:m.downed,remaining:m.downed?Math.max(0,Math.ceil((m.until-t)/1000)):0,revive:m.revive,recoveredBy:m.recoveredBy,fiber:m.fiber,alloy:m.alloy,rescues:m.rescues},
-   members:[...r.members.values()].filter(p=>p.id!==m.id&&t-p.seen<5000).map(p=>({id:p.id,slot:p.slot,...p.pose,look:p.look,downed:p.downed,fiber:p.fiber,alloy:p.alloy,rescues:p.rescues}))};
+  return {code:r.code,id:m.id,slot:m.slot,calendar:240+(t-r.start)/1000,loot:[...r.loot].sort((a,b)=>a-b),totals:totals(r),goal:GOAL,done:r.done,supply:SUPPLY,shop:SHOP,
+   self:{...m.pose,look:m.look,lastSeq:m.lastAction?.seq||0,downed:m.downed,remaining:m.downed?Math.max(0,Math.ceil((m.until-t)/1000)):0,revive:m.revive,recoveredBy:m.recoveredBy,fiber:m.fiber,alloy:m.alloy,rescues:m.rescues,credits:m.credits,equipment:{...m.equipment}},
+   members:[...r.members.values()].filter(p=>p.id!==m.id&&t-p.seen<5000).map(p=>({id:p.id,slot:p.slot,...p.pose,look:p.look,downed:p.downed,fiber:p.fiber,alloy:p.alloy,rescues:p.rescues,equipment:{...p.equipment}}))};
  }
  function join(r,v){
   if(r.members.size>=MAX_PLAYERS){
@@ -90,7 +102,7 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
    sessions.delete(inactive.token);r.members.delete(inactive.id);
   }
   const used=new Set([...r.members.values()].map(p=>p.slot));let slot=0;while(used.has(slot))slot++;
-  const m={id:token().slice(0,12),token:token(),slot,pose:spawn(slot),look:appearance(v.look,slot),seen:now(),lastPose:now(),fiber:0,alloy:0,rescues:0,downed:false,until:0,revive:0,recoveredBy:null,lastAction:null};
+  const m={id:token().slice(0,12),token:token(),slot,pose:spawn(slot),look:appearance(v.look,slot),seen:now(),lastPose:now(),fiber:0,alloy:0,rescues:0,downed:false,until:0,revive:0,recoveredBy:null,lastAction:null,credits:0,equipment:{cable:false,beacon:false},rewarded:[]};
   r.members.set(m.id,m);sessions.set(m.token,{r,m});r.last=now();
   return {token:m.token,slot,...snapshot(r,m)};
  }
@@ -116,12 +128,23 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
    if(!Number.isInteger(a.id)||!d)out.reason='Depósito inválido.';
    else if(r.loot.has(a.id))out.reason='Outro tripulante já recolheu.';
    else if(Math.hypot(d[0]-m.pose.x,d[1]-m.pose.z)>4.1||m.pose.y<.4||m.pose.dive>.2)out.reason='Aproxime-se do depósito.';
-   else{r.loot.add(a.id);d[2]?m.alloy++:m.fiber++;out.ok=true;out.id=a.id;out.reason='';}
+   else{r.loot.add(a.id);d[2]?m.alloy++:m.fiber++;m.credits+=2;out.ok=true;out.id=a.id;out.reward=2;out.reason='';}
   }else if(a.kind==='rescue'){
    const p=r.members.get(a.id);
    if(!p||p===m||!p.downed||now()-p.seen>5000)out.reason='Tripulante indisponível.';
-   else if(Math.hypot(p.pose.x-m.pose.x,p.pose.y-m.pose.y,p.pose.z-m.pose.z)>3.2)out.reason='Aproxime-se para resgatar.';
-   else{recover(p,m.id,false);m.rescues++;out.ok=true;out.reason='';}
+   else if(Math.hypot(p.pose.x-m.pose.x,p.pose.y-m.pose.y,p.pose.z-m.pose.z)>(m.equipment.cable?4.5:3.2))out.reason='Aproxime-se para resgatar.';
+   else{recover(p,m.id,false);m.rescues++;
+    // A given teammate pays once, and only three distinct rewards are possible.
+    if(!r.done&&m.rewarded.length<3&&!m.rewarded.includes(p.id)){m.rewarded.push(p.id);m.credits+=3;out.reward=3}
+    out.ok=true;out.reason='';
+   }
+  }else if(a.kind==='buy'){
+   const id=a.id;
+   if(id!=='cable'&&id!=='beacon')out.reason='Equipamento inválido.';
+   else if(Math.hypot(m.pose.x-SUPPLY.x,m.pose.z-SUPPLY.z)>SUPPLY.radius||m.pose.y<.4||m.pose.y>5||m.pose.dive>.2)out.reason='Vá ao terminal de suprimentos.';
+   else if(m.equipment[id])out.reason='Equipamento já instalado.';
+   else if(m.credits<SHOP[id])out.reason='Fichas insuficientes.';
+   else{m.credits-=SHOP[id];m.equipment[id]=true;out.ok=true;out.id=id;out.reason='';}
   }else if(a.kind==='deliver'){
    const n=totals(r);
    if(n.fiber<GOAL.fiber||n.alloy<GOAL.alloy)out.reason='Faltam materiais para a expedição.';
@@ -156,7 +179,7 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
   // client must acknowledge the new generation first.
   if(v.revive===m.revive){
    pose(m,v.pose,t);
-   if(v.down===true&&!m.downed){m.downed=true;m.until=t+25000;}
+   if(v.down===true&&!m.downed){m.downed=true;m.until=t+(m.equipment.beacon?14000:25000);}
   }
   m.seen=t;r.last=t;
   const ack=v.revive===m.revive?act(r,m,v.action):null;
@@ -203,4 +226,4 @@ if(require.main===module){
   }
  });
 }
-module.exports={createService,DEPOTS,GOAL};
+module.exports={createService,DEPOTS,GOAL,SUPPLY,SHOP};

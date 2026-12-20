@@ -2519,6 +2519,7 @@ function makeWorld(){
   relay(0,-14,4.3);
   for(const [x,z] of heaters)heatTower(x,z);
  }
+ if(zone===0&&coop)drawCoopSupply();
  placeLia();
  spatialUpload();
  if(zone===0){
@@ -5905,6 +5906,9 @@ function wristPAC(arm,wrist){
   rod(at(x*.023,.015,z*.023),at(x*.027,.015,z*.027),.0012,.0012,ceramic,8,5,false);
  }
  rod(at(0,.015,0),at(0,.018,0),.005,.004,ceramic,8,8);
+ // Mission transponder indicators, only when the room has installed them.
+ if(coop?.equipment.cable)rod(at(-.018,.016,-.009),at(-.009,.016,-.009),.0027,.0027,[.74,.46,1],4,6);
+ if(coop?.equipment.beacon)oval(at(.010,.016,-.009),[.004,.0015,.004],amber,4,6);
  const nav=(state.zone===0&&state.pin)||target();
  const theta=atan2(nav.x-state.x,state.z-nav.z)-state.yaw;
  rod(at(0,.016,0),at(.022*sin(theta),.016,.022*cos(theta)),.005,.001,amber,4,6);
@@ -10754,6 +10758,32 @@ function roverTransferHands(cam){
 // membership, rescues and completion. Movement uses the existing game.
 let coop=null,coopSolo=null,coopOpening=false;
 const coopGoalFiber=5,coopGoalAlloy=4,coopInterval=165;
+// This fixed terminal is an original expedition-only outpost. It is
+// absent from the campaign economy and the authoritative server owns its stock.
+const coopSupply={x:7,z:15,radius:2.8},coopPrices={cable:4,beacon:6};
+const supplyItems=[
+ {id:'cable',name:'Cabo de resgate',note:'Alcance de resgate: 3,2 → 4,5 m'},
+ {id:'beacon',name:'Baliza de emergência',note:'Resgate automático: 25 → 14 s'}
+];
+function drawCoopSupply(){
+ const {x,z}=coopSupply,y=floorAt(x,z),at=(a,b,c)=>[x+a,y+b,z+c];
+ rod(at(0,-.12,0),at(0,.10,0),.52,.43,metal,0,12);
+ rod(at(0,.08,0),at(0,.93,0),.26,.32,metal,39,12);
+ rod(at(0,.83,0),at(0,1.13,0),.43,.39,porcelain,0,12);
+ // Face the seaward entrance; beveled console, display and reader.
+ // Mount the face clear of the cylindrical casing, including its tilt.
+ const a=at(-.31,.91,.53),b=at(.31,.91,.53),c=at(.29,1.19,.39),d=at(-.29,1.19,.39);
+ quad(a,b,c,d,metal,0);quad(at(-.25,.95,.515),at(.25,.95,.515),at(.23,1.14,.420),at(-.23,1.14,.420),[.035,.24,.26],4);
+ for(let k=0;k<3;k++)rod(at(-.17,.98+k*.05,.509-k*.025),at(-.02+k*.07,.98+k*.05,.509-k*.025),.011,.011,aqua,4,6);
+ rod(at(.12,1.03,.483),at(.21,1.03,.483),.02,.02,amber,4,8);
+ rod(at(0,1.10,-.09),at(0,1.65,-.09),.043,.035,metal,0,8);
+ oval(at(0,1.66,-.09),[.10,.052,.10],amber,4,8);
+ block(x,z,.55,y-.18,y+1.26);
+}
+function coopSupplyNear(){
+ return !!coop&&!coop.localDown&&!coop.done&&!swimming&&state.y>.4&&state.y<5&&
+  hypot(state.x-coopSupply.x,state.z-coopSupply.z)<coopSupply.radius-.12;
+}
 async function coopRequest(route,data){
  const controller=route!=='leave'&&typeof AbortController==='function'?new AbortController():null;
  const timer=controller?setTimeout(()=>controller.abort(),4200):null;
@@ -10769,7 +10799,7 @@ function coopResumeToken(){try{return sessionStorage.getItem(coopResumeKey)||''}
 function coopRemember(token){try{if(token)sessionStorage.setItem(coopResumeKey,token);else sessionStorage.removeItem(coopResumeKey)}catch{}}
 function coopMenu(){
  if(coop)return coopPanel();
- panel('Expedição cooperativa','<p>Reúna até quatro tripulantes para recuperar materiais na ilha e realizar resgates em equipe. A história e o inventário da campanha ficam separados.</p><label for="coopcode">Código da sala</label><input id="coopcode" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Ex.: AB3D7Q2M" style="display:block;width:100%;margin:8px 0 12px;padding:11px;color:#efffff;background:#0b3849;border:1px solid #6dadb0;border-radius:10px;font:600 18px monospace;letter-spacing:.12em;text-transform:uppercase;user-select:text;touch-action:manipulation"><p id="coopstatus" role="status">Crie uma sala ou entre pelo código. Os aparelhos devem acessar o mesmo servidor local.</p>');
+ panel('Expedição cooperativa','<p>Reúna até quatro tripulantes para recuperar materiais na ilha e realizar resgates em equipe. A história, a moeda e o inventário da campanha ficam separados. Recolha materiais e resgate colegas para ganhar fichas de missão e trocar por equipamentos no terminal.</p><label for="coopcode">Código da sala</label><input id="coopcode" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Ex.: AB3D7Q2M" style="display:block;width:100%;margin:8px 0 12px;padding:11px;color:#efffff;background:#0b3849;border:1px solid #6dadb0;border-radius:10px;font:600 18px monospace;letter-spacing:.12em;text-transform:uppercase;user-select:text;touch-action:manipulation"><p id="coopstatus" role="status">Crie uma sala ou entre pelo código. Os aparelhos devem acessar o mesmo servidor local.</p>');
  const create=button('Criar sala',()=>coopConnect('create'),true);
  const join=button('Entrar na sala',()=>coopConnect('join'));
  if(coopResumeToken())button('Retomar expedição',()=>coopConnect('resume'));
@@ -10801,7 +10831,7 @@ function launchCoop(data){
  if(coop)return false;
  coopSolo={state,saved};
  const look={...basicLook,...(data.self.look||state.look)};
- coop={token:data.token,code:data.code,id:data.id,slot:data.slot,next:0,pending:false,action:null,seq:data.self.lastSeq||0,peers:new Map(),revive:data.self.revive,localDown:!!data.self.downed,remaining:0,lastOK:Date.now(),status:'Conectado',totals:{fiber:0,alloy:0},done:false,rescues:0};
+ coop={token:data.token,code:data.code,id:data.id,slot:data.slot,next:0,pending:false,action:null,seq:data.self.lastSeq||0,peers:new Map(),revive:data.self.revive,localDown:!!data.self.downed,remaining:0,lastOK:Date.now(),status:'Conectado',totals:{fiber:0,alloy:0},done:false,rescues:0,credits:0,equipment:{cable:false,beacon:false},supplyOpen:false};
  state=fresh();state.stage=3;state.look=look;state.loot=Array.from({length:resources.length-12},(_,i)=>i+12);
  respawn();makeWorld();state.x=data.self.x;state.z=data.self.z;state.y=data.resume?data.self.y:supportAt(state.x,state.z)+1.68;
  if(data.self.downed)state.hp=0;
@@ -10830,6 +10860,8 @@ function coopApply(data){
  room.totals=data.totals;room.done=!!data.done;
  state.loot=data.loot.concat(Array.from({length:resources.length-12},(_,i)=>i+12));
  state.fiber=data.self.fiber;state.alloy=data.self.alloy;room.rescues=data.self.rescues;
+ room.credits=Number.isSafeInteger(data.self.credits)?max(0,data.self.credits):0;
+ room.equipment={cable:data.self.equipment?.cable===true,beacon:data.self.equipment?.beacon===true};
  state.calendar=data.calendar;
  if(data.self.revive!==room.revive){
   room.revive=data.self.revive;room.localDown=false;
@@ -10857,9 +10889,11 @@ function coopApply(data){
   else if(ack.kind==='collect'){
    const [x,z,type]=resources[ack.id];
    motion.meal=null;motion.pickup={type,origin:[x,supportAt(x,z)+.55,z]};motion.reach=.42;
-   chime(type?665:510,.22);toast(type?'Liga entregue à equipe':'Fibra entregue à equipe');
-  }else if(ack.kind==='rescue'){chime(686,.32);toast('Tripulante recuperado')}
+   chime(type?665:510,.22);toast((type?'Liga entregue à equipe':'Fibra entregue à equipe')+(ack.reward?' · +'+ack.reward+' fichas':''));
+  }else if(ack.kind==='rescue'){chime(686,.32);toast('Tripulante recuperado'+(ack.reward?' · +'+ack.reward+' fichas':''))}
   else if(ack.kind==='deliver'){chime(880,.5);toast('Expedição concluída em equipe')}
+  else if(ack.kind==='buy'){chime(740,.3);toast('Equipamento instalado')}
+  if(ack.kind==='buy'&&room.supplyOpen&&mode==='panel')coopSupplyPanel();
  }
  const status=document.getElementById('coopstatus');
  if(status&&mode==='panel')status.textContent=coopSummary();
@@ -10895,7 +10929,7 @@ function coopSummary(){
 function coopReady(){return coop.totals.fiber>=coopGoalFiber&&coop.totals.alloy>=coopGoalAlloy}
 function coopRescue(){
  if(!coop)return null;
- let best=null,distance=3.2;
+ let best=null,distance=coop.equipment.cable?4.5:3.2;
  for(const p of coop.peers.values()){
   if(!p.target.downed)continue;
   const d=hypot(state.x-p.pose.x,state.y-p.pose.y,state.z-p.pose.z);
@@ -10908,6 +10942,7 @@ function coopInteraction(){
  const rescue=coopRescue();
  if(rescue)return {kind:'rescue',id:rescue.target.id,label:'Resgatar'};
  if(coop.done)return null;
+ if(coopSupplyNear())return {kind:'supply',label:'Suprimentos'};
  if(coopReady()&&hypot(state.x+4,state.z-10)<3.3&&state.y>.4)return {kind:'deliver',label:'Concluir expedição'};
  const id=nearbyMaterial();
  if(id>=0&&id<12)return {kind:'collect',id,label:resources[id][2]?'Recolher liga':'Recolher fibra'};
@@ -10916,6 +10951,7 @@ function coopInteraction(){
 function coopInteract(){
  const action=coopInteraction();
  if(!action){if(!coop.localDown&&!coop.action)toast('Aproxime-se do objetivo ou de um tripulante ferido');return}
+ if(action.kind==='supply'){coopSupplyPanel();return}
  coop.action={kind:action.kind,id:action.id,seq:++coop.seq};
  coop.next=0;
 }
@@ -10937,7 +10973,7 @@ function coopTarget(){
 function coopHud(){
  const g=coopTarget(),action=coopInteraction(),room=coop;
  $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
- $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
+ $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes · '+room.credits+' fichas</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
  $('camera').hidden=$('orbit').hidden=$('siteControls').hidden=true;
  $('jump').hidden=$('dive').hidden=room.localDown;
  $('dive').textContent=swimming?'↓':'⇣';$('dive').ariaLabel=swimming?'Mergulhar':'Agachar';$('jump').ariaLabel=swimming?'Subir':'Pular';
@@ -10950,21 +10986,38 @@ function coopHud(){
 }
 function coopPanel(map=false){
  if(!coop)return coopMenu();
- const room=coop;
+ const room=coop;room.supplyOpen=false;
  let extra='';
  if(map){
   const dot=(x,z,color)=>'<circle cx="'+x+'" cy="'+z+'" r="1.2" fill="'+color+'" stroke="#072333" stroke-width=".3"/>';
   const points=[...room.peers.values()].map(p=>dot(p.pose.x,p.pose.z,p.target.downed?'#ff8262':'#77d8fb')).join('');
-  extra='<svg viewBox="-36 -36 72 72" style="width:min(100%,40dvh);display:block;margin:auto;background:#10435b;border-radius:10px" aria-label="Mapa da equipe">'+coastMap(0,0,36,1.5).join('')+points+dot(-4,10,'#ffdb85')+dot(state.x,state.z,'#69ffc6')+'</svg><small>Verde: você · Azul: equipe · Vermelho: resgate · Amarelo: extração</small>';
+  extra='<svg viewBox="-36 -36 72 72" style="width:min(100%,40dvh);display:block;margin:auto;background:#10435b;border-radius:10px" aria-label="Mapa da equipe">'+coastMap(0,0,36,1.5).join('')+points+dot(-4,10,'#ffdb85')+dot(coopSupply.x,coopSupply.z,'#eaa0fa')+dot(state.x,state.z,'#69ffc6')+'</svg><small>Verde: você · Azul: equipe · Vermelho: resgate · Amarelo: extração · Lilás: suprimentos</small>';
  }
- panel('PAC • Equipe','<small>Sala '+room.code+' · Compartilhe este código</small><p id="coopstatus">'+coopSummary()+'</p>'+extra+'<p>Contribuição individual: '+state.fiber+' fibras, '+state.alloy+' ligas · '+room.rescues+' resgates.</p>');
+ panel('PAC • Equipe','<small>Sala '+room.code+' · Compartilhe este código</small><p id="coopstatus">'+coopSummary()+'</p>'+extra+'<p>Contribuição individual: '+state.fiber+' fibras, '+state.alloy+' ligas · '+room.rescues+' resgates.</p><p>Fichas de missão: <strong>'+room.credits+'</strong> · '+(room.equipment.cable?'Cabo instalado':'Sem cabo')+' · '+(room.equipment.beacon?'Baliza instalada':'Sem baliza')+'. Válidas apenas nesta expedição.</p>');
  for(const p of room.peers.values()){
   const line=document.createElement('p');line.textContent='Tripulante '+(p.target.slot+1)+' · '+Math.ceil(hypot(state.x-p.pose.x,state.z-p.pose.z))+' m · '+(p.target.downed?'Solicitando resgate':'Ativo');$('panel').appendChild(line);
  }
  button(map?'Atualizar mapa':'Mapa da equipe',()=>coopPanel(true));
+ button('Terminal de suprimentos',coopSupplyPanel);
  button('Lanterna '+(state.lamp?'ligada':'desligada'),()=>{toggleLamp();coopPanel(map)});
  button('Continuar expedição',play,true);
  button('Sair da sala',()=>leaveCoop());
+}
+function coopSupplyPanel(){
+ if(!coop)return coopMenu();
+ const room=coop;room.supplyOpen=true;
+ const allowed=coopSupplyNear(),online=Date.now()-room.lastOK<=3500;
+ panel('PAC • Suprimentos','<p id="coopstatus">'+coopSummary()+'</p><p>Saldo individual: <strong>'+room.credits+' fichas</strong>. Ganhe 2 por depósito e 3 por colega resgatado pela primeira vez (até três recompensas). Sem conversão para a campanha.</p><p>'+(room.done?'Expedição encerrada.':allowed?'Terminal ao alcance.':'Vá ao terminal lilás no mapa da equipe: '+Math.ceil(hypot(state.x-coopSupply.x,state.z-coopSupply.z))+' m.')+'</p>');
+ for(const item of supplyItems){
+  const label=document.createElement('p');label.textContent=item.name+' • '+item.note;$('panel').appendChild(label);
+  const b=button(room.equipment[item.id]?'Instalado':item.name+' · '+coopPrices[item.id]+' fichas',()=>{
+   if(!coopSupplyNear()||room.action||Date.now()-room.lastOK>3500||room.equipment[item.id]||room.credits<coopPrices[item.id])return;
+   room.action={kind:'buy',id:item.id,seq:++room.seq};room.next=0;coopSupplyPanel();
+  });
+  b.disabled=!!room.action||!allowed||!online||room.equipment[item.id]||room.credits<coopPrices[item.id];
+ }
+ if(room.action?.kind==='buy')$('panel').insertAdjacentHTML('beforeend','<p>Confirmando no servidor…</p>');
+ button('Mapa da equipe',()=>coopPanel(true));button('Continuar expedição',()=>{room.supplyOpen=false;play()},true);
 }
 // Remote figures reuse the actual game suit, custom head, joint and glove
 // geometry. The pose is interpolated; only the local player runs physics.
@@ -10994,6 +11047,19 @@ function drawCoopAvatar(peer){
   peer.mesh={key,head,data:vertices.slice(upper,cursor)};
  }else{vertices.set(peer.mesh.data,cursor);cursor+=peer.mesh.data.length}
  tiltMesh(upper+peer.mesh.head,[0,1.56,0],clamp(p.pitch*.45,-.35,.4));
+ const kit=peer.target?.equipment;
+ if(kit?.cable){
+  // Compact spool secured to the front-left utility belt.
+  const at=(x,y,z)=>[-.164+x,1.08+y,.13+z];
+  rod(at(0,0,-.035),at(0,0,.046),.065,.065,metal,0,10);
+  for(let i=0;i<3;i++)rod(at(0,0,-.025+i*.026),at(0,0,-.011+i*.026),.071,.071,[.39,.23,.11],8,10,false);
+  rod(at(0,0,.047),at(0,0,.063),.068,.057,porcelain,0,10);
+ }
+ if(kit?.beacon){
+  rod([.17,1.39,.123],[.17,1.49,.123],.035,.028,metal,0,8);
+  rod([.17,1.49,.123],[.17,1.53,.123],.025,.025,amber,4,8);
+ }
+
  for(const side of [-1,1]){
   const S=[side*.224,1.41,-side*swing*.06*walk];
   const swim=swimmingArm(side,{stroke,effort,vertical:p.vertical||0});

@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const {createService,DEPOTS,GOAL}=require('../coop-server.cjs');
+const {createService,DEPOTS,GOAL,SUPPLY,SHOP}=require('../coop-server.cjs');
 const page=fs.readFileSync(require.resolve('../index.html'),'utf8');
 const script=page.split('<script>')[1].split('</script>')[0];
 function game(origin,session={}){
@@ -45,6 +45,8 @@ function game(origin,session={}){
   assert.equal(A.eval('state.zone'),0);assert.equal(B.eval('state.zone'),0);
   assert.equal(A.eval('state.stage'),3);
   assert.deepEqual(JSON.parse(A.eval('JSON.stringify(resources.slice(0,12))')),DEPOTS);
+  assert.deepEqual(JSON.parse(A.eval('JSON.stringify(coopSupply)')),SUPPLY);
+  assert.deepEqual(JSON.parse(A.eval('JSON.stringify(coopPrices)')),SHOP);
   const at=(g,x,z)=>g.eval(`state.x=${x};state.z=${z};state.y=supportAt(state.x,state.z)+1.68;state.yaw=0;motion.dive=0;swimming=false;motion.vx=motion.vz=0`);
   let frame=0;
   const sync=async(...games)=>{
@@ -65,6 +67,7 @@ function game(origin,session={}){
   await sync(A,B);await sync(A,B);
   assert.equal(A.eval('coop.totals.fiber'),1);assert.equal(B.eval('coop.totals.fiber'),1);
   assert.equal(A.eval('state.fiber')+B.eval('state.fiber'),1);
+  assert.equal(A.eval('coop.credits')+B.eval('coop.credits'),2);
   assert.equal(A.eval('state.loot.includes(0)'),true);
   assert.equal(B.eval('state.loot.includes(0)'),true);
   // A timed rescue is performed by the second client, not a local respawn.
@@ -75,6 +78,25 @@ function game(origin,session={}){
   await sync(B);await sync(A,B);
   assert.equal(A.eval('coop.localDown'),false);assert.equal(A.eval('state.hp'),55);
   assert.equal(B.eval('coop.rescues'),1);
+  // Second currency: earn from an actual rescue and a distinct deposit,
+  // then purchase through the physical terminal's real touch button.
+  assert.ok(B.eval('coop.credits')>=3);
+  at(B,5,8);now+=1500;await sync(B);
+  B.eval("coopInteract();assert.equal(coop.action.kind,'collect');assert.equal(coop.action.id,2)");
+  await sync(B);await sync(A);
+  const credits=B.eval('coop.credits');assert.ok(credits>=5);
+  assert.equal(B.eval("coopSupplyNear()"),false);
+  B.eval("coopSupplyPanel();assert.ok(buttons.filter(x=>x.textContent?.startsWith('Cabo de resgate ·')).at(-1).disabled);play()");
+  at(B,7,16.3);now+=1600;await sync(B);
+  assert.ok(B.eval('coopSupplyNear()'));
+  B.eval("hud();assert.ok($('act').textContent.includes('Suprimentos'));$('act').onclick();assert.equal(mode,'panel');const purchase=buttons.filter(x=>x.textContent==='Cabo de resgate · 4 fichas').at(-1);assert.ok(!purchase.disabled);purchase.onclick();assert.equal(coop.action.kind,'buy')");
+  await sync(B);assert.equal(B.eval('coop.equipment.cable'),true);
+  assert.equal(B.eval('coop.credits'),credits-4);
+  await sync(A);
+  A.eval("{const p=[...coop.peers.values()][0];assert.equal(p.target.equipment.cable,true);cursor=0;drawCoopAvatar(p);const bought=cursor;assert.ok(vertices.subarray(0,cursor).every(Number.isFinite));p.target={...p.target,equipment:{cable:false,beacon:false}};cursor=0;drawCoopAvatar(p);assert.ok(cursor<bought);cursor=0;}");
+
+  B.eval("assert.ok(buttons.filter(x=>x.textContent==='Instalado').at(-1).disabled);play()");
+  B.eval("assert.equal(storage['renascer.coral1'],existing)");
   // Gather the remainder via the actual authoritative request endpoint.
   // The UI path, movement, rendering and gesture were exercised above.
   const AToken=A.eval('coop.token'),BToken=B.eval('coop.token');
@@ -85,7 +107,7 @@ function game(origin,session={}){
   assert.equal(resumed.eval('coop.token'),AToken);
   assert.equal(resumed.eval('coop.code'),code);
   assert.equal(resumed.eval('coop.seq'),A.eval('coop.seq'));
-  assert.equal(resumed.eval('coop.totals.fiber'),1);
+  assert.equal(resumed.eval('coop.totals.fiber'),2);
   resumed.eval("save();assert.equal(storage['renascer.coral1'],prior)");
   let seq=100;
   const get=async(token)=>{now+=80;return api('sync',{token,revive:0})};
@@ -102,7 +124,7 @@ function game(origin,session={}){
   assert.equal(winner.ack.ok,true);
   now+=100;const duplicate=await api('sync',{token:c.token,revive:0,pose:{x:3,y:3,z:11},action:{seq:winner.ack.seq,kind:'collect',id:1}});
   assert.deepEqual(duplicate.ack,winner.ack);assert.equal(duplicate.totals.alloy,1);
-  for(let i=2;i<DEPOTS.length;i++){
+  for(let i=3;i<DEPOTS.length;i++){
    const [x,z]=DEPOTS[i];const v=await rawAction(i,x,z);
    assert.equal(v.ack.ok,true,[i,v.ack]);
    if(v.totals.fiber>=GOAL.fiber&&v.totals.alloy>=GOAL.alloy)break;
