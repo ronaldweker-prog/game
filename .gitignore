@@ -3,3 +3,6 @@ build/
 *.apk
 *.aab
 /.renascer-coop/
+/android/out/
+/android/private-key.pem
+/android/private-cert.der
