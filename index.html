@@ -67,6 +67,58 @@ article input{vertical-align:middle;accent-color:#7afee0;touch-action:none}
 h2{margin:0 0 12px}
 @media(max-width:680px){#goal{top:87px;width:85%;font-size:13px}#pointer{top:33%}#toast{bottom:28%}#stats{top:7px}#tools{top:7px}#cover{background:linear-gradient(0deg,#011521aa,transparent);justify-content:end;padding-bottom:15vh}}
 @media(max-height:470px){#goal{top:8px;width:41%;font-size:12px}#stats{padding:6px 9px}#pointer{top:26%}#toast{bottom:12%;font-size:12px;max-width:39%}article{padding:14px}}
+
+/* Original PAC touch interface: legible, low-cost compositing, no live blur. */
+#hud{--control-alpha:.78;--stick-size:112px;--edge-left:max(15px,env(safe-area-inset-left));--edge-right:max(15px,env(safe-area-inset-right));--edge-bottom:max(16px,env(safe-area-inset-bottom));--edge-top:max(10px,env(safe-area-inset-top))}
+#stats,#hud button,#pointer{background:rgba(7,25,37,var(--control-alpha));border:1px solid #b4ede147;box-shadow:inset 0 1px #e2fff414,0 3px 10px #00101b38}
+#stats{top:var(--edge-top);left:var(--edge-left);padding:8px 10px;border-radius:11px;min-width:136px;font-size:11px}
+.vital-row{display:grid;grid-template-columns:36px 55px 24px;align-items:center;gap:5px;height:15px;font-size:10px;letter-spacing:.02em;color:#e8f8fb}
+.vital-track{height:4px;background:#cde4e32b;border-radius:6px;overflow:hidden}
+.vital-fill{height:100%;display:block;border-radius:6px;background:#7ee7bd}
+.vital-row:nth-child(2) .vital-fill{background:#ffd482}.vital-row:nth-child(3) .vital-fill{background:#7ed3ff}
+.vital-num{text-align:right;font-variant-numeric:tabular-nums;color:#c5e1e5}
+#stats small{display:block;font-size:9px;letter-spacing:.06em;line-height:1.3;margin-top:3px}
+#goal{top:var(--edge-top);width:min(42%,420px);border-radius:9px;background:linear-gradient(90deg,transparent,#071e2bdc 14% 86%,transparent);line-height:1.28;color:#f0faf9;text-shadow:0 1px 4px #000;padding:7px 12px;font-size:13px}
+#goal small{font-size:10px;letter-spacing:.12em}
+#pointer{padding:4px 9px;border-radius:20px;font-size:12px;white-space:nowrap;color:#ffe7a6}
+#aim{width:4px;height:4px;transform:translate(-50%,-50%);box-shadow:0 0 0 2px #00182770}
+#tools{top:var(--edge-top);right:var(--edge-right);gap:6px}
+#hud #tools button{width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:13px;letter-spacing:.06em}
+#hud #tools button:active,#hud #tools #orbit[aria-pressed=true]{border-color:#8bf5d9;background:#164f57}
+#hud button{color:#e1f8fa;text-shadow:0 1px 2px #001b26;font-weight:700}
+#hud button::before{content:"";display:block;width:23px;height:23px;background:currentColor;-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat}
+#hud #tools #camera::before{display:none}
+#hud #tools #bag svg{display:none}
+#hud #tools #bag,#hud #tools #pause,#hud #tools #orbit{font-size:0}
+#stick{width:var(--stick-size);height:var(--stick-size);left:calc(var(--edge-left) + 12px);bottom:var(--edge-bottom);border:1px solid #d4f5f04c;background:radial-gradient(circle,#06233285 0 39%,#0a293963 40% 65%,#a9efe027 66% 68%,#092b3d80 69%);box-shadow:inset 0 1px 4px #bdf4e529,0 3px 9px #00132237}
+#stick::before,#stick::after{content:"";position:absolute;inset:46% 5%;border-inline:5px solid #b0d8da6b;border-radius:5px;pointer-events:none}
+#stick::after{inset:5% 46%;border:0;border-block:5px solid #b0d8da6b}
+#nub{inset:28%;border:1px solid #e6ffff93;background:radial-gradient(circle at 40% 28%,#a4d5d8,#476e7d 63%,#2b4e60);box-shadow:0 3px 9px #00182980,inset 0 1px #fff8}
+#stick.held{border-color:#73f2dca6}#stick.held #nub{border-color:#b9ffeb;background:radial-gradient(circle at 40% 28%,#b9e7dd,#4f8b8e 63%,#254f5c)}
+#hud #act,#hud #jump,#hud #dive{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;right:var(--edge-right);border-radius:15px;font:700 10px/1.05 system-ui;letter-spacing:.015em;padding:4px;min-height:44px}
+#hud #act{bottom:var(--edge-bottom);right:calc(var(--edge-right) + var(--size) + 10px);width:clamp(93px,15vw,140px);min-height:var(--size);height:auto;min-width:93px;flex-direction:row;gap:7px;padding:9px 8px;border:1px solid #8df8dea3;background:linear-gradient(145deg,#174a50f0,#092936ed);color:#b9ffeb;text-align:center;font-size:12px;overflow-wrap:anywhere}
+#hud #act::before{flex:none;width:22px;height:22px}
+#hud #jump{bottom:calc(var(--edge-bottom) + var(--size) + 9px)}
+#hud #dive{bottom:var(--edge-bottom)}
+#hud #jump,#hud #dive{font-size:0}
+#hud #jump::after,#hud #dive::after{content:attr(data-short);font:700 10px/1.1 system-ui;letter-spacing:.025em}
+#hud #jump.cue{color:#ffdc98;border-color:#ffd181;background:#4a3829eb;box-shadow:0 0 0 2px #ffb34e3a}
+#hud button.held,#hud button:active{background:#21586b;border-color:#9ff8e4}
+#hud #act:active{background:#28686b;color:white}
+#hud.lefty #act{right:auto;left:calc(var(--edge-left) + var(--size) + 10px)}
+#hud.lefty #jump,#hud.lefty #dive{left:var(--edge-left);right:auto}
+#hud.lefty #stick{left:auto;right:calc(var(--edge-right) + 12px)}
+#hud.pc #stick,#hud.pc #jump,#hud.pc #dive{display:none}
+#hud.pc #act{left:auto;right:50%;transform:translateX(50%);width:auto;min-height:38px}
+#siteControls{bottom:calc(var(--edge-bottom) + var(--size) + 12px);gap:6px}
+#hud #siteControls button{display:flex;align-items:center;gap:6px;border-radius:11px;font-size:12px;min-height:44px;padding:7px 10px}
+#hud #siteControls button::before{width:18px;height:18px}
+#hud #placeSite{border-color:#9bf7dc;color:#b5ffe0;background:#19545aee}
+#hud #cancelSite{color:#ffdbab}
+#hud #siteControls button:disabled{opacity:.5}
+@media(max-width:680px){#goal{top:calc(var(--edge-top) + 83px);width:88%;font-size:12px}#pointer{top:33%}#hud #tools{gap:4px}}
+@media(max-width:540px){#siteControls{bottom:calc(var(--edge-bottom) + var(--size)*2 + 18px);max-width:95vw;gap:4px}#hud #siteControls button{padding:6px;gap:3px}}
+@media(max-height:360px){#hud #tools button{width:40px;height:40px;min-width:40px;min-height:40px}}
 </style></head><body>
 <canvas id="view"></canvas><div id="shade"></div>
 <div id="cover"><small>Crônicas do degelo</small><h1>RENASCER</h1><div id="sub">NOVO MUNDO</div>
@@ -2824,7 +2876,7 @@ const fresh=()=>({calendar:240,lamp:false,economy:newEconomy(),zone:0,x:0,y:2,z:
 function read(key,fallback){
  try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}
 }
-const defaultControls={profile:"balanced",bob:.65,size:56,sensitivity:1,quality:1,sound:true,distance:2.85,cameraHeight:.68};
+const defaultControls={profile:"balanced",bob:.65,size:56,stickSize:112,hudOpacity:.78,sensitivity:1,quality:1,sound:true,distance:2.85,cameraHeight:.68};
 let state=read('renascer.coral1',fresh()),settings={...defaultControls,...read('coral.options',{})};
 let saved=!!read('renascer.coral1',null),mode='home',t=0,filmTime=0,shot,afterFilm,toastTimer=0,warning=false;
 let velocity=0,swimming=false,selected=null,lastSave=0;
@@ -2937,11 +2989,16 @@ function footSound(x,z,weight,side,walker=motion){
  }else level.connect(audio.destination);
  hit.start();walker.quiet=.115;
 }
-const keys=new Set();
+const keys=new Set(),heldActions=new Map();
 let stick=null,look=null,axisX=0,axisY=0;
+function movementDiameter(){return clamp(Number(settings.stickSize)||112,88,min(140,innerHeight*.42,innerWidth*.37))}
+function clearStick(){
+ stick=null;axisX=axisY=0;
+ const ring=$('stick');ring.style.left='';ring.style.top='';ring.classList.toggle('held',false);$('nub').style.transform='';
+}
 function release(){
- keys.clear();stick=look=null;axisX=axisY=0;
- $('nub').style.transform='';$('stick').style.left='';$('stick').style.top='';
+ keys.clear();look=null;clearStick();heldActions.clear();
+ for(const id of ['jump','dive'])$(id).classList.toggle('held',false);
 }
 function screen(next){
  if(next!=='game'){cancelClimb();motion.task=null;}
@@ -5109,20 +5166,29 @@ function graphicsMenu(back){
 function saveOptions(){
  try{localStorage.setItem('coral.options',JSON.stringify(settings))}catch{}
 }
+function touchControls(back){
+ panel('Controles de toque','<p>Ajuste o tamanho dos alvos, do analógico e a opacidade. As mudanças valem na história e no cooperativo.</p>');
+ for(const [name,key,low,high,step] of [['Botões','size',48,74,2],['Analógico','stickSize',88,140,4],['Opacidade','hudOpacity',.46,.94,.04]]){
+  const line=document.createElement('p');line.innerHTML=name+' <input type="range" min="'+low+'" max="'+high+'" step="'+step+'" value="'+settings[key]+'"> <output>'+settings[key]+'</output>';
+  line.querySelector('input').oninput=e=>{settings[key]=+e.target.value;line.lastChild.textContent=e.target.value;resize();saveOptions()};
+  $('panel').appendChild(line);
+ }
+ button(settings.lefty?'Movimento à direita':'Movimento à esquerda',()=>{settings.lefty=!settings.lefty;resize();saveOptions();touchControls(back)});
+ button('Restaurar controles de toque',()=>{settings.size=56;settings.stickSize=112;settings.hudOpacity=.78;settings.lefty=false;resize();saveOptions();touchControls(back)});
+ button('Voltar',back,true);
+}
 function options(fromHome=false){
  if(coop)return coopPanel();
  if(!fromHome)save();
  panel(fromHome?'Controles':'Pausa • PAC','<p>Celular · Arraste o analógico para caminhar e até a borda para correr. Deslize do outro lado para olhar. ↑ pula ou sobe. Segure ⇣ para agachar ou ↓ para mergulhar. A mochila abre a oficina. Na jangada, use o analógico para acelerar, dar ré e virar. Solte para frear. No Talude, ↑ ou Espaço aciona o freio.</p><p>PC · WASD move, Shift corre, espaço pula ou sobe, C agacha ou mergulha. Mouse ou setas para olhar. E interage, Tab abre a mochila, R embarca ou desembarca, M abre o mapa do arquipélago, V troca a câmera ao pilotar, F liga a lanterna e Esc pausa. Clique no cenário para capturar o mouse.</p><p>A exploração é em primeira pessoa. Ao pilotar, toque em 1ª ou 3ª para mudar a vista. Na câmera externa, use ◎ ou B para olhar ao redor sem girar o corpo. Repita para centralizar.</p>');
  button('Gráficos e desempenho · '+renderProfile().name,()=>graphicsMenu(()=>options(fromHome)),true);
- for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Balanço da câmera','bob',0,1,.05],['Botões','size',48,74,2],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
+ for(const [name,key,low,high,step] of [['Sensibilidade','sensitivity',.4,2,.1],['Balanço da câmera','bob',0,1,.05],['Distância ao pilotar','distance',1.55,5,.05],['Altura ao pilotar','cameraHeight',.05,1.8,.05]]){
   const line=document.createElement('p');line.innerHTML=name+' <input type="range" min="'+low+'" max="'+high+'" step="'+step+'" value="'+settings[key]+'"> <output>'+settings[key]+'</output>';
   line.querySelector('input').oninput=e=>{settings[key]=+e.target.value;line.lastChild.textContent=e.target.value;resize()};
   $('panel').appendChild(line);
  }
  button('Som '+(settings.sound?'ligado':'desligado'),()=>{settings.sound=!settings.sound;beginAudio();options(fromHome)});
- if(touch)button(settings.lefty?'Movimento à direita':'Movimento à esquerda',()=>{
-  settings.lefty=!settings.lefty;resize();options(fromHome);
- });
+ if(touch)button('Controles de toque',()=>touchControls(()=>options(fromHome)));
  button('Tela cheia',()=>document.documentElement.requestFullscreen?.().catch(()=>{}));
  button('Restaurar ajustes',()=>{
   settings={...defaultControls,showFPS:touch};beginAudio();resetGraphics();saveOptions();options(fromHome);
@@ -5181,28 +5247,29 @@ canvas.onpointerdown=e=>{
  canvas.setPointerCapture(e.pointerId);
  const base={id:e.pointerId,x:e.clientX,y:e.clientY};
  if(e.pointerType!=='mouse'&&(settings.lefty?e.clientX>innerWidth*.56:e.clientX<innerWidth*.44)&&!stick){
-  stick=base;$('stick').style.left=stick.x-56+'px';$('stick').style.top=stick.y-56+'px';
- }else look=base;
+  stick=base;const r=movementDiameter()/2,ring=$('stick');
+  ring.style.left=clamp(stick.x-r,4,innerWidth-2*r-4)+'px';ring.style.top=clamp(stick.y-r,4,innerHeight-2*r-4)+'px';ring.classList.toggle('held',true);
+ }else if(!look&&(e.pointerType==='mouse'||(settings.lefty?e.clientX<=innerWidth*.56:e.clientX>=innerWidth*.44)))look=base;
 };
 document.onmousemove=e=>{if(mode==='game'&&document.pointerLockElement)turn(e.movementX,e.movementY)};
 canvas.onpointermove=e=>{
  if(mode!=='game')return;
  if(stick?.id===e.pointerId){
-  const x=e.clientX-stick.x,y=e.clientY-stick.y,length=max(46,hypot(x,y));
+  const x=e.clientX-stick.x,y=e.clientY-stick.y,length=max(movementDiameter()*46/112,hypot(x,y));
   axisX=x/length;axisY=-y/length;
-  $('nub').style.transform='translate('+axisX*36+'px,'+(-axisY*36)+'px)';
+  $('nub').style.transform='translate('+axisX*movementDiameter()*36/112+'px,'+(-axisY*movementDiameter()*36/112)+'px)';
  }else if(look?.id===e.pointerId&&!document.pointerLockElement){
   turn(e.clientX-look.x,e.clientY-look.y);look.x=e.clientX;look.y=e.clientY;
  }
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
- if(stick?.id===e.pointerId){stick=null;axisX=axisY=0;$('nub').style.transform=''}
+ if(stick?.id===e.pointerId)clearStick();
  if(look?.id===e.pointerId)look=null;
 };
 for(const [id,key] of [['jump','Space'],['dive','KeyC']]){
  const b=$(id);
- b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);keys.add(key)};
- b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>keys.delete(key);
+ b.onpointerdown=e=>{if(heldActions.has(id))return;b.setPointerCapture(e.pointerId);heldActions.set(id,e.pointerId);keys.add(key);b.classList.toggle('held',true)};
+ b.onpointerup=b.onpointercancel=b.onlostpointercapture=e=>{if(e&&heldActions.get(id)!==e.pointerId)return;heldActions.delete(id);keys.delete(key);b.classList.toggle('held',false)};
 }
 window.onkeydown=e=>{
  if(e.repeat||document.activeElement?.tagName==='INPUT')return;
@@ -6066,15 +6133,54 @@ function update(dt){
  if(state.hp<=0){if(coop){state.hp=0;coop.localDown=true;coop.action=null;coop.next=0;release();motion.vx=motion.vz=0;velocity=0;toast('PAC • Aguarde um companheiro ou o resgate automático')}else{state.sailing=false;respawn();toast('Resgate do PAC • progresso preservado')}}
  if(t-lastSave>6){save();lastSave=t}
 }
+
+const controlGlyphs={
+ up:'<path d="M12 20V4m-6 6 6-6 6 6"/>',down:'<path d="M12 4v16m-6-6 6 6 6-6"/>',
+ crouch:'<circle cx="15" cy="5" r="2"/><path d="m9 10 4-2 4 4-5 3 2 5H6m-1-5 4-5 4 5"/>',
+ brake:'<circle cx="12" cy="12" r="7"/><path d="M3 6a11 11 0 0 0 0 12m18-12a11 11 0 0 1 0 12M12 8v8"/>',
+ hand:'<path d="M7 12V7a2 2 0 0 1 4 0v3-5a2 2 0 0 1 4 0v6-3a2 2 0 0 1 4 0v7c0 4-3 6-6 6h-2c-3 0-4-2-7-5l-1-2a2 2 0 0 1 3-2l1 1"/>',
+ hatch:'<rect x="4" y="3" width="16" height="18" rx="4"/><path d="M9 8h6v8H9m6-4h2"/>',
+ talk:'<path d="M4 4h16v12H9l-5 4zM8 8h8m-8 4h5"/>',
+ scan:'<path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m2-4h14"/><circle cx="12" cy="12" r="3"/>',
+ rescue:'<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>',
+ bag:'<rect x="4" y="6" width="16" height="15" rx="4"/><path d="M9 6V3h6v3M7 17v-5h10v5M9 9h6"/>',
+ pause:'<path d="M8 5v14m8-14v14" stroke-width="3.6"/>',
+ orbit:'<circle cx="12" cy="12" r="3"/><path d="M3 12a9 6 0 1 0 18 0c0-4-6-6-9-6M3 12l4-3m-4 3 4 3"/>',
+ rotate:'<path d="M4 12a8 8 0 1 1 2 5m-2-5V5m0 7h7"/>',
+ confirm:'<path d="m4 12 5 5L20 6"/>',cancel:'<path d="m6 6 12 12M18 6 6 18"/>'
+};
+const glyphURLs=Object.fromEntries(Object.entries(controlGlyphs).map(([key,shape])=>[key,'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg>')+'")']));
+function controlFace(id,glyph,short){
+ const b=$(id),face=glyph+'|'+(short||'');
+ if(b.controlFace===face)return;b.controlFace=face;
+ b.style.setProperty('--glyph',glyphURLs[glyph]);
+ if(short)b.setAttribute?.('data-short',short);
+}
+function refreshControlFaces(){
+ const a=$('act').textContent.toLowerCase(),up=$('jump').ariaLabel||'',down=$('dive').ariaLabel||'';
+ controlFace('act',/resgat|socorr/.test(a)?'rescue':/falar|convers/.test(a)?'talk':/cabine|embarc|escotilha|pelágia|descer|sair/.test(a)?'hatch':/painel|pac|estaç|observar|comando/.test(a)?'scan':/subir/.test(a)?'up':'hand');
+ controlFace('jump',up.startsWith('Frear')?'brake':'up',up.startsWith('Frear')?'Frear':up.startsWith('Subir')?'Subir':'Pular');
+ controlFace('dive',down.startsWith('Agachar')?'crouch':'down',down.startsWith('Agachar')?'Agachar':down.startsWith('Descer')?'Descer':'Mergulhar');
+ for(const [id,icon] of [['bag','bag'],['pause','pause'],['orbit','orbit'],['rotateSite','rotate'],['placeSite','confirm'],['cancelSite','cancel']])controlFace(id,icon);
+}
+function vitalsMarkup(){
+ return [['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([label,value])=>{
+  const n=clamp(Math.round(Number(value)||0),0,100);
+  return '<div class="vital-row"><span>'+label+'</span><span class="vital-track" role="meter" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+n+'"><span class="vital-fill" style="width:'+n+'%"></span></span><span class="vital-num">'+n+'</span></div>';
+ }).join('');
+}
+function setVitals(markup){const b=$('stats');if(b.vitals!==markup){b.vitals=markup;b.innerHTML=markup}}
+
 function hud(){
  renderPickupFeed();
  if(coop)return coopHud();
  const g=target();
- $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
- if(impactRecovery()>.32)$('stats').insertAdjacentHTML('beforeend','<small>Recuperando equilíbrio</small>');
- if(state.vigorUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>');
- if(state.hydratedUntil>state.calendar)$('stats').insertAdjacentHTML('beforeend','<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>');
- if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>');
+ let vitalMarkup=vitalsMarkup();
+ if(impactRecovery()>.32)vitalMarkup+='<small>Recuperando equilíbrio</small>';
+ if(state.vigorUntil>state.calendar)vitalMarkup+='<small>Vigor · '+Math.ceil(state.vigorUntil-state.calendar)+' s</small>';
+ if(state.hydratedUntil>state.calendar)vitalMarkup+='<div>Hidratação · '+Math.ceil(state.hydratedUntil-state.calendar)+' s</div>';
+ if(settings.showFPS)vitalMarkup+='<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>';
+ setVitals(vitalMarkup);
  $('camera').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!!motion.transfer;
  $('orbit').hidden=(!state.sailing&&!activeSub()&&!activeAir()&&!activeRover())||!state.third||!!motion.transfer;
  $('orbit').ariaPressed=String(orbit.active);
@@ -6153,6 +6259,7 @@ function hud(){
   $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(swimming?'Sair da água':'Subir desnível');
   $('jump').classList.toggle('cue',true);
  }
+ refreshControlFaces();
  if(t>toastTimer)$('toast').hidden=true;
 }
 // VISÃO projects the observed signal onto the existing ray silhouette.
@@ -8591,7 +8698,9 @@ function resize(){
  if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
  gl.viewport(0,0,canvas.width,canvas.height);
  $('hud').classList.toggle('lefty',touch&&!!settings.lefty);
- $('hud').style.setProperty('--size',settings.size+'px');
+ $('hud').style.setProperty('--size',clamp(Number(settings.size)||56,48,74)+'px');
+ $('hud').style.setProperty('--stick-size',movementDiameter()+'px');
+ $('hud').style.setProperty('--control-alpha',String(clamp(Number(settings.hudOpacity)||.78,.46,.94)));
 }
 window.onresize=resize;
 let meshView=null;
@@ -9077,7 +9186,7 @@ function subHud(){
  '<small>Casco '+floor(integrity(b))+'% · Carga '+floor(b.charge)+'% · '+waterPressure(b.y).toFixed(2)+' bar</small><br>'+
  '<span class="'+(emergency||over?'ascent':'')+'">'+(emergency?'Subida de emergência':over?'Pressão crítica • suba':touch?'↑ subir · ↓ descer':'Espaço sobe · C desce · A/D gira')+'</span>';
  $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Escotilha';
- $('jump').hidden=$('dive').hidden=false;$('dive').textContent='↓';$('dive').ariaLabel='Descer com submersível';
+ $('jump').hidden=$('dive').hidden=false;$('dive').textContent='↓';$('dive').ariaLabel='Descer com submersível';$('jump').ariaLabel='Subir com submersível';
  $('jump').classList.toggle('cue',emergency||over);
  const dock=dockedHabitat(b);
  if(dock){$('goal').innerHTML='<div class="depth">NIMBO · ACOPLADO</div><small>Bateria '+floor(b.charge)+'% · Pelágia '+floor(dock.charge)+'% · '+(dock.charge>27?'Carga por indução':'Reserva de vida protegida')+'</small><br>PAC para desacoplar';$('jump').hidden=$('dive').hidden=true}
@@ -10522,7 +10631,7 @@ function airHud(){
  const dock=airDock(a),job=airMotion.job;
  $('goal').innerHTML='<div class="depth">VÉRTICE · '+(dock?'ANCORADA':job?(job.landing?'POUSO ASSISTIDO':'DECOLAGEM'):(a.grounded?'EM SOLO':Math.round(abs(airMotion.speed)*3.6)+' km/h · '+max(0,a.y).toFixed(1)+' m'))+'</div><small>Casco '+floor(integrity(a))+'% · Carga '+floor(a.charge)+'%</small><br>'+(dock?(hangarReady(dock)?'Abra o PAC para decolar':'Abra a cobertura pelo PAC'):job?'E / toque interrompe':a.charge<.7?'Energia crítica · descida de emergência':airLandingCandidate(a)?(hangarReady(airLandingCandidate(a))?'Plataforma próxima · pare e abra o PAC':'Hangar próximo · abra a cobertura pelo PAC'):touch?'↑ sobe · ↓ desce · analógico pilota':'Espaço sobe · C desce · WASD pilota');
  $('act').hidden=false;$('act').textContent=(touch?'':'E   ')+(job?'Interromper':dock||a.grounded?'Desembarcar':'PAC / pousar');
- $('jump').hidden=$('dive').hidden=!!dock||!!job;$('dive').textContent='↓';$('dive').ariaLabel='Descer com Vértice';
+ $('jump').hidden=$('dive').hidden=!!dock||!!job;$('dive').textContent='↓';$('dive').ariaLabel='Descer com Vértice';$('jump').ariaLabel='Subir com Vértice';
 }
 function airCamera(dt){
  const m=airMotion,tr=m.transfer,a=airVehicle();
@@ -11716,8 +11825,10 @@ function coopTarget(){
 }
 function coopHud(){
  const g=coopTarget(),action=coopInteraction(),room=coop;
- $('stats').innerHTML=[['Vida',state.hp],['Fôlego',state.stamina],['O₂',state.oxygen]].map(([k,v])=>'<div style="display:flex;justify-content:space-between">'+k+'<meter min="0" max="100" value="'+v+'"></meter></div>').join('');
- if(settings.showFPS)$('stats').insertAdjacentHTML('beforeend','<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>');
+ let vitalMarkup=vitalsMarkup();
+ if(settings.showFPS)vitalMarkup+='<small>'+frameRate+' FPS · '+canvas.width+'×'+canvas.height+'<br>'+renderProfile().name+' · '+['Eco','Médio','Máximo'][renderTier]+(imageActive?' · AA':'')+'</small>';
+ setVitals(vitalMarkup);
+ $('jump').classList.toggle('cue',false);
  $('goal').innerHTML='<small>'+room.code+' • '+(room.peers.size+1)+' tripulantes · '+room.credits+' fichas</small><br>'+ (room.localDown?'Aguarde resgate • '+room.remaining+' s':room.status!=='Conectado'?room.status:room.done?'Expedição concluída':coopReady()?'Siga ao ponto de extração':'Fibra '+room.totals.fiber+'/5 · Liga '+room.totals.alloy+'/4');
  $('camera').hidden=$('orbit').hidden=$('siteControls').hidden=true;
  $('jump').hidden=$('dive').hidden=room.localDown;
@@ -11727,6 +11838,7 @@ function coopHud(){
  $('pointer').style.left=clamp(50+b*52*innerHeight/innerWidth,10,90)+'%';
  $('pointer').textContent=(abs(b)>.63?(b>0?'▶ ':'◀ '):'◇ ')+Math.ceil(g.dist)+' m';
  $('pointer').hidden=room.localDown||room.done||!!action;
+ refreshControlFaces();
  if(t>toastTimer)$('toast').hidden=true;
 }
 function coopPanel(map=false){
@@ -11745,6 +11857,7 @@ function coopPanel(map=false){
  button(map?'Atualizar mapa':'Mapa da equipe',()=>coopPanel(true));
  button('Terminal de suprimentos',coopSupplyPanel);
  button('Gráficos e desempenho · '+renderProfile().name,()=>graphicsMenu(()=>coopPanel(map)));
+ if(touch)button('Controles de toque',()=>touchControls(()=>coopPanel(map)));
  button('Lanterna '+(state.lamp?'ligada':'desligada'),()=>{toggleLamp();coopPanel(map)});
  button('Continuar expedição',play,true);
  button('Sair da sala',()=>leaveCoop());
