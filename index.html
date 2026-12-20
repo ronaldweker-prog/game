@@ -2755,6 +2755,14 @@ function chart(){
 function outerSurveyReady(o){
  return !coop&&state.stage>=3&&state.zone===0&&!state.sailing&&!swimming&&!activeSub()&&!activeAir()&&!activeRover()&&hypot(state.x-o.campX,state.z-o.campZ)<3.2&&abs(state.y-o.campY-1.68)<1.5;
 }
+function outerSurveyTarget(){
+ if(motion.transfer||motion.task||draft||motion.scan>.1)return null;
+ return outerIslands.find(o=>{
+  if(!outerSurveyReady(o)||state.outerSurvey?.[o.id])return false;
+  const dx=o.campX-state.x,dz=o.campZ-state.z,d=hypot(dx,dz);
+  return d>.5&&(dx*sin(state.yaw)-dz*cos(state.yaw))/d>.5;
+ })||null;
+}
 function surveyOuter(o){
  if(!outerIslands.includes(o)||!outerSurveyReady(o)||state.outerSurvey?.[o.id])return false;
  state.outerSurvey??={};state.outerSurvey[o.id]={at:state.calendar,temperature:outerTemperature(o,state.x,state.z,localWeather(state.calendar,0))};
@@ -3182,7 +3190,7 @@ function interact(){
   if(collectMarine()){hud();return}
   if(nearSub())return enterExitSub();
   if(nearRaft())return changeCrew();
-  if(nearbyMaterial()<0&&recordWildlife())return;
+  if(nearbyMaterial()<0){const survey=outerSurveyTarget();if(survey&&surveyOuter(survey)){hud();return}if(recordWildlife())return}
  }
  if(!goal.ready&&collectMaterial(nearbyMaterial())){hud();return}
  if(!goal.ready){toast('Siga o marcador dourado');return}
@@ -5260,6 +5268,7 @@ function hud(){
  $('act').hidden=!!motion.transfer||!!motion.task||(!direct&&!g.ready&&!tap&&!boat&&!garden&&!kitchen&&!marine&&id<0);
  $('act').textContent=(touch?'':'E   ')+(g.ready?g.label:direct?direct.label:tap?'Purificador':kitchen?'Cozinha':garden?(garden.bed.growth>=90?'Colheita':'Horta'):marine?(marine.type?'Recuperar liga':'Colher alga'):id>=0?(resources[id][2]?'Liga':'Fibra'):aboard?'Descer':'Embarcar');
  if(!g.ready&&!direct&&!tap&&!garden&&!kitchen&&!marine&&nearSub()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Entrar na cabine'}
+ if($('act').hidden&&!g.ready&&outerSurveyTarget()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Ler estação'}
  if($('act').hidden&&!g.ready&&!motion.transfer&&!motion.task&&wildlifeTarget()){$('act').hidden=false;$('act').textContent=(touch?'':'E   ')+'Observar fauna'}
  if(aboard)$('goal').innerHTML='<small>'+g.area+' · '+Math.round(abs(motion.throttle)*3.6)+' km/h · Casco '+integrity(boat)+'%</small><br>'+g.task;
  const pin=state.pin&&(state.pin.zone??0)===state.zone&&state.pin;
