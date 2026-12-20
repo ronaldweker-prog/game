@@ -650,9 +650,9 @@ void main(){
     vec3 base=i==0?wildFoot0:wildFoot1;
     vec3 axis=i==0?wildAxis0:wildAxis1;
     if(abs(P.y-base.y)<.75){
-     vec2 delta=P.xz-base.xz+sun.xz*.38;
+     vec2 delta=P.xz-base.xz+sun.xz*(axis.y>.5?.13:.38);
      vec2 ellipse=vec2(dot(delta,axis.xz),dot(delta,vec2(axis.z,-axis.x)));
-     float contact=1.-smoothstep(.12,1.,length(ellipse/vec2(.92,.36)));
+     float contact=1.-smoothstep(.12,1.,length(ellipse/(axis.y>.5?vec2(.36,.44):vec2(.92,.36))));
      animalShade=max(animalShade,contact*(1.-smoothstep(.08,.75,abs(P.y-base.y))));
     }
    }
@@ -747,6 +747,15 @@ void main(){
    float wrap=.32+.68*clamp((dot(n,sun)+.4)/1.4,0.,1.);
    c=C*(vec3(.36,.43,.49)+vec3(.82,.69,.56)*wrap)*(.87+.23*coat+detail*(strands-.5)*.25);
    c+=C*.13*pow(1.-abs(dot(n,v)),2.)*max(0.,sun.y);
+  }
+  if(M==45){
+   // Wet chitin: mineral pigmentation and a broad low-energy glint.
+   float fine=1.-smoothstep(.004,.025,length(fwidth(P)));
+   float mottles=noise(P.xz*29.+P.y*17.);
+   float speckle=noise(P.xy*137.+P.z*111.)*fine;
+   float glint=pow(max(0.,dot(reflect(v,n),sun)),19.);
+   c=C*(.36+.73*diffuse)*(.77+.40*mottles+.12*speckle);
+   c+=vec3(.17,.11,.07)*glint*(.50+.50*storm);
   }
   if(M==40){
    float close=1.-smoothstep(5.,16.,dist);
@@ -2381,7 +2390,7 @@ function glacier(){
  seed=savedSeed;
 }
 function makeWorld(){
- ecoRouteCache.clear();ecology();obstacles.length=0;clearForest();palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
+ ecoRouteCache.clear();crabRoutesCache=null;ecology();obstacles.length=0;clearForest();palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
  seed=709;
  const zone=state.zone;
  tri([-1,-1,0],[3,-1,0],[-1,3,0],porcelain,5);
@@ -7961,7 +7970,7 @@ function frame(now){
   for(let i=0;i<2;i++){
    const p=wildShadows[i]?.p;
    gl.uniform3fv(loc['wildFoot'+i],p?[p.x,p.y,p.z]:[0,-500,0]);
-   gl.uniform3fv(loc['wildAxis'+i],p?[p.fx,0,p.fz]:[0,0,1]);
+   gl.uniform3fv(loc['wildAxis'+i],p?[p.fx,p.shellback?1:0,p.fz]:[0,0,1]);
   }
   const [left,right]=shoeShadows;
   const visible=mode==='game'&&!activeSub()&&!activeAir()&&!roverVehicle()&&left.center[1]>-400;
@@ -8537,6 +8546,8 @@ function ecoLandDefault(i){
 function ecology(){
  if(!state.ecology||state.ecology.version!==1||state.ecology.marine?.length!==marineSites.length||!Array.isArray(state.ecology.land)||state.ecology.land.length<outerFirst)state.ecology=ecoInitial();
  else for(let i=state.ecology.land.length;i<islands.length;i++)state.ecology.land.push(ecoLandDefault(i));
+ const mangrove=state.ecology.land[crabIsland];
+ if(!Number.isFinite(mangrove.crabs))mangrove.crabs=12;
  return state.ecology;
 }
 function ecoRecord(marine,i){return ecology()[marine?'marine':'land'][i]}
@@ -8572,6 +8583,12 @@ function advanceEcology(){
    m.food=clamp(m.food+.105*(capacity-m.food)-.45*m.herd+.5*local-1.2*m.stress,5,100);
    m.herd=clamp(m.herd+.075*m.herd*(1-m.herd/(2+5*m.food/100))-.075*m.stress*m.herd,.4,8);
    m.birds=clamp(m.birds+.065*m.birds*(1-m.birds/(3+7*m.food/100))-.065*local*m.birds,.6,11);
+   if(i===crabIsland){
+    // Detritivores depend on the mangrove litter and sediment; gathering
+    // and storms reduce the population and recovery is deliberately slow.
+    const cap=3+15*m.food/100;
+    m.crabs=clamp(m.crabs+.075*m.crabs*(1-m.crabs/cap)-.065*m.stress*m.crabs-.025*local*m.crabs,.35,18);
+   }
    for(let j=i+1;j<islands.length;j++){
     const d=hypot(islands[i][0]-islands[j][0],islands[i][1]-islands[j][1]);
     if(d>80)continue;
@@ -8659,6 +8676,7 @@ function landPose(i,j,clock=state.calendar){
 }
 function tickWildlife(dt){
  if(state.zone!==0||state.stage<3||swimming||state.sailing||activeSub()||activeAir()||airMotion.transfer||subMotion.transfer)return;
+ tickCrabs(dt);
  const i=landRegion(state.x,state.z);
  if(i<0)return;
  const m=ecoRecord(false,i);m.trails??={};
@@ -8808,6 +8826,116 @@ function tideBird(p,detail){
  }
  transformAnimal(start,p);
 }
+// Mangrove shellbacks are an original coastal species, independent of
+// the existing quadruped and bird populations. No per-animal mesh persists.
+const crabIsland=outerFirst+outerIslands.findIndex(o=>o.id==='mangues');
+let crabRoutesCache=null;
+function crabCount(){return clamp(Math.round(ecoRecord(false,crabIsland).crabs*.24),0,4)}
+function crabClear(x,z){
+ const y=floorAt(x,z);
+ if(y<.12||y>1.85||landRegion(x,z)!==crabIsland)return false;
+ if(obstacles.some(o=>o.high>y&&o.low<y+.45&&hypot(o.x-x,o.z-z)<o.radius+.43))return false;
+ if(state.builds.some(b=>b.kind==='Abrigo'&&hypot(x-b.x,z-b.z)<3.1))return false;
+ return !airPads().some(p=>p.zone===0&&hypot(p.x-x,p.z-z)<padRadius+.5);
+}
+function crabRoutes(){
+ if(state.zone!==0)return [];
+ if(crabRoutesCache?.builds===state.builds&&crabRoutesCache?.length===state.builds.length)return crabRoutesCache.routes;
+ const [cx,cz,r]=islands[crabIsland],routes=[];
+ // Search distinct intertidal patches, sampling the same triangular
+ // terrain as the player. The animals stay away from roots and buildings.
+ for(let k=0;k<48&&routes.length<6;k++){
+  const a=k*2.399963,dx=cos(a),dz=sin(a);
+  for(const scale of [.83,.90,.76,.96,.70]){
+   const x=cx+r*scale*dx,z=cz+r*scale*dz,rad=1.04;
+   if(routes.some(q=>hypot(q.x-x,q.z-z)<6))continue;
+   let valid=true;
+   for(let i=0;i<24;i++){
+    const b=i*TAU/24,px=x+cos(b)*rad,pz=z+sin(b)*rad,y=floorAt(px,pz);
+    if(!crabClear(px,pz)||[[-.4,0],[.4,0],[0,-.4],[0,.4]].some(([u,v])=>!crabClear(px+u,pz+v)||abs(floorAt(px+u,pz+v)-y)>.26)){valid=false;break}
+   }
+   if(valid){routes.push({x,z,r:rad});break}
+  }
+ }
+ crabRoutesCache={builds:state.builds,length:state.builds.length,routes};return routes;
+}
+function crabPose(j,clock=state.calendar){
+ const route=crabRoutes()[j];if(!route)return null;
+ const m=ecoRecord(false,crabIsland),track=m.crabTrails?.[j],fear=wildFear(track,clock);
+ const local=clock+j*11.3,phase=local%35,distance=wildTravel(local)*.26+(track?.distance||0);
+ const a=distance/route.r,x=route.x+route.r*cos(a),z=route.z+route.r*sin(a),y=floorAt(x,z);
+ return {x,y,z,fx:cos(a),fz:sin(a),route,distance,fear,j,shellback:true,
+  forage:smoothPart((phase-27)/1.2)*(1-smoothPart((phase-33.5)/1.5))*(1-fear)};
+}
+function crabFoot(p,side,k){
+ const stride=.29,stance=.71,phase=((p.distance/stride+(k%2===0?0:.5)+(side<0?.5:0))%1+1)%1;
+ const d=p.distance-phase*stride+stance*.5*stride;
+ const anchor=v=>{
+  const a=v/p.route.r,c=cos(a),s=sin(a),span=side*(.42-.038*abs(k-1.5)),fore=(1.5-k)*.136;
+  return [p.route.x+(p.route.r+fore)*c+span*s,p.route.z+(p.route.r+fore)*s-span*c];
+ };
+ let world=anchor(d),lift=0;
+ if(phase>=stance){const q=(phase-stance)/(1-stance);world=mix(world,anchor(d+stride),smoothPart(q));lift=sin(PI*q)*(.056+.048*p.fear)}
+ const dx=world[0]-p.x,dz=world[1]-p.z,ground=floorAt(...world);
+ return {world,lift,ground,local:[dx*p.fz-dz*p.fx,ground-p.y+.018+lift,dx*p.fx+dz*p.fz]};
+}
+function shellback(p,detail){
+ const start=cursor,seg=detail?14:8,shell=[.43,.205,.11],rust=[.64,.29,.12],joint=[.20,.12,.09],cream=[.78,.59,.37],black=[.05,.042,.035];
+ const feet=[];let mean=0;
+ for(const side of [-1,1])for(let k=0;k<4;k++){const foot=crabFoot(p,side,k);feet.push({side,k,foot:foot.local});mean+=(foot.ground-p.y)/8}
+ const h=.245+mean-.037*p.forage+.012*sin(p.distance*21);
+ // Flattened, asymmetric mineralized shell with contrasting rim, belly,
+ // raised growth ridges and eye stalks. Eight independent jointed legs.
+ oval([0,h,0],[.255,.132,.195],shell,45,seg,.075);
+ oval([0,h-.067,-.003],[.222,.060,.164],cream,45,seg,.02);
+ for(const side of [-1,1]){
+  rod([side*.06,h+.113,.126],[side*.205,h+.050,.051],.019,.013,rust,45,8);
+  rod([side*.20,h+.02,.11],[side*.252,h-.028,-.07],.022,.012,rust,45,8);
+  const eye=[side*.079,h+.070,.173],tip=add(eye,[side*.024,.091-.02*p.fear,.063]);
+  rod(eye,tip,.017,.012,rust,45,8);
+  oval(tip,[.025,.025,.032],black,0,detail?10:6);
+  if(detail)oval(add(tip,[.004,.009,.024]),[.008,.008,.006],porcelain,0,6);
+ }
+ for(const {side,k,foot} of feet){
+  const root=[side*.197,h-.035,(1.5-k)*.082];
+  const knee=[side*.32,h+.033,(1.5-k)*.125-.015];
+  const ankle=mix(knee,foot,.61);ankle[1]+=.018;
+  rod(root,knee,.034,.024,rust,45,detail?8:6);
+  if(detail)oval(knee,[.027,.026,.027],joint,45,8);
+  rod(knee,ankle,.023,.013,shell,45,detail?8:6);
+  rod(ankle,foot,.012,.003,joint,45,6);
+ }
+ // Claws articulate independently during feeding and threat response.
+ for(const side of [-1,1]){
+  const wave=(.5+.5*sin(p.distance*8+side*1.4))*p.forage;
+  const elbow=[side*.27,h-.042,.184],claw=[side*.234,h+.035+.10*p.fear,.294+.038*wave];
+  rod([side*.16,h-.02,.115],elbow,.045,.035,rust,45,8);
+  rod(elbow,claw,.034,.047,shell,45,8);
+  const size=side===1?1.18:.91;
+  oval(claw,[.083*size,.061*size,.10*size],rust,45,seg);
+  const gape=.036+.032*wave+.043*p.fear;
+  for(const s of [-1,1]){
+   const root=add(claw,[s*.042*size,0,.055*size]),tip=add(claw,[s*gape,h*.015,.205*size]);
+   const bend=add(claw,[s*(.058+gape*.25)*size,.006,.142*size]);
+   rod(root,bend,.042*size,.025*size,rust,45,8);
+   rod(bend,tip,.025*size,.005*size,cream,45,8);
+  }
+ }
+ transformAnimal(start,p);
+}
+function tickCrabs(dt){
+ if(hypot(state.x-islands[crabIsland][0],state.z-islands[crabIsland][1])>islands[crabIsland][2]+3)return;
+ const m=ecoRecord(false,crabIsland);m.crabTrails??={};
+ for(let j=0;j<crabCount();j++){
+  const p=crabPose(j);if(!p)continue;
+  const d=hypot(state.x-p.x,state.z-p.z),loud=hypot(motion.vx,motion.vz)>2.7;
+  const target=smoothPart(1-d/(loud?5:2.8))*(motion.crouch>.65?.45:1),previous=m.crabTrails[j];
+  if(!previous&&target<.001)continue;
+  const fear=approach(p.fear,target,target>p.fear?6:1.8,dt);
+  m.crabTrails[j]={fear,at:state.calendar,distance:(previous?.distance||0)+fear*dt*.65};
+ }
+}
+
 function coastWildlife(cam,planes){
  if(state.stage<3||cam.eye[1]<-.8)return;
  for(const [i,[x,z,r,h]] of islands.entries()){
@@ -8819,6 +8947,11 @@ function coastWildlife(cam,planes){
    duneRunner(p,range<12);
    if(range<20)wildShadows.push({p,range});
   }
+  if(i===crabIsland&&d<r+8)for(let j=0;j<crabCount();j++){
+   const p=crabPose(j);if(!p||!inView(planes,p.x,p.y+.3,p.z,.8))continue;
+   const range=hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2]);
+   if(range<19){shellback(p,range<6);if(range<8)wildShadows.push({p,range})}
+  }
   for(let j=0;j<landVisibleCount(i,true);j++){
    const p=birdPose(i,j);if(inView(planes,p.x,p.y,p.z,1.25))
     tideBird(p,hypot(p.x-cam.eye[0],p.y-cam.eye[1],p.z-cam.eye[2])<13);
@@ -8829,6 +8962,14 @@ function wildlifeTarget(){
  if(state.stage<3||state.zone!==0||swimming||state.sailing||activeSub()||subMotion.transfer||motion.transfer)return null;
  const i=landRegion(state.x,state.z);if(i<0)return null;
  const cam=camera(),m=ecoRecord(false,i);let best=null,cost=Infinity;
+ if(i===crabIsland&&m.seen?.crab==null)for(let j=0;j<crabCount();j++){
+  const p=crabPose(j);if(!p)continue;
+  const point=[p.x,p.y+.31,p.z],delta=sub(point,cam.eye),d=hypot(...delta);
+  if(d<.2||d>5)continue;
+  const aim=delta.reduce((sum,v,k)=>sum+v*cam.forward[k],0)/d;
+  if(aim<.92||d-aim*3>=cost||cameraLimit(cam.eye,delta)<.98)continue;
+  best={i,bird:false,crab:true,p};cost=d-aim*3;
+ }
  for(const bird of [false,true]){
   if(m.seen?.[bird?'bird':'runner']!=null)continue;
   for(let j=0;j<landVisibleCount(i,bird);j++){
@@ -8845,9 +8986,9 @@ function wildlifeTarget(){
 function recordWildlife(){
  const p=wildlifeTarget();if(!p)return false;
  const m=ecoRecord(false,p.i);m.seen??={};
- m.seen[p.bird?'bird':'runner']=state.calendar;
+ m.seen[p.crab?'crab':p.bird?'bird':'runner']=state.calendar;
  motion.scan=.85;chime(784,.28);save();
- toast('PAC • '+(p.bird?'Ave de maré':'Corredor das dunas')+' catalogado');return true;
+ toast('PAC • '+(p.crab?'Caranguejo de âmbar':p.bird?'Ave de maré':'Corredor das dunas')+' catalogado');return true;
 }
 function ecologyPanel(){
  advanceEcology();
@@ -8855,7 +8996,7 @@ function ecologyPanel(){
  panel('PAC • Observatório natural','<p>'+seen+' registros de fauna terrestre e aérea. Observe animais a curta distância, com a mira livre. As estimativas refletem alimento, clima, extração e deslocamento.</p>');
  for(const [i,m] of e.land.entries()){
   if(!Object.keys(m.seen||{}).length)continue;
-  $('panel').insertAdjacentHTML('beforeend','<p><strong>'+landNames[i]+'</strong><br><small>Vegetação '+Math.round(m.food)+'%'+(m.seen.runner!=null?' · Corredores ~'+Math.round(m.herd):'')+(m.seen.bird!=null?' · Aves ~'+Math.round(m.birds):'')+'</small></p>');
+  $('panel').insertAdjacentHTML('beforeend','<p><strong>'+landNames[i]+'</strong><br><small>Vegetação '+Math.round(m.food)+'%'+(m.seen.runner!=null?' · Corredores ~'+Math.round(m.herd):'')+(m.seen.bird!=null?' · Aves ~'+Math.round(m.birds):'')+(m.seen.crab!=null?' · Caranguejos de âmbar ~'+Math.round(m.crabs):'')+'</small></p>');
  }
  for(const [i,m] of e.marine.entries()){
   if(marineRecord(i)?.seenAt==null)continue;
