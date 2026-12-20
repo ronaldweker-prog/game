@@ -1,0 +1,44 @@
+require('./jogo.cjs')(`
+state=fresh();saved=false;start();
+assert.equal(mode,'game');assert.equal(state.stage,0);assert.ok(wreckPresent());
+assert.equal(state.yaw,PI);assert.ok(!target().ready);assert.ok(target().task.includes('rampa'));
+const before=state.z;
+keys.add('KeyW');
+for(let i=0;i<320&&state.z<29.5;i++)update(1/60);
+release();
+assert.ok(state.z>29.1,[state.x,state.y,state.z,before]);
+assert.ok(wreckInside());assert.ok(abs(state.y-(wreck.deck+1.68))<.12);
+assert.ok(wreckRadioReady());hud();assert.equal($('act').hidden,false);assert.ok($('act').textContent.includes('Ligar rádio'));
+assert.ok(ceilingAt(0,26)===wreck.roof);
+assert.ok(cameraLimit([0,2.5,26],[5,0,0])<.6);
+const cameraBefore=camera().eye;
+state.yaw=0;assert.ok(!wreckRadioReady());state.yaw=PI;
+$('act').onclick();assert.equal(mode,'panel');assert.equal(state.stage,1);assert.ok($('panel').innerHTML.includes('Lia'));
+assert.ok(read('renascer.coral1').wreckIntro);
+buttons.findLast(b=>b.textContent==='Continuar exploração').onclick();
+assert.equal(mode,'game');assert.ok(hypot(...sub(camera().eye,cameraBefore))<.03);
+state.yaw=0;keys.add('KeyW');
+for(let i=0;i<420&&state.z>18;i++)update(1/60);release();
+assert.ok(state.z<19,[state.x,state.z]);assert.ok(!wreckInside());
+for(let i=0;i<5;i++){
+ const g=target();assert.ok(g.id>=0);
+ Object.assign(state,{x:g.x,z:g.z,y:supportAt(g.x,g.z)+1.68});
+ interact();assert.notEqual(mode,'film');
+}
+assert.equal(state.stage,2);assert.equal(state.fiber,3);assert.equal(state.alloy,2);
+inventory();const craft=buttons.findLast(b=>b.textContent.startsWith('Montar respirador'));
+assert.ok(craft&&!craft.disabled);
+state.alloy=1;craft.onclick();assert.equal(state.stage,2);assert.equal(state.fiber,3);
+state.alloy=2;craft.onclick();assert.equal(mode,'game');assert.equal(state.stage,3);
+assert.equal(state.fiber,0);assert.equal(state.alloy,0);assert.ok(wreckPresent());
+save();state=read('renascer.coral1');makeWorld();assert.ok(wreckPresent());
+assert.ok(!clearHull(null,0,26,0,0,true));
+state.stage=3;Object.assign(state,{x:6,z:-3,y:supportAt(6,-3)+1.68});
+interact();assert.equal(state.stage,4);assert.equal(mode,'panel');
+buttons.findLast(b=>b.textContent==='Continuar exploração').onclick();assert.equal(mode,'game');
+state.x=1;state.z=-29;state.y=target().y;
+interact();assert.equal(state.stage,5);assert.equal(mode,'film');skip();assert.equal(mode,'game');
+state=fresh();state.stage=4;state.builds=[{kind:'Abrigo',x:0,z:6,heading:0}];saved=true;start();makeWorld();
+assert.ok(!wreckPresent());assert.equal(state.builds.length,1);assert.equal(wreckFloor(0,25),-Infinity);
+`);
+console.log('Campanha: caminhada real pela rampa e cabine, rádio, coleta e receita sem filmes, descoberta, save legado OK');

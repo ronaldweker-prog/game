@@ -2828,6 +2828,139 @@ function glacier(){
  }
  seed=savedSeed;
 }
+// A coastal survey vessel, stranded after the collapse. Full-scale
+// walkable deck, fixed collision geometry and the actual radio console.
+// Only campaign worlds explicitly initialized with this layout receive it.
+const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,1.86,30.82]};
+function wreckPresent(){return state.zone===0&&state.wreckIntro===true&&!coop}
+function wreckInside(x=state.x,z=state.z){return wreckPresent()&&abs(x)<2.56&&z>23.45&&z<31.79}
+function wreckFloor(x,z){
+ if(!wreckPresent())return -Infinity;
+ if(abs(x)<=wreck.half&&z>=wreck.front&&z<=wreck.back)return wreck.deck;
+ if(abs(x)<=1.08&&z>=19&&z<wreck.front){const shore=floorAt(0,19)+.04;return shore+(wreck.deck-shore)*(z-19)/(wreck.front-19)}
+ return -Infinity;
+}
+function wreckRoof(x,z){return wreckPresent()&&abs(x)<2.76&&z>wreck.door&&z<31.95?wreck.roof:Infinity}
+function wreckRadioReady(){
+ if(!wreckInside()||swimming||state.sailing)return false;
+ const [x,y,z]=wreck.radio,dx=x-state.x,dz=z-state.z;
+ return hypot(dx,dz)<1.77&&abs(y-state.y)<1.2&&
+  (dx*sin(state.yaw)-dz*cos(state.yaw))>.25*hypot(dx,dz);
+}
+function wreckRadio(){
+ if(!wreckRadioReady())return false;
+ if(state.stage===0){chime(176,.18);chime(392,.26);nextStage();return true}
+ storyRecord(story[0],play);return true;
+}
+function drawWreckRadio(){
+ const on=state.stage>0;
+ const y=wreck.deck+1.28,z=31.23;
+ if(on)for(let i=0;i<9;i++){
+  const x=-.45+i*.1,h=.04+.16*abs(sin(i*1.73+t*2.2));
+  quad([x,y,z],[x,y+h,z],[x+.045,y+h,z],[x+.045,y,z],aqua,4,[0,0,-1]);
+ }
+ else oval([0,y+.09,z],[.035,.035,.014],amber,4,8);
+}
+function wreckShell(){
+ const {half:w,front:f,back:b,deck:d,roof:r,door:a}=wreck;
+ const steel=[.32,.42,.45],shell=[.62,.67,.63],dark=[.075,.13,.15],seal=[.11,.19,.20],rust=[.52,.23,.085],yellow=[.91,.56,.14];
+ const box=(x,X,y,Y,z,Z,col,mat=39)=>{
+  const A=[x,y,z],B=[X,y,z],C=[X,y,Z],D=[x,y,Z],E=[x,Y,z],F=[X,Y,z],G=[X,Y,Z],H=[x,Y,Z];
+  quad(A,E,F,B,col,mat,[0,0,-1]);quad(B,F,G,C,col,mat,[1,0,0]);quad(C,G,H,D,col,mat,[0,0,1]);quad(D,H,E,A,col,mat,[-1,0,0]);
+  quad(E,H,G,F,col,mat,[0,1,0]);quad(D,A,B,C,col,mat,[0,-1,0]);
+ };
+ const line=(p,q,r,col,mat=39)=>rod(p,q,r,r,col,mat,8);
+ const wall=(x,z,X,Z,low,high,radius=.22)=>{
+  const n=max(1,Math.ceil(hypot(X-x,Z-z)/.30));
+  for(let j=0;j<=n;j++)block(x+(X-x)*j/n,z+(Z-z)*j/n,radius,low,high,true,wreck);
+ };
+ // Tapered lower hull with welded chines; no scaled-up capsule.
+ const sections=[[f,.94,-.62],[f+1.1,2.4,-1.1],[f+2.6,w,-1.34],[b-1.2,w,-1.3],[b,2.45,-.8]];
+ for(let i=1;i<sections.length;i++){
+  const [z,u,k]=sections[i-1],[Z,U,K]=sections[i];
+  for(const sign of [-1,1]){
+   quad([sign*u,d,z],[sign*U,d,Z],[sign*U*.67,K,Z],[sign*u*.67,k,z],steel,39);
+   quad([sign*u,d-.24,z],[sign*U,d-.24,Z],[sign*U*.88,d-.48,Z],[sign*u*.88,d-.48,z],rust,39);
+   quad([0,k-.33,z],[sign*u*.67,k,z],[sign*U*.67,K,Z],[0,K-.33,Z],dark,39);
+  }
+ }
+ box(-w,w,d-.13,d,f,b,steel);
+ // Accessible bow ramp conforms to the beach and deck support heights.
+ const shore=floorAt(0,19)+.04;
+ quad([-1.08,shore,19],[1.08,shore,19],[1.08,d,f],[-1.08,d,f],shell,39,[0,1,0]);
+ for(let j=0;j<12;j++){
+  const z=19+(f-19)*j/12,y=shore+(d-shore)*j/12+.012;
+  box(-.98,.98,y,y+.012,z,z+.035,dark);
+ }
+ for(const sign of [-1,1]){
+  line([sign*1.07,shore+.68,19],[sign*1.07,d+.68,f],.036,steel);
+  for(const z of [19,20.25,f])line([sign*1.07,wreckFloor(sign*1.07,z),z],[sign*1.07,wreckFloor(sign*1.07,z)+.68,z],.035,steel);
+  wall(sign*1.12,19,sign*1.12,f,min(shore,d)-.35,max(shore,d)+.72,.11);
+  // Hull sides cover the waterline and keep swimmers from snapping onto deck.
+  wall(sign*w,f,sign*w,b,-1.55,r);
+  // Open shattered glazing: real apertures look out over the ocean
+  // instead of opaque painted screens. Continuous lower rim stops walking out.
+  const loX=sign<0?-w:w-.18,hiX=sign<0?-w+.18:w;
+  box(loX,hiX,d,d+1.45,a,b-.38,shell);
+  box(loX,hiX,d+2.32,r-.18,a,b-.38,shell);
+  let end=a;
+  for(let z=a+.7;z+.91<b-.38;z+=1.38){
+   box(loX,hiX,d+1.45,d+2.32,end,z,shell);
+   const x=sign*(w+.015),X=sign*(w-.205);
+   box(min(x,X),max(x,X),d+1.41,d+1.51,z,z+.91,seal);
+   box(min(x,X),max(x,X),d+2.25,d+2.36,z,z+.91,seal);
+   box(min(x,X),max(x,X),d+1.51,d+2.25,z,z+.065,seal);
+   box(min(x,X),max(x,X),d+1.51,d+2.25,z+.845,z+.91,seal);
+   if(floor((z-a)/1.38)%2===0){
+    // A jagged fragment remains in the corner of the damaged window.
+    tri([sign*(w-.08),d+1.51,z+.065],[sign*(w-.08),d+1.75,z+.065],[sign*(w-.08),d+1.51,z+.32],[.20,.37,.39],38,[sign,0,0]);
+   }
+   end=z+.91;
+  }
+  if(end<b-.38)box(loX,hiX,d+1.45,d+2.32,end,b-.38,shell);
+  // Interior wall panelling and structural ribs, below the glazing.
+  const x=sign*(w-.19);
+  for(let z=a+.55;z<b-.45;z+=1.45){
+   line([x,d+.04,z],[x,r-.2,z],.038,dark);
+   box(min(x,x-sign*.035),max(x,x-sign*.035),d+.27,d+.36,z,z+1.05,yellow);
+  }
+  // Bow railings leave a central gap to walk through.
+  wall(sign*1.07,f,sign*w,f,-1.55,d+.82,.18);
+  line([sign*1.1,d+.8,f],[sign*w,d+.8,f],.037,steel);
+  for(const u of [1.1,1.94,2.65])line([sign*u,d,f],[sign*u,d+.8,f],.034,steel);
+  // Cabin bulkhead and collision with an actual 1.7 m central doorway.
+  const lo=sign<0?-w:.85,hi=sign<0?-.85:w;
+  box(lo,hi,d,r-.08,a,a+.19,shell);
+  wall(lo,a,hi,a,d-.16,r,.16);
+  box(sign<0?-.89:.83,sign<0?-.83:.89,d,d+2.32,a-.05,a+.20,yellow);
+ }
+ box(-.85,.85,d+2.3,r,a,a+.19,shell);
+ box(-w,w,d,r,b-.38,b-.18,shell);wall(-w,b-.24,w,b-.24,-1.55,r,.21);
+ box(-w-.08,w+.08,r,r+.16,a-.12,b-.12,steel);
+ // Raised roof ribs and aerial outside; warm emergency lighting inside.
+ for(const z of [a+.8,a+3,a+5.2,b-.85]){
+  box(-w,w,r+.16,r+.22,z,z+.13,dark);
+  line([-2.05,r-.035,z],[2.05,r-.035,z],.035,[.53,.76,.70],4);
+ }
+ line([1.4,r+.2,b-1.22],[1.4,r+1.9,b-1.22],.045,steel);
+ line([.83,r+1.64,b-1.22],[1.98,r+1.64,b-1.22],.026,steel);
+ oval([1.4,r+1.93,b-1.22],[.082,.08,.082],amber,4,10);
+ // Interior floor lanes with non-slip strips; a central aisle remains clear.
+ for(let z=f+.3;z<b-.2;z+=.66)for(const sign of [-1,1]){
+  box(sign<0?-1.85:1.05,sign<0?-1.05:1.85,d+.002,d+.006,z,z+.52,dark);
+ }
+ // A console stands inside the rearmost cabin, not in the inventory menu.
+ box(-1.63,1.63,d,d+.95,31.03,31.86,dark);
+ box(-1.79,1.79,d+.95,d+1.15,30.82,31.92,steel);
+ wall(-1.65,31.10,1.65,31.10,d,d+1.12,.18);
+ box(-.62,.62,d+1.15,d+1.69,31.27,31.48,dark);
+ box(-.53,.53,d+1.23,d+1.60,31.245,31.26,[.035,.22,.23],39);
+ for(const sign of [-1,1]){
+  for(let i=0;i<4;i++)box(sign*.9-.06,sign*.9+.06,d+1.04,d+1.16,30.93+i*.145,30.99+i*.145,i===1?amber:metal,i===1?4:0);
+  box(sign<0?-1.8:1.4,sign<0?-1.4:1.8,d+.2,d+.85,26.4,28.1,steel);
+  wall(sign*1.6,26.45,sign*1.6,28.05,d,d+.85,.23);
+ }
+}
 function makeWorld(){
  pickupFeed.length=0;renderPickupFeed();
  ecoRouteCache.clear();crabRoutesCache=null;ecology();obstacles.length=0;clearForest();palmRanges.length=0;for(const p of palmLOD)p.count=0;tufts=null;outerTufts=null;platform=null;clearFrontier();
@@ -2888,6 +3021,7 @@ function makeWorld(){
   for(const port of ports){
    if(port.x===-4||state.ending>=0)capsule(port.x,port.z);
   }
+  if(wreckPresent())wreckShell();
   relay(6,-3,2.8);relay(1,-29,3.7);
   for(let i=0;i<52;i++){
    const a=i*2.4,r=5+random()*11,x=cos(a)*r,z=-29+sin(a)*r,y=height(x,z);
@@ -3190,6 +3324,7 @@ function sheltered(){
  if(hangarShelter())return true;
  if(state.zone===1)return true;
  if(state.zone!==0)return false;
+ if(wreckInside())return true;
  return state.builds.some(b=>{
   const dx=state.x-b.x,dz=state.z-b.z;
   if(b.kind==='Abrigo')return underRoof(b);
@@ -3589,11 +3724,13 @@ function start(){
  centerView();
  if(state.free)return play();
  if(state.ending>=0)return finale();
- if(saved)return state.stage===9?choice():play();
- respawn();save();
- scene('Prólogo • 42 anos após o degelo','Seu barco encalhou. No rádio, uma voz chama seu nome. É Lia, sua irmã, desaparecida antes de você nascer.',()=>{
-  play();toast(touch?'Arraste o analógico e olhe pelo lado oposto':'WASD para andar • Arraste o mouse para olhar • E para agir');
- });
+ if(state.stage===0&&!state.wreckIntro){
+  state.wreckIntro=true;makeWorld();
+  if(!saved){respawn();state.yaw=PI;}
+  save();
+ }
+ if(saved&&state.stage!==0)return state.stage===9?choice():play();
+ play();if(state.stage===0)toast('Siga a rampa do barco encalhado. O rádio ainda pode funcionar.');
 }
 $('play').onclick=start;
 function respawn(){
@@ -3608,7 +3745,7 @@ function respawn(){
  velocity=0;swimming=false;
 }
 function nextStage(){
- const previous=story[state.stage++];
+ const found=state.stage,previous=story[state.stage++];
  if(state.stage===5||state.stage===7||state.stage===8){
   state.zone++;respawn();makeWorld();
  }
@@ -3616,13 +3753,29 @@ function nextStage(){
  if(state.stage===7)state.hp=100;
  if(state.stage===8){state.clock=0;delete state.foresightUntil;delete state.hit;}
  if(state.zone!==0)state.sailing=false;
- save();scene(previous[5],previous[6],state.stage===9?choice:play);
+ save();
+ // Only encounters and the final discovery are directed scenes. Resource
+ // gathering, assembly and radio transmissions do not take the camera.
+ if(found===1||found===2){play();toast(found===1?'Materiais reunidos • abra a mochila para fabricar':'Respirador equipado • prossiga até a antena');return}
+ if(found===0||found===3||found===6||found===7){
+  storyRecord(previous,play);return
+ }
+ scene(previous[5],previous[6],state.stage===9?choice:play);
+}
+function storyRecord(record,back){
+ panel(record[5],'<small>Registro de campo · arquivado no PAC</small><p>'+record[6]+'</p>');
+ button('Continuar exploração',back,true);
 }
 function target(){
  if(coop)return coopTarget();
  if(state.free)return portGoal();
  let [area,task,label,x,z]=story[state.stage];
  let id=-1;
+ if(state.stage===0&&wreckPresent()){
+  const inside=wreckInside(),onDeck=wreckFloor(state.x,state.z)>-Infinity;
+  const [x,y,z]=inside?wreck.radio:[0,wreck.deck+1.45,onDeck?24:19];
+  return {area:'Embarcação encalhada',task:inside?'Aproxime-se do rádio da cabine':onDeck?'Entre pela porta da cabine':'Suba pela rampa de acesso',label:'Ligar rádio',x,y,z,dist:hypot(x-state.x,y-state.y,z-state.z),id:-1,ready:wreckRadioReady()};
+ }
  if(state.stage===1){
   let distance=Infinity;
   resources.forEach(([a,b,type],i)=>{
@@ -3800,6 +3953,7 @@ function interact(){
  if(activeHabitat())return habitatPanel();
  if(activeSub())return enterExitSub();
  if(draft)return finishSite(true);
+ if(wreckRadioReady())return wreckRadio();
  let goal=target();
  if(motion.transfer||motion.task)return;
  if(!goal.ready){
@@ -4575,11 +4729,11 @@ function deckAt(x,z,stairsOnly=false){
  }
  return -Infinity;
 }
-function supportAt(x,z){const h=activeHabitat();if(h)return h.y;return max(floorAt(x,z),airSupport(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
+function supportAt(x,z){const h=activeHabitat();if(h)return h.y;return max(floorAt(x,z),swimming&&state.y<.6?-Infinity:wreckFloor(x,z),airSupport(x,z),state.zone===0?deckAt(x,z):terminalAt(x,z))}
 function ceilingAt(x,z){
  const h=activeHabitat();if(h)return h.y+2.43;
  if(state.zone!==0)return Infinity;
- let limit=Infinity;
+ let limit=wreckRoof(x,z);
  for(const {b,c,s,eave} of cabins){
   const dx=x-b.x,dz=z-b.z;
   if(abs(dx)>3||abs(dz)>3)continue;
@@ -5019,6 +5173,16 @@ function inventory(){
  if(activeSub())return subPanel();
  panel('Relógio • PAC','<small>'+target().area+'</small><p>Fibras '+state.fiber+'　 Liga '+state.alloy+'　 Essências '+max(0,state.stage-4)+'/5</p><p>'+target().task+'</p>');
  guideMenu();
+ if(state.stage<3&&!state.free){
+  $('panel').insertAdjacentHTML('beforeend','<p>Equipamento de campo · '+(state.stage<2?'Respirador: não montado':'Receita desbloqueada')+'</p>');
+  if(state.stage===0)$('panel').insertAdjacentHTML('beforeend','<small>Entre na embarcação e ligue o rádio para obter a primeira missão.</small>');
+  if(state.stage===2)button('Montar respirador • 3 fibras + 2 ligas',()=>{
+   if(state.stage!==2||state.fiber<3||state.alloy<2)return;
+   state.fiber-=3;state.alloy-=2;nextStage();
+  },true).disabled=state.fiber<3||state.alloy<2;
+  if(state.stage>0)button('Diário de Lia',()=>{panel('Registros recuperados',story.slice(0,state.stage).map(s=>'<small>'+s[5]+'</small><p>'+s[6]+'</p>').join(''));button('Voltar',inventory)});
+  button('Mapa e frota',chart);button('Voltar à exploração',play,true);return;
+ }
  if(state.zone===0&&state.stage>=3)button('Talude 6×6 • veículo terrestre',roverPanel);
  if(airZone()&&state.stage>=(state.zone===0?3:7))button('Hangar Vértice • aeronave e plataformas',airPanel);
  if(state.zone===3)$('panel').insertAdjacentHTML('beforeend','<p>'+ (state.liner?'Forro térmico instalado':'Traje básico')+' · Frio '+floor(state.cold||0)+'%</p><small>Entre nos círculos âmbar para recuperar calor. O frio atrasa a recuperação do fôlego e, em 100%, tira vida. Os aquecedores não bloqueiam os pulsos.</small>');
@@ -5037,9 +5201,6 @@ function inventory(){
  button(state.lamp?'Desligar lanterna':'Ligar lanterna',()=>{toggleLamp();play()});
  button('Personalizar tripulante',characterMenu);
  if(state.free)button('Mapa de rotas e contratos',logbook,true);
- if(state.stage===2)button('Fabricar respirador • 3 fibras + 2 ligas',()=>{
-  state.fiber-=3;state.alloy-=2;nextStage();
- },true);
  if(state.stage>=3)$('panel').insertAdjacentHTML('beforeend','<p>Respirador equipado • '+(state.zone===0?'Entre no mar e mantenha ↓ ou C para mergulhar.':'Arquivo de Lia sincronizado.')+'</p>');
  if(state.zone===0&&state.stage>=3){
   const home=state.builds.find(underRoof);
@@ -5124,6 +5285,11 @@ function overlapHull(x,z,yaw,w,l,b){
             v+l*parallel+w*across-abs(dz*a-dx*h));
 }
 function clearHull(boat,x,z,yaw,tier,building=false){
+ if(wreckPresent()){
+  const r=hypot(beam[tier],lengthZ[tier]);
+  const gap=(x,z)=>hypot(max(0,abs(x)-wreck.half),max(0,wreck.front-z,z-wreck.back));
+  if(gap(x,z)<r&&(building||!boat||gap(x,z)<gap(boat.x,boat.z)-.00001))return false;
+ }
  const parked=state.sub;
  if(parked&&parked.y> -2.75){
   const radius=hypot(beam[tier],lengthZ[tier])+1.65;
@@ -6358,7 +6524,7 @@ function hud(){
  const boat=nearRaft();
  const aboard=state.sailing;
  $('jump').hidden=aboard;$('jump').ariaLabel=swimming?'Subir':'Pular';
- const direct=!g.ready&&(facingLia()?{label:'Falar com Lia'}:stationTarget());
+ const direct=!g.ready&&(wreckRadioReady()?{label:'Rádio da cabine'}:facingLia()?{label:'Falar com Lia'}:stationTarget());
  const tap=!g.ready&&facingPurifier();
  const garden=!g.ready&&!tap&&facingGarden();
  const kitchen=!g.ready&&!tap&&!garden&&facingGarden('kitchen');
@@ -8688,6 +8854,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
+  if(wreckPresent()&&inView(planes,...wreck.radio,1.4))drawWreckRadio();
   for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,h.dock?10:7)){drawHabitat(h,cam);if(h.dock)drawDock(h,cam)}
   if(s.sub&&(activeSub()||subMotion.transfer||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,mode==='game'&&(subMotion.transfer?subTransferProgress()>.65:activeSub()&&subMotion.cabin));
   for(const b of s.builds){
@@ -8730,7 +8897,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  if(mode==='game'){
   drawCoopAvatars(planes);
   const g=target();
-  if(!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
+  if(!(s.stage===0&&wreckPresent())&&!draft&&!activeHabitat()&&!habTransfer&&!g.ready&&inView(planes,g.x,g.y+1,g.z,.55))oval([g.x,g.y+1+.22*sin(t*2),g.z],[.135,.28,.135],amber,4,8);
   const playerStart=cursor;
   if(roverMotion.transfer)roverTransferHands(cam);
  else if(activeRover()){}

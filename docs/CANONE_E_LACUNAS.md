@@ -18,6 +18,11 @@
 - **Câmeras e acessibilidade:** primeira pessoa jogável com mãos/equipamentos, terceira pessoa jogável com ajustes de ângulo/altura/distância, câmera de observação e câmeras coerentes de veículos/aeronaves/embarcações/bases; controles personalizáveis, interface Android por toque e PC por teclado/mouse.
 - **Android prioritário**, visando POCO M7 Pro 5G com 12 GB de RAM: visual bonito **com otimização**. PC também previsto. A meta de 30 FPS precisa de testes reais, não é desempenho medido. Não depender de PlayDrop nem Unreal.
 
+## CONFIRMADO — retorno de Ronald (20/12/2026)
+- Naves e barcos grandes devem ter escala humana, acesso físico, interiores caminháveis, equipamento e rádio funcional embarcado. O jogador deve construir e evoluir pelo inventário, com progressão clara em lugar de menus desordenados.
+- A história deve ser descoberta enquanto se explora; reservar cenas para encontros e achados relevantes. Evitar vídeos automáticos ao iniciar, coletar ou fabricar. Melhorar a direção visual das cenas existentes.
+- Manter primeira pessoa no cotidiano; usar outras câmeras apenas quando necessário, principalmente na pilotagem.
+
 ## CONFIRMADO — história e progressão
 - Mundo após o colapso de uma civilização tecnologicamente avançada, com ruínas emergentes, laboratórios antigos, descobertas, registros e eventos persistentes.
 - Na história estabelecida, uma **bomba de nitrogênio** caiu e libertou chefes que estavam congelados no Ártico; são criaturas especiais relacionadas à catástrofe, não simplesmente zumbis. Preservar a premissa ficcional sem criar uma explicação definitiva por conta própria.

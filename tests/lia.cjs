@@ -74,7 +74,7 @@ for(const zone of [1,2,3]){
  assert.ok(lia.distant&&lia.uploaded&&liaBatch.count>0);assert.equal(cursor,0);
  updateLiaMesh();assert.equal(cursor,0);
  state.yaw=PI;updateLiaMesh();assert.equal(lia.distant,false);
- if(zone!==3){nextStage();skip()}
+ if(zone!==3){nextStage();assert.equal(mode,'panel');buttons.findLast(b=>b.textContent==='Continuar exploração').onclick();assert.equal(mode,'game')}
 }
 // Keep the collision volume and both articulated legs in sync along the
 // route. Input is the real player's forward key, including on the ice.

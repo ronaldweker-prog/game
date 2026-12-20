@@ -105,7 +105,7 @@ dex=bytearray(header+body);dex[12:32]=H.sha1(dex[32:]).digest();dex[8:12]=u(zlib
 # Binary Android XML, resource identifiers for framework attributes.
 ids={'label':0x1010001,'name':0x1010003,'exported':0x1010010,'screenOrientation':0x101001e,'configChanges':0x101001f,'versionCode':0x101021b,'versionName':0x101021c,'minSdkVersion':0x101020c,'targetSdkVersion':0x1010270,'hardwareAccelerated':0x10102d3,'usesCleartextTraffic':0x10104ec}
 N=0xffffffff; uri='http://schemas.android.com/apk/res/android'; pkg='br.renascer.novomundo.avaliacao'
-tags=[('manifest',[(None,'package',pkg),(uri,'versionCode',20261227),(uri,'versionName','0.52-avaliacao')]),('uses-permission',[(uri,'name','android.permission.INTERNET')]),('/uses-permission',[]),('uses-sdk',[(uri,'minSdkVersion',26),(uri,'targetSdkVersion',34)]),('/uses-sdk',[]),('application',[(uri,'label','RENASCER: NOVO MUNDO'),(uri,'hardwareAccelerated',True),(uri,'usesCleartextTraffic',True)]),('activity',[(uri,'name',pkg+'.MainActivity'),(uri,'exported',True),(uri,'screenOrientation',6),(uri,'configChanges',0x484)]),('intent-filter',[]),('action',[(uri,'name','android.intent.action.MAIN')]),('/action',[]),('category',[(uri,'name','android.intent.category.LAUNCHER')]),('/category',[]),('/intent-filter',[]),('/activity',[]),('/application',[]),('/manifest',[])]
+tags=[('manifest',[(None,'package',pkg),(uri,'versionCode',20261228),(uri,'versionName','0.53-avaliacao')]),('uses-permission',[(uri,'name','android.permission.INTERNET')]),('/uses-permission',[]),('uses-sdk',[(uri,'minSdkVersion',26),(uri,'targetSdkVersion',34)]),('/uses-sdk',[]),('application',[(uri,'label','RENASCER: NOVO MUNDO'),(uri,'hardwareAccelerated',True),(uri,'usesCleartextTraffic',True)]),('activity',[(uri,'name',pkg+'.MainActivity'),(uri,'exported',True),(uri,'screenOrientation',6),(uri,'configChanges',0x484)]),('intent-filter',[]),('action',[(uri,'name','android.intent.action.MAIN')]),('/action',[]),('category',[(uri,'name','android.intent.category.LAUNCHER')]),('/category',[]),('/intent-filter',[]),('/activity',[]),('/application',[]),('/manifest',[])]
 resource_names=sorted(ids,key=ids.get);pool=resource_names+sorted(({uri,'android'}|{x.lstrip('/') for x,_ in tags}|{v for _,attrs in tags for ns,k,v in attrs if isinstance(v,str)}|{k for _,attrs in tags for ns,k,v in attrs})-set(resource_names))
 ix={x:i for i,x in enumerate(pool)}; raw=bytearray(); offsets=[]
 for s in pool:
@@ -158,7 +158,7 @@ sig=key.sign(signed,padding.PKCS1v15(),hashes.SHA256());v2=lp(lp(lp(signed)+lp(l
 pair=S.pack('<Q',len(v2)+4)+u(0x7109871a)+v2
 size=len(pair)+24;block=S.pack('<Q',size)+pair+S.pack('<Q',size)+b'APK Sig Block 42'
 end=bytearray(unsigned[e:]);end[16:20]=u(central+len(block));apk=unsigned[:central]+block+unsigned[central:e]+end
-out=OUT/'RENASCER-Android-0.52.apk';out.write_bytes(apk)
+out=OUT/'RENASCER-Android-0.53.apk';out.write_bytes(apk)
 # Independent signature checks of final archive and manifest/dex structure.
 ed=apk.rfind(b'PK\x05\x06');cd2=S.unpack_from('<I',apk,ed+16)[0];bs=S.unpack_from('<Q',apk,cd2-24)[0];st=cd2-bs-8;assert st==central and apk[cd2-16:cd2]==b'APK Sig Block 42'
 fixed=bytearray(apk[ed:]);fixed[16:20]=u(st);assert digest([apk[:st],apk[cd2:ed],fixed])==d
