@@ -7843,50 +7843,81 @@ function makeGlovePalm(side,detail,trim){
   for(let sign of [-1,1])rod([sign*.027,.029,.036],[sign*.012,.034,.058],.002,.002,trim,8,5,false);
  }
 }
-// Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
-function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim],press=0){
- const start=cursor;
- const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
- const fabric=neoprene;
- appendPart(cachedPart(palmMeshCache,side+'/'+Number(detail)+'/'+trim.join(','),()=>makeGlovePalm(side,detail,trim)));
- for(let i=0;i<4;i++){
-  const x=side*(i-1.5)*.021;
-  const flex=i===0?curl+(.072-curl)*press:curl;
-  const size=[.084,.093,.086,.07][i],bend=flex*(.93+.055*i);
-  let a=[x,.002,.091-.004*abs(i-1)];
-  const joints=detail?[a]:null;
-  if(detail){
-   a[1]+=.003-.0016*(i-1)**2;
-   a[2]-=i===3?.005:0;
-   oval([x,.016,a[2]-.006],[.009,.007,.015],graphite,8,6);
-  }
-  for(let j=0;j<3;j++){
-   const angle=bend*[.34,1.38,2.15][j]-.08;
-   const l=size*[.46,.32,.22][j];
-   const b=add(a,[x*.115*(1-flex),-l*sin(angle),l*cos(angle)]);
-   const radius=.012-j*.0012-(i===3?.001:0);
-   if(detail)joints.push(b);
-   else rod(a,b,radius,radius-.0008,j===1?fabric:rubber,8,5);
-   a=b;
-  }
-  if(detail)paddedDigit(...joints,[.0114,.0118,.011,.0097][i],[1,0,0]);
+// Generate the original anatomical digit mesh in its hand-local frame.
+function makeFinger(side,i,flex,detail){
+ const x=side*(i-1.5)*.021;
+ const size=[.084,.093,.086,.07][i],bend=flex*(.93+.055*i);
+ let a=[x,.002,.091-.004*abs(i-1)];
+ const joints=detail?[a]:null;
+ if(detail){
+  a[1]+=.003-.0016*(i-1)**2;
+  a[2]-=i===3?.005:0;
+  oval([x,.016,a[2]-.006],[.009,.007,.015],graphite,8,6);
  }
+ for(let j=0;j<3;j++){
+  const angle=bend*[.34,1.38,2.15][j]-.08,l=size*[.46,.32,.22][j];
+  const b=add(a,[x*.115*(1-flex),-l*sin(angle),l*cos(angle)]);
+  const radius=.012-j*.0012-(i===3?.001:0);
+  if(detail)joints.push(b);
+  else rod(a,b,radius,radius-.0008,j===1?neoprene:rubber,8,5);
+  a=b;
+ }
+ if(detail)paddedDigit(...joints,[.0114,.0118,.011,.0097][i],[1,0,0]);
+}
+function makeThumb(side,curl,detail){
  const thumb=[-side*.034,-.009,.035];
  const joint=[-side*(.072-.018*curl),-.014-.026*curl,.071];
  const pad=[-side*(.081-.06*curl),-.021-.04*curl,.109];
  if(detail){
-  // Let the thumb settle toward the index in a relaxed pose.
-  // Full grips and the open reach retain their contact points.
   const relax=sin(PI*clamp((curl-.1)/.7,0,1));
   joint[0]+=side*.005*relax;
   pad[0]+=side*.009*relax;
   const knuckle=add(mix(thumb,joint,.58),[-side*.006,-.003,.002]);
   paddedDigit(thumb,knuckle,joint,pad,.017,[0,1,0]);
  }else{
-  rod(thumb,joint,.022,.016,fabric,8,7);
+  rod(thumb,joint,.022,.016,neoprene,8,7);
   rod(joint,pad,.016,.012,rubber,8,7);
   oval(pad,[.012,.012,.014],rubber,8,6);
  }
+}
+// Interpolate nearby immutable finger poses, not the grip or wrist
+// transform. The detailed sweep has constant topology and chart U.
+// Use the original generator for unusual poses and low-detail rods
+// (the rod orientation can change basis at steep angles).
+const digitPoseCache=new Map();
+function animatedDigit(side,digit,flex,detail){
+ const build=v=>digit===4?makeThumb(side,v,detail):makeFinger(side,digit,v,detail);
+ if(!detail||(side!==-1&&side!==1)||!(flex>=0&&flex<=1.6)){build(flex);return}
+ const t=flex*20,lo=floor(t),w=t-lo;
+ const sample=i=>{
+  const key=side+'/'+digit+'/'+i;
+  let mesh=digitPoseCache.get(key);
+  if(!mesh){mesh=capturePart(()=>build(i/20));digitPoseCache.set(key,mesh)}
+  return mesh;
+ };
+ const a=sample(lo);
+ if(w<1e-7){appendPart(a);return}
+ const b=sample(lo+1),end=cursor+a.length;
+ if(end>vertices.length){const larger=new Float32Array(max(vertices.length*2,end));larger.set(vertices);vertices=larger}
+ for(let i=cursor,j=0;i<end;i+=10,j+=10){
+  for(let k=0;k<3;k++)vertices[i+k]=a[j+k]+(b[j+k]-a[j+k])*w;
+  const x=a[j+3]+(b[j+3]-a[j+3])*w,y=a[j+4]+(b[j+4]-a[j+4])*w,z=a[j+5]+(b[j+5]-a[j+5])*w;
+  const inv=1/(sqrt(x*x+y*y+z*z)||1);
+  vertices[i+3]=x*inv;vertices[i+4]=y*inv;vertices[i+5]=z*inv;
+  vertices[i+6]=a[j+6];vertices[i+7]=a[j+7];vertices[i+8]=a[j+8];
+  // Cloth chart is encoded in an integer fraction; keep interpolation
+  // on its original quantization grid instead of inventing material IDs.
+  vertices[i+9]=Math.round((a[j+9]+(b[j+9]-a[j+9])*w)*262144)/262144;
+ }
+ cursor=end;
+}
+// Local hand frame: +X across the knuckles, +Y back of hand, +Z fingertips.
+function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=suitColors[(state.look||basicLook).trim],press=0){
+ const start=cursor;
+ const f=unit(direction),u=unit(cross(f,across)),r=cross(u,f);
+ appendPart(cachedPart(palmMeshCache,side+'/'+Number(detail)+'/'+trim.join(','),()=>makeGlovePalm(side,detail,trim)));
+ for(let i=0;i<4;i++)animatedDigit(side,i,i===0?curl+(.072-curl)*press:curl,detail);
+ animatedDigit(side,4,curl,detail);
  for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
   for(let j=0;j<3;j++)vertices[k+j]=r[j]*x+u[j]*y+f[j]*z+(k===i?wrist[j]:0);

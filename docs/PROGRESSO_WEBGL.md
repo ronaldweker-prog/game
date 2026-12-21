@@ -669,6 +669,11 @@ O ponto de entrada é index.html na branch desenvolvimento-renascer. Os APKs e o
 - Verificações aprovadas Node: respiracao-lan (duas sessões independentes em serviço HTTP real de loopback, pose recebida, malha/âncora coincidentes, batch de sprites, três perfis, desconexão e isolamento do estado); respiracao, nadadeiras, pulso e android-lan (DOM/WebGL simulado). O protocolo LAN foi mantido. A conexão entre dois aparelhos Android, a GPU real e o desempenho físico permanecem sem validação; sem novo APK.
 - Estimativa integral mantida em 45% concluído / 55% restante; expansão dos ambientes e história, acabamento, cooperação integral e testes físicos continuam pendentes.
 
+### Continuação WebGL — dedos articulados e custo de CPU (21/12)
+- As luvas detalhadas agora reutilizam amostras locais de flexão dos quatro dedos e do polegar, com interpolação de posições e normais e manutenção da codificação do material. A orientação do pulso e a pressão independente do indicador continuam dinâmicas; os modelos simplificados e poses fora do intervalo mantêm o gerador original. Cache limitado a 330 amostras.
+- Verificações internas: `node tests/dedos.cjs` (ambas as mãos, poses exatas e intermediárias, diferença de posição inferior a 0,5 mm nos pontos amostrados, normais unitárias e reutilização sem retesselação); `node tests/luvas.cjs` (anatomia e transição alcance/mergulho). DOM/WebGL simulados; não é medição de GPU, FPS ou desempenho no POCO. Nenhum APK novo nesta sessão.
+- Estimativa integral conservadora mantida em **45% concluído / 55% restante**. Ainda faltam arte final, qualidade e desempenho físicos, campanha e coop integral. Sem alterações no formato de save, Godot legado ou main.
+
 ## Próximas lacunas
 
 Priorizar expansão e diversidade do mundo, interações físicas com o ambiente, continuidade entre biomas, câmera de veículos, modelos animados e qualidade gráfica em movimento. Ampliar a sobrevivência, construção modular, fauna, missões, habilidades de VISÃO, simulação de colônias e produção. Persistência local ainda não cobre toda a simulação. Rede Global, outras modalidades de partida e cooperação de campanha com sincronização integral e permissões continuam pendentes; a expedição local já tem servidor funcional e moeda separada, com terminal e equipamentos utilitários. Conferir sempre o documento mestre para os demais requisitos.
