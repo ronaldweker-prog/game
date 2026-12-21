@@ -8631,7 +8631,22 @@ function solveArm(side,shoulder,goal,swim=0){
  const elbow=add(add(shoulder,mul(axis,along)),mul(bend,radius));
  return {wrist,elbow};
 }
-function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0){
+// A swimmer's wrist bends relative to the forearm, not the camera.
+// Rotate the palm about its own longitudinal axis during pull/recovery.
+function swimWristFrame(axis,side,stroke,weight){
+ const lateral=[1,0,0],project=(v,f)=>sub(v,mul(f,v[0]*f[0]+v[1]*f[1]+v[2]*f[2]));
+ let right=project(lateral,axis);
+ if(hypot(...right)<.05)right=project([0,0,1],axis);
+ right=unit(right);
+ const plane=unit(cross(axis,right));
+ const flex=clamp(-stroke.pitch,-.40,.40)*weight;
+ const sweep=clamp(stroke.spread,-.25,.25)*weight;
+ const direction=unit(add(axis,add(mul(plane,flex),mul(right,sweep))));
+ right=unit(project(right,direction));
+ const up=cross(direction,right),bank=clamp(stroke.bank,-1.15,1.15)*weight;
+ return {direction,across:add(mul(right,cos(bank)),mul(up,sin(bank)))};
+}
+function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0,stroke=null,swim=0){
   appendPart(cachedPart(bodyJointMeshes,'shoulder/'+side+'/'+Number(close),()=>{
    oval([0,0,0],[.087,.094,.092],rubber,8,close?16:10);
    oval([.014*side,.024,0],[.079,.083,.098],ceramic,8,close?20:10);
@@ -8647,8 +8662,16 @@ function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0
   appendPart(cachedPart(bodyJointMeshes,'elbow',()=>oval([0,0,0],[.061,.063,.061],rubber,8,8)),elbow);
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
-  const hand=mix(unit(sub(wrist,elbow)),[-sin(inward),.14,cos(inward)],grip);
-  return glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close,copper);
+  const axis=unit(sub(wrist,elbow));
+  const hand=mix(axis,[-sin(inward),.14,cos(inward)],grip);
+  const rest=mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip);
+  if(stroke&&swim>0&&grip===0){
+   const frame=swimWristFrame(axis,side,stroke,swim);
+   // Blend only the palm roll during the land/water transition.
+   const across=mix(rest,frame.across,smoothPart(swim));
+   return glove(wrist,frame.direction,side,curl,hypot(...cross(frame.direction,across))>.04?across:frame.across,close,copper);
+  }
+  return glove(wrist,hand,side,curl,rest,close,copper);
 }
 function diverRig(){
  const s=state,m=motion;
@@ -8809,7 +8832,8 @@ function diver(){
    curl+=.32*brace;
   }
   const {elbow,wrist}=solveArm(side,shoulder,goal,swim);
-  const grasp=drawArm(side,shoulder,elbow,wrist,copper,grip,curl,false,inward);
+  const free=!s.sailing&&!m.transfer&&!meal&&!tool&&!origin&&!reach;
+  const grasp=drawArm(side,shoulder,elbow,wrist,copper,grip,curl,false,inward,free?stroke:null,swim);
   if(meal)mealProp(wrist,meal,inward);
   else if(tool||origin)gatherProp(wrist,reach,tool,origin,grasp);
  }
@@ -13552,7 +13576,7 @@ function drawCoopAvatar(peer){
   const swim=swimmingArm(side,{stroke,effort,vertical:p.vertical||0});
   const goal=mix([side*.26,.92+.10*p.run+.15*down,.13-side*swing*.31*walk],swim.body,dive);
   const {elbow,wrist}=solveArm(side,S,goal,dive);
-  drawArm(side,S,elbow,wrist,trim,0,.42+(swim.curl-.42)*dive,false,0);
+  drawArm(side,S,elbow,wrist,trim,0,.42+(swim.curl-.42)*dive,false,0,down?null:swim,dive);
  }
  for(let i=first;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
   const torso=i>=upper,pose=torso?bodyLean:swimLean,ca=cos(pose),sa=sin(pose),pivot=torso?hip+.64*dive:.94+.64*dive;
