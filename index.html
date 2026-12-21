@@ -9212,7 +9212,7 @@ function firstPersonHands(){
   }
   const axis=unit(sub(wrist,sleeve));
   let arm=sub(wrist,mul(axis,.268));
-  if(working&&controlStation(m.task.part)){
+  if(working&&m.task.part==='wheelhouse'){
    const shoulder=[side*.224,-.31,.04],ik=solveArm(side,shoulder,wrist,0);
    wrist.splice(0,3,...ik.wrist);arm=ik.elbow;
    limb(shoulder,arm,.078,.057);oval(arm,[.059,.063,.061],rubber,8,8);
