@@ -5915,8 +5915,9 @@ function surfaceFabricationHands(cam){
   const goal=mix(rest,sub(target,[0,.013,.075]),weight);
   const arm=solveArm(side,shoulder,goal,0);
   limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
-  glove(arm.wrist,unit(mix([side*-.19,.08,1],[side*.04,side>0?.04:-.22,1],weight)),side,.38-(f.wreck&&side<0?-.25:.24)*weight,[1,0,0],true);
-  if(side<0)wristPAC(arm.elbow,arm.wrist);
+  const direction=unit(mix([side*-.19,.08,1],[side*.04,side>0?.04:-.22,1],weight));
+  glove(arm.wrist,direction,side,.38-(f.wreck&&side<0?-.25:.24)*weight,[1,0,0],true);
+  if(side<0)wristPAC(arm.elbow,arm.wrist,cross(direction,[1,0,0]));
  }
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
@@ -7154,7 +7155,7 @@ function climbHands(cam){
   oval(a,[.058,.063,.06],rubber,8,8);fieldSleeve(a,b,side);
   const axis=v=>sub(viewPoint(cam,add(cam.eye,v)),viewPoint(cam,cam.eye));
   glove(b,axis(dir),side,.39-.32*weight,axis(across),true);
-  if(side<0)wristPAC(a,b);
+  if(side<0)wristPAC(a,b,cross(axis(dir),axis(across)));
   const index=(side+1)/2;
   climbPalmWeight[index]=smoothPart((weight-.65)/.35);
  }
@@ -7867,9 +7868,23 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
 }
 let pacCase=null,pacRings=null,pacMarkers=null;
 function pacLocal(x,y,z){return [x,.94*y+.342*z,.94*z-.342*y]}
-function wristPAC(arm,wrist){
- const p=add(mix(arm,wrist,.8),[0,.048,0]);
- const at=(x,y,z)=>add(p,pacLocal(x,y,z));
+// Mount the PAC to the forearm, with the case tracking the back of
+// the hand through the free stroke, grasp and inspection gestures.
+function pacMount(arm,wrist,back=[0,1,0]){
+ const delta=sub(wrist,arm),length=hypot(...delta);
+ const f=length>.00001?mul(delta,1/length):[0,0,1];
+ const project=v=>sub(v,mul(f,v[0]*f[0]+v[1]*f[1]+v[2]*f[2]));
+ let u=project(back);
+ if(hypot(...u)<.05)u=project(abs(f[1])<.9?[0,1,0]:[0,0,1]);
+ u=unit(u);
+ const r=unit(cross(u,f));
+ const p=add(mix(arm,wrist,.8),mul(u,.048));
+ return {p,basis:[r,u,f]};
+}
+function wristPAC(arm,wrist,back){
+ const {p,basis}=pacMount(arm,wrist,back);
+ const [r,u,f]=basis;
+ const at=(x,y,z)=>{const v=pacLocal(x,y,z);return add(p,add(mul(r,v[0]),add(mul(u,v[1]),mul(f,v[2]))))};
  // Strap follows the forearm; case/ring/tick geometry is rigid at p.
  rod(mix(arm,wrist,.61),mix(arm,wrist,.89),.055,.049,rubber,8,12);
  pacCase??=capturePart(()=>{
@@ -7883,7 +7898,7 @@ function wristPAC(arm,wrist){
  }
  rod(at(0,.013,0),at(0,.014,0),.042,.041,rubber,8,24);
  });
- appendPart(pacCase,p);
+ appendPart(pacCase,p,basis);
  const level=clamp(state.oxygen/100,0,1);
  const warning=swimming&&state.y<-.12?needsAscent(-state.y):level<.25;
  const ring=warning?amber:mix(aqua,[.26,.49,1],coldStress());
@@ -7891,7 +7906,7 @@ function wristPAC(arm,wrist){
   const a=(j-5.5)*.44;
   rod(pacLocal(.029*sin(a),.015,.029*cos(a)),pacLocal(.036*sin(a),.015,.036*cos(a)),.0023,.0023,metal,4,5);
  }));
- for(let j=0;j<12;j++)appendPart(pacRings[j],p,null,j<Math.ceil(level*12)?ring:metal);
+ for(let j=0;j<12;j++)appendPart(pacRings[j],p,basis,j<Math.ceil(level*12)?ring:metal);
  pacMarkers??=capturePart(()=>{
   const at=pacLocal;
  for(let j=0;j<4;j++){
@@ -7900,7 +7915,7 @@ function wristPAC(arm,wrist){
  }
  rod(at(0,.015,0),at(0,.018,0),.005,.004,ceramic,8,8);
  });
- appendPart(pacMarkers,p);
+ appendPart(pacMarkers,p,basis);
  // Mission transponder indicators, only when the room has installed them.
  if(coop?.equipment.cable)rod(at(-.018,.016,-.009),at(-.009,.016,-.009),.0027,.0027,[.74,.46,1],4,6);
  if(coop?.equipment.beacon)oval(at(.010,.016,-.009),[.004,.0015,.004],amber,4,6);
@@ -8886,7 +8901,7 @@ function helmHands(){
   const start=cursor;
   const direction=mix(unit(sub(pose.wrist,pose.elbow)),[0,.14,1],grip);
   glove([0,0,0],direction,side,curl,mix([.55,0,-.83*side],[1,0,0],grip),true);
-  if(side<0)wristPAC(sub(pose.elbow,pose.wrist),[0,0,0]);
+  if(side<0)wristPAC(sub(pose.elbow,pose.wrist),[0,0,0],cross(direction,mix([.55,0,-.83*side],[1,0,0],grip)));
   for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
    const x=vertices[k],z=vertices[k+2];
    vertices[k]=x*cy+z*sy+(k===i?wrist[0]:0);
@@ -9381,6 +9396,15 @@ function firstPersonHands(){
   }
   const axis=unit(sub(wrist,sleeve));
   let arm=sub(wrist,mul(axis,.268));
+  // Keep the free swimming wrist readable on a narrow screen after
+  // rotating the physical mount. Never displace a planted/working hand.
+  if(side<0&&m.dive>0&&!working&&!wall&&!m.hold){
+   const p=pacMount(arm,wrist,cross(direction,across)).p;
+   const depth=max(.1,p[2])/viewZoom(),left=-depth*innerWidth/innerHeight+.022;
+   const inset=clamp(left-p[0],0,.12)*m.dive;
+   const lift=clamp(-depth+.06-p[1],0,.14)*m.dive;
+   wrist[0]+=inset;arm[0]+=inset;wrist[1]+=lift;arm[1]+=lift;
+  }
   if(working&&m.task.part==='wheelhouse'){
    const shoulder=[side*.224,-.31,.04],ik=solveArm(side,shoulder,wrist,0);
    wrist.splice(0,3,...ik.wrist);arm=ik.elbow;
@@ -9395,7 +9419,7 @@ function firstPersonHands(){
   }
   const grasp=glove(wrist,direction,side,bend,across,true,undefined,press);
   if(origin||(gripping&&!eating&&!working))gatherProp(wrist,reach,gripping,origin,grasp);
-  if(side<0)wristPAC(arm,wrist);
+  if(side<0)wristPAC(arm,wrist,cross(direction,across));
  }
  for(let i=start+9;i<cursor;i+=10)vertices[i]+=16;
 }
@@ -10521,7 +10545,7 @@ function subTransferHands(cam){
   }
   limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
   glove(arm.wrist,direction,side,curl,across,true);
-  if(side<0)wristPAC(arm.elbow,arm.wrist);
+  if(side<0)wristPAC(arm.elbow,arm.wrist,cross(direction,across));
  }
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
@@ -10898,7 +10922,7 @@ function drawSub(b,cabin){
   limb(S,E,.073,.056);fieldSleeve(E,W,side);
   glove(W,unit(sub(a(...handle),W)),side,.91,[cos(b.heading),0,sin(b.heading)],true);
   for(let k=first+9;k<cursor;k+=10)if(vertices[k]!==4)vertices[k]=floor(vertices[k])===8?vertices[k]+43:37;
-  if(side<0)wristPAC(sub(E,W),W);
+  if(side<0)wristPAC(E,W,cross(unit(sub(a(...handle),W)),[cos(b.heading),0,sin(b.heading)]));
  }
 }
 
@@ -11567,7 +11591,7 @@ function habitatTransferHands(cam){
   const facing=unit(mix([side*-.2,.09,1],[side*-.33,.82,.38],weight));
   limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
   glove(arm.wrist,facing,side,.36-.25*weight,[1,0,0],true);
-  if(side<0)wristPAC(arm.elbow,arm.wrist);
+  if(side<0)wristPAC(arm.elbow,arm.wrist,cross(facing,[1,0,0]));
  }
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
@@ -12439,7 +12463,7 @@ function drawAirframe(a,cam,cabin){
   limb(S,E,.073,.056);fieldSleeve(E,W,side);
   glove(W,unit(sub(at(...handle),W)),side,.91,unit(sub(at(1,0,0),at(0,0,0))),true);
   for(let j=first+9;j<cursor;j+=10)if(vertices[j]!==4)vertices[j]=floor(vertices[j])===8?vertices[j]+43:37;
-  if(side<0)wristPAC(sub(E,W),W);
+  if(side<0)wristPAC(E,W,cross(unit(sub(at(...handle),W)),unit(sub(at(1,0,0),at(0,0,0)))));
  }
 }
 
@@ -12737,7 +12761,7 @@ function airTransferHands(cam){
   }
   limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
   glove(arm.wrist,direction,side,curl,across,true);
-  if(side<0)wristPAC(arm.elbow,arm.wrist);
+  if(side<0)wristPAC(arm.elbow,arm.wrist,cross(direction,across));
  }
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
 }
@@ -13144,7 +13168,7 @@ function drawRoverDriver(p,cabin){
   const {S,H,W,E}=roverDriverArm(side);
   if(cabin){limb(S,E,.073,.056);fieldSleeve(E,W,side);glove(W,unit(sub(H,W)),side,.91,[1,0,0],true)}
   else drawArm(side,S,E,W,trim,1,.91,false,0);
-  if(side<0)wristPAC(E,W);
+  if(side<0)wristPAC(E,W,cross(unit(sub(H,W)),[1,0,0]));
  }
  markPlayerCloth(first);
  const origin=roverPoint(p,0,0,0),x=sub(roverPoint(p,1,0,0),origin),y=sub(roverPoint(p,0,1,0),origin),z=sub(roverPoint(p,0,0,1),origin);
@@ -13176,7 +13200,7 @@ function roverTransferHands(cam){
   }
   limb(shoulder,pose.elbow,.073,.056);fieldSleeve(pose.elbow,pose.wrist,s);
   glove(pose.wrist,direction,s,curl,across,true);
-  if(s<0)wristPAC(pose.elbow,pose.wrist);
+  if(s<0)wristPAC(pose.elbow,pose.wrist,cross(direction,across));
  }
  for(let i=first+9;i<cursor;i+=10)vertices[i]+=16;
 }
