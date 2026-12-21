@@ -8438,6 +8438,10 @@ function buildBoot(side,trim,close){
    rod(b,c,.006,.006,metal,8,5,false);
   }
  }
+ // Sliding fin receiver integrated into the toe; remains within the boot envelope.
+ rod([-.047,-.043,.152],[.047,-.043,.152],.014,.014,metal,8,8);
+ rod([-.046,-.03,.152],[-.046,-.03,.173],.009,.009,trim,8,6);
+ rod([.046,-.03,.152],[.046,-.03,.173],.009,.009,trim,8,6);
  const mesh=vertices.slice(start,cursor);
  cursor=start;
  return {trim,mesh};
@@ -8467,7 +8471,61 @@ function drawBoot(ankle,side,trim,close,pitch,roll,turn){
  }
  cursor+=mesh.length;
 }
-function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0,roll=0){
+// Original retractable hydrofoil blades. A compact receiver in the boot
+// guides a ribbed composite blade; bending is purely visual (no extra physics).
+const finMeshes=new Map();
+function swimKickPose(side,stroke,effort){
+ const phase=2*stroke-.42,kick=side*sin(phase);
+ const thigh=(.055+.195*effort)*kick;
+ const shin=thigh-.11-.22*effort*(.5-.5*kick);
+ const ankle=[side*.128,.969-.437*(cos(thigh)+cos(shin)),.437*(sin(thigh)+sin(shin))];
+ const pitch=clamp(-1.24+.48*shin,-1.48,-.98);
+ return {ankle,pitch,flex:side*cos(phase)*(.052+.20*effort)};
+}
+function makeFinBlade(trim){
+ // Station widths, thickness and slight camber from the heel receiver to tip.
+ const sections=[[0,.043,.009,0],[.045,.052,.010,.001],[.12,.077,.008,.006],
+  [.215,.092,.006,.012],[.294,.087,.004,.018],[.32,.065,.003,.020]];
+ const across=[-1,-.82,-.26,0,.26,.82,1];
+ let old=null;
+ for(const [z,w,h,camber] of sections){
+  const row=[];
+  for(const sign of [1,-1])for(const x of across){
+   const edge=abs(x)===1?.48:1;
+   row.push([w*x,camber+sign*h*edge+(1-x*x)*.003,z]);
+  }
+  if(old){
+   for(let i=0;i<6;i++){
+    const col=i===0||i===5?rubber:i===1||i===4?trim:neoprene;
+    quad(old[i],row[i],row[i+1],old[i+1],col,8);
+    quad(old[7+i],old[8+i],row[8+i],row[7+i],rubber,8);
+   }
+   quad(old[0],old[7],row[7],row[0],metal,8);
+   quad(old[6],row[6],row[13],old[13],metal,8);
+  }else for(let i=0;i<6;i++)quad(row[i],row[i+1],row[8+i],row[7+i],rubber,8);
+  old=row;
+ }
+ for(let i=0;i<6;i++)quad(old[i],old[7+i],old[8+i],old[i+1],trim,8);
+}
+function finDeployment(swim){return smoothPart((swim-.20)/.73)}
+function drawSwimFin(ankle,trim,swim,pitch,roll,turn,flex){
+ const deploy=finDeployment(swim);
+ if(deploy<.02)return;
+ const data=cachedPart(finMeshes,trim.join(','),()=>makeFinBlade(trim));
+ const m=bootFrame(pitch,roll,turn),width=.67+.33*deploy,length=.04+.96*deploy;
+ const bend=flex*deploy/.32;
+ // The derivative of the curved profile transforms normals as well as
+ // positions. A single cached mesh covers both feet and all graphics modes.
+ for(let i=0;i<data.length;i+=10){
+  const x=data[i]*width,y=data[i+1]+bend*data[i+2]**2-.047,z=.179+data[i+2]*length;
+  const nx=data[i+3]/width,ny=data[i+4],nz=(data[i+5]-2*bend*data[i+2]*ny)/length;
+  const inv=1/hypot(nx,ny,nz);
+  point([ankle[0]+m[0]*x+m[3]*y+m[6]*z,ankle[1]+m[1]*x+m[4]*y+m[7]*z,ankle[2]+m[2]*x+m[5]*y+m[8]*z],
+   [(m[0]*nx+m[3]*ny+m[6]*nz)*inv,(m[1]*nx+m[4]*ny+m[7]*nz)*inv,(m[2]*nx+m[5]*ny+m[8]*nz)*inv],
+   [data[i+6],data[i+7],data[i+8]],data[i+9]);
+ }
+}
+function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0,roll=0,finFlex=0){
   const side=hip[0]<0?-1:1;
   const knee=kneeJoint(hip,ankle,side*(.12+.19*clamp(.85-hip[1]+ankle[1],0,.6)));
   if(close)trouser(hip,knee,side,copper);
@@ -8489,7 +8547,7 @@ function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0,roll=0){
    rod(a,b,.034,.033,metal,8,8);
   }
   drawBoot(ankle,side,copper,close,pitch,roll,toeAngle);
-  if(swim>.45)oval(add(ankle,[0,-.127,-.065]),[.093,.153,.038],copper,8,8);
+  drawSwimFin(ankle,copper,swim,pitch,roll,toeAngle,finFlex);
 }
 // Solve a two-link arm in local space. Keep a little bend even at full
 // extension and use the outside of the body as the elbow pole.
@@ -8616,19 +8674,18 @@ function diver(){
   const surface=s.sailing||m.transfer ? root[1] : supportAt(fx,fz);
   const base=.103+clamp(surface-root[1],-.16,.23+.395*m.crouch)*(1-m.air);
   const ankle=[lateral*(1-swim)+swim*side*.13,base+(foot.lift||0)+m.air*(side===1?.32:.12),fore];
+  const kick=swimKickPose(side,m.stroke,m.effort);
   if(swim){
-   const kick=side*sin(m.stroke*2-.42);
-   const amplitude=.056+.168*m.effort;
-   ankle[1]=ankle[1]*(1-swim)+swim*(.116+.054*m.effort*max(0,-kick));
-   ankle[2]+=swim*amplitude*kick;
+   ankle[1]+=(kick.ankle[1]-ankle[1])*swim;
+   ankle[2]+=(kick.ankle[2]-ankle[2])*swim;
   }
   const contact=s.sailing||m.transfer?0:(1-swim)*(1-m.air)*clamp(1-(foot.lift||0)*8,0,1);
   const {slope,roll,offset}=solePose(fx,fz,yaw,contact,side,foot.lift||0,!contact);
-  ankle[1]+=offset-.103;
+  ankle[1]+=(offset-.103)*(1-swim);
   const target=leg?[leg.ankle[0]-planted.shift,leg.ankle[1]-planted.hipY+.969,leg.ankle[2]+planted.lean]:ankle;
   const choose=(a,b)=>a+((b??a)-a)*plantedWeight;
-  drawLeg(hip,mix(ankle,target,plantedWeight),choose(slope,leg?.slope),copper,swim,false,
-   choose(0,leg?.toeAngle),choose(roll,leg?.roll));
+  drawLeg(hip,mix(ankle,target,plantedWeight),choose(slope*(1-swim)+kick.pitch*swim,leg?.slope),copper,swim,false,
+   choose(0,leg?.toeAngle),choose(roll*(1-swim),leg?.roll),kick.flex);
   if(plantedWeight>.999&&planted&&!swimming)shoeShadow(shoeShadows[(side+1)/2],leg,planted.root,cy,sy);
  }
  const upperStart=cursor;
@@ -13395,14 +13452,14 @@ function drawCoopAvatar(peer){
   const v=side*swing*(.26+.16*p.run)*walk,u=side*.118;
   const x=p.x+cy*u+sy*v,z=p.z+sy*u-cy*v;
   const lift=max(0,side*cos(p.phase))*.14*walk;
-  const kick=side*sin(stroke*2-.42);
-  const footY=(max(-.26,supportAt(x,z)-root)+.103+lift+p.air*.14)*(1-dive)+(.116+.054*effort*max(0,-kick))*dive;
+  const kick=swimKickPose(side,stroke,effort);
+  const footY=(max(-.26,supportAt(x,z)-root)+.103+lift+p.air*.14)*(1-dive)+kick.ankle[1]*dive;
   const {slope,roll,offset}=solePose(x,z,p.yaw,walk*.95*(1-dive),side,lift,dive>.2);
-  const ankle=[u,footY+offset-.103,v+dive*kick*(.056+.168*effort)];
-  hip=min(hip,ankle[1]+sqrt(max(0,.87**2-(ankle[0]-side*.098)**2-ankle[2]**2)));
-  legs.push({side,ankle,slope,roll});
+  const ankle=[u*(1-dive)+kick.ankle[0]*dive,footY+(offset-.103)*(1-dive),v*(1-dive)+kick.ankle[2]*dive];
+  hip=min(hip,ankle[1]+sqrt(max(0,.873**2-(ankle[0]-side*.098)**2-ankle[2]**2)));
+  legs.push({side,ankle,slope:slope*(1-dive)+kick.pitch*dive,roll:roll*(1-dive),flex:kick.flex});
  }
- for(const l of legs)drawLeg([l.side*.098,hip,0],l.ankle,l.slope,trim,dive,false,0,l.roll);
+ for(const l of legs)drawLeg([l.side*.098,hip,0],l.ankle,l.slope,trim,dive,false,0,l.roll,l.flex);
  const upper=cursor,sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
  if(peer.mesh?.key!==key||cursor+peer.mesh.data.length>vertices.length){
   const head=suit(sealed,false,look)-upper;
