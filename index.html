@@ -6735,14 +6735,22 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
 function exhaustPort(side){
  return {neck:[side*.079,1.574,.082],base:[side*.107,1.624,.122],tip:[side*.129,1.643,.153]};
 }
-function exhaustPose(side,kit=breathingKit()){
- const rig=diverRig(),pitch=clamp(motion.headPitch,-.14,.21);
+function helmetExhaust(rig,pitch,side,kit){
  const head=p=>{const y=p[1]-1.635,z=p[2]-.006;return [p[0],1.635+y*cos(pitch)+z*sin(pitch),.006+z*cos(pitch)-y*sin(pitch)]};
  const valve=exhaustPort(side),local=kit?valve.tip:[side*.043,1.550,.133];
  const origin=rigPoint(rig,head(local));
  const base=rigPoint(rig,head(kit?valve.base:[0,1.55,.11]));
  const direction=unit(sub(origin,base));
  return {origin,direction};
+}
+function exhaustPose(side,kit=breathingKit()){
+ return helmetExhaust(diverRig(),clamp(motion.headPitch,-.14,.21),side,kit);
+}
+function makeBubble(p,i,clock,kit,vx=0,vz=0){
+ const {origin:[x,y,z],direction}=p;
+ const radius=(.005+.009*(.5+.5*sin(i*3.1+clock*7)))*(kit?1:.64);
+ return {x,y,z,dx:direction[0]*.33+vx*.28,dz:direction[2]*.33+vz*.28,
+   age:0,id:i,radius,pressure:waterPressure(y)};
 }
 // Emit at the helmet in world space, never at the observer's camera.
 // Turning midway through an exhale only moves subsequent sources.
@@ -6759,20 +6767,19 @@ function exhale(dt,storm){
  if(m.remaining>0&&s.oxygen>0&&(m.releaseIn-=dt)<=0){
   const kit=breathingKit(),i=(kit?12:3)-m.remaining--;
   m.releaseIn+=kit?.043:.09;
-  const {origin,direction}=exhaustPose(i%2?1:-1,kit);
-  const [x,y,z]=origin;
-  const radius=(.005+.009*(.5+.5*sin(i*3.1+s.clock*7)))*(kit?1:.64);
-  m.bubbles.push({x,y,z,dx:direction[0]*.33+m.vx*.28,dz:direction[2]*.33+m.vz*.28,
-   age:0,id:i,radius,pressure:waterPressure(y)});
+  m.bubbles.push(makeBubble(exhaustPose(i%2?1:-1,kit),i,s.clock,kit,m.vx,m.vz));
  }
- for(let i=m.bubbles.length-1;i>=0;i--){
-  const b=m.bubbles[i];b.age+=dt;
-  currentAt(b.x,b.y,b.z,s.calendar,storm,b);
+ advanceBubbles(m.bubbles,dt,storm);
+}
+function advanceBubbles(bubbles,dt,storm){
+ for(let i=bubbles.length-1;i>=0;i--){
+  const b=bubbles[i];b.age+=dt;
+  currentAt(b.x,b.y,b.z,state.calendar,storm,b);
   const jet=exp(-4*b.age);
   b.x+=dt*(b.flowX+b.dx*jet+.055*sin(b.age*9+b.id));
   b.z+=dt*(b.flowZ+b.dz*jet+.04*cos(b.age*7+b.id));
   b.y+=dt*(.45+.06*(b.id%4)+b.age*.18);
-  if(b.age>=1.55||b.y>-.04)m.bubbles.splice(i,1);
+  if(b.age>=1.55||b.y>-.04)bubbles.splice(i,1);
  }
 }
 // Short-lived local effects only: no changes to saved coordinates or economy.
@@ -6948,7 +6955,9 @@ function drawBreath(planes){
  if(mode!=='game')return;
  drawVesselWake(planes);drawBootPrints(planes);
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
- for(const b of motion.bubbles){
+ const streams=[motion.bubbles];
+ if(coop)for(const peer of coop.peers.values())if(peer.plume)streams.push(peer.plume.bubbles);
+ for(const stream of streams)for(const b of stream){
   if(b.age<=0||!inView(planes,b.x,b.y,b.z,.035))continue;
   // Each bubble keeps a stable initial size; buoyancy and decreasing
   // ambient pressure expand it instead of flickering as it moves.
@@ -13385,7 +13394,7 @@ function coopApply(data){
   ids.add(p.id);
   let peer=room.peers.get(p.id);
   if(!peer){peer={pose:{...p},target:p,mesh:null,trail:0};room.peers.set(p.id,peer)}
-  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p};peer.trail=0;}
+  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p};peer.trail=0;peer.plume=null;}
   peer.target=p;
  }
  for(const id of room.peers.keys())if(!ids.has(id))room.peers.delete(id);
@@ -13430,9 +13439,10 @@ function coopInterpolate(dt){
   for(const k of ['yaw','phase','stroke'])a[k]+=atan2(sin(b[k]-a[k]),cos(b[k]-a[k]))*blend;
   for(const k of ['suitWet','bootWet'])a[k]=approach(moistureValue(a[k]),moistureValue(b[k]),8,dt);
   a.downed=b.downed;a.look=b.look;
-  if(mode==='game'&&!down&&!a.downed&&Date.now()-coop.lastOK<3500)
-   peerWetEffects(p,ox,oy,oz,phase,dt);
+  const live=mode==='game'&&Date.now()-coop.lastOK<3500;
+  if(live&&!down&&!a.downed)peerWetEffects(p,ox,oy,oz,phase,dt);
   else p.trail=0;
+  peerBreathStep(p,dt,live&&!down&&!a.downed);
  }
 }
 // Cosmetics reconstructed from already interpolated movement, not a second
@@ -13581,9 +13591,8 @@ function coopSupplyPanel(){
 }
 // Remote figures reuse the actual game suit, custom head, joint and glove
 // geometry. The pose is interpolated; only the local player runs physics.
-function drawCoopAvatar(peer){
- const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim],cy=cos(p.yaw),sy=sin(p.yaw);
- const dive=p.dive,down=p.downed?1:0,crouch=max(p.crouch,down);
+function coopBodyPose(p){
+ const cy=cos(p.yaw),sy=sin(p.yaw),dive=p.dive,down=p.downed?1:0,crouch=max(p.crouch,down);
  const root=p.y-1.68,swimLean=dive*(1.22-.35*p.pitch),bodyLean=swimLean+down*.60*(1-dive);
  const walk=p.pace*(1-dive)*(1-down),swing=sin(p.phase),stroke=p.stroke||0,effort=p.effort||0;
  let hip=.969-.39*crouch;
@@ -13599,6 +13608,39 @@ function drawCoopAvatar(peer){
   hip=min(hip,ankle[1]+sqrt(max(0,.873**2-(ankle[0]-side*.098)**2-ankle[2]**2)));
   legs.push({side,ankle,slope:slope*(1-dive)+kick.pitch*dive,roll:roll*(1-dive),flex:kick.flex});
  }
+ return {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs};
+}
+function coopHeadPitch(p,sealed){
+ return sealed?clamp(.53*p.pitch+.23*p.crouch+.32*p.dive,-.14,.21):clamp(p.pitch*.45,-.35,.4);
+}
+function peerExhaustPose(p,side){
+ const b=coopBodyPose(p),shift=b.hip-.969;
+ const rig={root:[p.x,b.root+shift,p.z],pivot:b.hip+.64*b.dive-shift,lean:b.bodyLean,bend:0,cy:b.cy,sy:b.sy};
+ return helmetExhaust(rig,coopHeadPitch(p,true),side,1);
+}
+// The private expedition already transmits the pose. Reconstruct only
+// cosmetic breathing; do not send new packets or pretend oxygen is shared.
+function peerBreathStep(peer,dt,live){
+ const p=peer.pose;
+ if(dt<=0)return;
+ if(state.zone!==0||hypot(p.x-state.x,p.z-state.z)>23){peer.plume=null;return}
+ const active=live&&p.dive>.65&&p.y<-.18;
+ if(!active&&!peer.plume)return;
+ const q=peer.plume??={bubbles:[],breath:.26+.11*(p.slot||0),remaining:0,releaseIn:0};
+ if(active){
+  q.breath-=dt*(1+.46*p.effort);
+  if(q.breath<=0){q.breath=2.65;q.remaining=8;q.releaseIn=0}
+  if(q.remaining>0&&(q.releaseIn-=dt)<=0){
+   const i=8-q.remaining--;q.releaseIn+=.07;
+   q.bubbles.push(makeBubble(peerExhaustPose(p,i%2?1:-1),i,state.calendar,1));
+  }
+ }else{q.breath=.26;q.remaining=0}
+ if(q.bubbles.length)advanceBubbles(q.bubbles,dt,localWeather(state.calendar,0,p.x,p.z));
+ if(!active&&!q.bubbles.length)peer.plume=null;
+}
+function drawCoopAvatar(peer){
+ const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim];
+ const {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs}=coopBodyPose(p);
  for(const l of legs)drawLeg([l.side*.098,hip,0],l.ankle,l.slope,trim,dive,false,0,l.roll,l.flex);
  const upper=cursor,sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
  if(peer.mesh?.key!==key||cursor+peer.mesh.data.length>vertices.length){
@@ -13606,7 +13648,7 @@ function drawCoopAvatar(peer){
   if(!sealed)for(const sign of [-1,1])eyelids(sign,skinTones[look.skin],look,1);
   peer.mesh={key,head,data:vertices.slice(upper,cursor)};
  }else{vertices.set(peer.mesh.data,cursor);cursor+=peer.mesh.data.length}
- tiltMesh(upper+peer.mesh.head,[0,1.56,0],clamp(p.pitch*.45,-.35,.4));
+ tiltMesh(upper+peer.mesh.head,[0,sealed?1.635:1.56,sealed?.006:0],coopHeadPitch(p,sealed));
  const kit=peer.target?.equipment;
  if(kit?.cable){
   // Compact spool secured to the front-left utility belt.
