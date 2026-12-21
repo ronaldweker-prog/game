@@ -13622,22 +13622,33 @@ function coopSupplyPanel(){
 }
 // Remote figures reuse the actual game suit, custom head, joint and glove
 // geometry. The pose is interpolated; only the local player runs physics.
+// Reconstruct contact from the received body position and gait. The
+// expedition does not transmit foot anchors; this is visual IK, not
+// a second authoritative movement simulation.
+function coopFootPose(p,side,root,cy,sy,walk,swing,kick){
+ const dive=p.dive,air=clamp(p.air,0,1);
+ if(dive>=.99999)return {side,ankle:kick.ankle,slope:kick.pitch,roll:0,flex:kick.flex};
+ const u=side*.118,v=side*swing*(.26+.16*p.run)*walk+side*.12*air;
+ const x=p.x+cy*u+sy*v,z=p.z+sy*u-cy*v;
+ const lift=max(0,side*cos(p.phase))*.14*walk;
+ const contact=(1-air)*clamp(1-lift*8,0,1);
+ const {slope,roll,offset}=air>=.99999?{slope:0,roll:0,offset:.103}:
+  solePose(x,z,p.yaw,contact,side,lift,dive>.2);
+ const ground=air>=.99999?0:max(-.42+.175*air,supportAt(x,z)-root)*(1-air);
+ const footY=ground+offset+lift+air*(side>0?.29:.12);
+ return {side,ankle:[u*(1-dive)+kick.ankle[0]*dive,footY*(1-dive)+kick.ankle[1]*dive,
+  v*(1-dive)+kick.ankle[2]*dive],slope:slope*(1-dive)+kick.pitch*dive,roll:roll*(1-dive),flex:kick.flex};
+}
 function coopBodyPose(p){
  const cy=cos(p.yaw),sy=sin(p.yaw),dive=p.dive,down=p.downed?1:0,crouch=max(p.crouch,down);
  const root=p.y-1.68,swimLean=dive*(1.22-.35*p.pitch),bodyLean=swimLean+down*.60*(1-dive);
- const walk=p.pace*(1-dive)*(1-down),swing=sin(p.phase),stroke=p.stroke||0,effort=p.effort||0;
+ const walk=p.pace*(1-dive)*(1-down)*(1-clamp(p.air,0,1)),swing=sin(p.phase),stroke=p.stroke||0,effort=p.effort||0;
  let hip=.969-.39*crouch;
  const legs=[];
  for(const side of [-1,1]){
-  const v=side*swing*(.26+.16*p.run)*walk,u=side*.118;
-  const x=p.x+cy*u+sy*v,z=p.z+sy*u-cy*v;
-  const lift=max(0,side*cos(p.phase))*.14*walk;
-  const kick=swimKickPose(side,stroke,effort);
-  const footY=(max(-.26,supportAt(x,z)-root)+.103+lift+p.air*.14)*(1-dive)+kick.ankle[1]*dive;
-  const {slope,roll,offset}=solePose(x,z,p.yaw,walk*.95*(1-dive),side,lift,dive>.2);
-  const ankle=[u*(1-dive)+kick.ankle[0]*dive,footY+(offset-.103)*(1-dive),v*(1-dive)+kick.ankle[2]*dive];
+  const l=coopFootPose(p,side,root,cy,sy,walk,swing,swimKickPose(side,stroke,effort)),ankle=l.ankle;
   hip=min(hip,ankle[1]+sqrt(max(0,.873**2-(ankle[0]-side*.098)**2-ankle[2]**2)));
-  legs.push({side,ankle,slope:slope*(1-dive)+kick.pitch*dive,roll:roll*(1-dive),flex:kick.flex});
+  legs.push(l);
  }
  return {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs};
 }
@@ -13669,6 +13680,10 @@ function peerBreathStep(peer,dt,live){
  if(q.bubbles.length)advanceBubbles(q.bubbles,dt,localWeather(state.calendar,0,p.x,p.z));
  if(!active&&!q.bubbles.length)peer.plume=null;
 }
+function peerBlink(p,time){
+ const slot=Number.isInteger(p.slot)?clamp(p.slot,0,3):0;
+ return p.downed?.018:blinkOpening(time+slot*.89,4.35+slot*.23,2.1);
+}
 function drawCoopAvatar(peer){
  const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim];
  const {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs}=coopBodyPose(p);
@@ -13676,9 +13691,18 @@ function drawCoopAvatar(peer){
  const upper=cursor,sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
  if(peer.mesh?.key!==key||cursor+peer.mesh.data.length>vertices.length){
   const head=suit(sealed,false,look)-upper;
-  if(!sealed)for(const sign of [-1,1])eyelids(sign,skinTones[look.skin],look,1);
   peer.mesh={key,head,data:vertices.slice(upper,cursor)};
  }else{vertices.set(peer.mesh.data,cursor);cursor+=peer.mesh.data.length}
+ if(!sealed){
+  const lids=open=>{for(const sign of [-1,1])eyelids(sign,skinTones[look.skin],look,open)};
+  const opening=peerBlink(p,t);
+  // Most frames have fully open eyes. Cache that contour and the
+  // resting closed one; rebuild only during the short blink itself.
+  if(opening===1||opening===.018){
+   const name=opening===1?'eyes':'closedEyes';
+   appendPart(peer.mesh[name]??=capturePart(()=>lids(opening)));
+  }else lids(opening);
+ }
  tiltMesh(upper+peer.mesh.head,[0,sealed?1.635:1.56,sealed?.006:0],coopHeadPitch(p,sealed));
  const kit=peer.target?.equipment;
  if(kit?.cable){
