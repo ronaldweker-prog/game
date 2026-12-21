@@ -8411,6 +8411,8 @@ function buildBoot(side,trim,close){
     const tread=k<2||k>=10,welt=k===2||k===9;
     const strap=(j===5||j===7||j===9);
     let color=tread?rubber:welt?metal:j>=11||j<=2?metal:neoprene;
+    // Distinct receiver panels built into the existing toe surface.
+    if(j===12&&(k===4||k===7))color=trim;
     if(close&&!tread){
      if(welt&&(j===2||j===11))color=trim;
      if(!welt&&strap)color=k===4||k===7?ceramic:rubber;
@@ -8438,10 +8440,6 @@ function buildBoot(side,trim,close){
    rod(b,c,.006,.006,metal,8,5,false);
   }
  }
- // Sliding fin receiver integrated into the toe; remains within the boot envelope.
- rod([-.047,-.043,.152],[.047,-.043,.152],.014,.014,metal,8,8);
- rod([-.046,-.03,.152],[-.046,-.03,.173],.009,.009,trim,8,6);
- rod([.046,-.03,.152],[.046,-.03,.173],.009,.009,trim,8,6);
  const mesh=vertices.slice(start,cursor);
  cursor=start;
  return {trim,mesh};
