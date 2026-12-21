@@ -1,0 +1,32 @@
+require('./jogo.cjs')(`{
+state=fresh();state.stage=4;makeWorld();respawn();play();state.pitch=-.33;state.yaw=.71;resetMotion();
+assert.equal(personalLampPose(camera()),null);
+toggleLamp();assert.ok(state.lamp);assert.equal(read('renascer.coral1').lamp,true);
+const close=(a,b)=>hypot(...sub(a,b))<1e-6;
+let first=personalLampPose(camera());assert.ok(hypot(...sub(first.origin,camera().eye))<.15);
+assert.ok(abs(hypot(...first.direction)-1)<1e-8);
+state.third=true;motion.boom=1;
+const external=personalLampPose(camera()),rig=diverRig();
+assert.ok(hypot(...sub(external.origin,bodyOrigin()))<.4);
+assert.ok(close(external.direction,first.direction));
+orbit.active=true;orbit.yaw=.9;orbit.pitch=.2;
+const side=personalLampPose(camera());assert.ok(close(side.origin,external.origin));assert.ok(close(side.direction,external.direction));
+const optic=lampDirection(state.pitch+rig.lean+rig.bend),anchor=localLampAnchor(lampSealed(),motion.headPitch);
+assert.ok(close(unit(sub(rigPoint(rig,add(anchor,optic)),rigPoint(rig,anchor))),external.direction));
+const mesh=fn=>{cursor=0;fn();const data=vertices.slice(0,cursor);assert.ok(data.length&&data.every(Number.isFinite));cursor=0;return data};
+const lit=mesh(()=>drawPersonalLamp(rig));toggleLamp();const dark=mesh(()=>drawPersonalLamp(rig));
+assert.equal(lit.length,dark.length);assert.notDeepEqual(lit,dark);
+assert.equal(personalLampPose(camera()),null);
+toggleLamp();state.look={...basicLook,sealed:true};
+swimming=true;state.y=-3;motion.dive=1;state.pitch=-.87;
+const underwater=personalLampPose(camera());assert.ok(underwater.origin.every(Number.isFinite));
+for(const profile of ['performance','balanced','ultra']){selectGraphics(profile);mesh(()=>diver());}
+assert.equal(personalLampMeshes.size,2);
+screen('panel');assert.equal(personalLampPose(camera()),null);play();
+state.sub={x:0,y:-3,z:42,heading:0,hull:100,charge:100};state.subPilot=true;
+assert.equal(personalLampPose(camera()),null);
+state.subPilot=false;state.airFleet=[{zone:0,x:5,y:18,z:9,heading:.4,hull:100,charge:100}];state.airPilot=true;airMotion.lookX=.12;airMotion.lookY=-.1;
+const pilot=personalLampPose({eye:[999,999,999]});assert.ok(pilot&&hypot(...sub(pilot.origin,[5,18,9]))<1);
+orbit.yaw=-1.4;assert.ok(close(personalLampPose({eye:[-99,88,99]}).origin,pilot.origin));
+}`);
+console.log('Lanterna: pose física, mira, órbita independente, modelo selado/aberto, persistência e três perfis OK.');

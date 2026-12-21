@@ -302,6 +302,7 @@ uniform float subLampPower;
 uniform vec3 habLampA,habLampB,habLampDir;
 uniform float habLampPower,habInteriorPower;
 uniform float time,light,storm,lamp,wave;
+uniform vec3 personalLampOrigin,personalLampDir;
 uniform int zone,renderTier;
 uniform sampler2D noiseMap,shadeMap,waterDetailMap;
 out vec4 color;
@@ -593,6 +594,15 @@ vec3 cabinLight(vec3 base,vec3 pigment,vec3 view){
  shaded+=vec3(1.,.61,.29)*(.1+pigment)*watts*spill*cabinLamp;
  return mix(base,shaded,blend);
 }
+// The field light belongs to the tripulante, not the orbit camera.
+float personalBeam(vec3 p,float falloff){
+ if(lamp<.5)return 0.;
+ vec3 delta=p-personalLampOrigin;
+ float r2=dot(delta,delta);
+ if(r2<.015 || r2>676.)return 0.;
+ float angle=dot(delta*inversesqrt(r2),personalLampDir);
+ return smoothstep(.80,.975,angle)*(1.-smoothstep(460.,676.,r2))/(1.+falloff*r2);
+}
 float subBeam(vec3 p){
  if(subLampPower<=0.)return 0.;
  vec3 delta=p-subLampOrigin;
@@ -629,7 +639,7 @@ void main(){
   if(!wet||P.y>-.17||edge>=1.||dist<.4)discard;
   float close=smoothstep(.4,.85,dist)*(1.-smoothstep(4.5,7.5,dist));
   float depth=exp(-max(0.,-P.y-2.)*.08);
-  float beam=clamp(lamp*smoothstep(.8,.98,dot(v,forward))/(1.+.17*dist*dist)+subBeam(P)*.7+habitatBeam(P)*.75,0.,1.);
+  float beam=clamp(personalBeam(P,.17)+subBeam(P)*.7+habitatBeam(P)*.75,0.,1.);
   float strength=(.32+.34*light*depth+.58*beam)*C.x;
   color=vec4(mix(vec3(.38,.69,.66),vec3(.86,.94,.82),beam),strength*close*pow(max(0.,1.-edge),1.6));
   return;
@@ -1124,9 +1134,13 @@ void main(){
  if(cabinFade>0.&&zone==0&&M!=5&&M!=4&&M!=2)
   c=cabinLight(c,M==11?vec3(.18):M==32?C*.6:C,v);
  if(M==4)c+=C*(.16+.72*(1.-light));
- if(M!=5 && M!=37 && lamp>.5){
-  float spot=smoothstep(.8,.982,dot(v,forward));
-  c+=vec3(.88,.94,.85)*spot*(.17+.62*reflectance)/(1.+.047*dist*dist);
+ if(M!=5 && M!=37 && M!=2 && M!=43 && lamp>.5){
+  float spot=personalBeam(P,.047);
+  if(spot>0.){
+   vec3 ray=normalize(personalLampOrigin-P);
+   float incidence=.3+.7*max(0.,dot(normalize(N),ray));
+   c+=vec3(.88,.94,.85)*spot*incidence*(.17+.79*reflectance);
+  }
  }
  if(zone==0&&M!=5&&M!=37&&M!=2&&M!=43&&roverLamp>0.){
   vec3 delta=P-(roverOrigin+vec3(0.,1.12,0.)+roverAxis*1.88);
@@ -1200,7 +1214,7 @@ gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const loc={};
-for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','renderTier','storm','lamp','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','suitMoisture','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
+for(const name of ['eye','right','up','forward','sun','zoom','time','aspect','light','zone','renderTier','storm','lamp','personalLampOrigin','personalLampDir','foot','liaFoot','wildFoot0','wildFoot1','wildAxis0','wildAxis1','soleL','axisL','soleR','axisR','climbPalmL','climbPalmR','climbPalmWeight','wave','waterRingA','waterRingB','waterRingC','waterRingStrength','suitMoisture','cabinOrigin','cabinAxis','cabinFade','cabinLamp','subLampOrigin','subLampDir','subLampPower','habLampA','habLampB','habLampDir','habLampPower','habInteriorPower','hangarOrigin','hangarAxis','hangarFade','hangarLamp','roverOrigin','roverAxis','roverLamp'])loc[name]=gl.getUniformLocation(program,name);
 for(let i=0;i<4;i++)loc['peerMoisture'+i]=gl.getUniformLocation(program,'peerMoisture['+i+']');
 const tex=gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -3738,7 +3752,7 @@ function toggleLamp(){
  if(subMotion.transfer||roverMotion.transfer||airMotion.transfer||habTransfer)return;
  if(activeRover()){const r=activeRover();r.lights=r.lights===false;chime(r.lights?610:420,.19);save();return}
  if(activeSub()){toggleSubLights(state.sub);return}
- state.lamp=!state.lamp;chime(state.lamp?610:420,.19);save();
+ state.lamp=!state.lamp;nextAnimation=0;chime(state.lamp?610:420,.19);save();
 }
 
 function portGoal(){
@@ -8511,9 +8525,8 @@ function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0
   const hand=mix(unit(sub(wrist,elbow)),[-sin(inward),.14,cos(inward)],grip);
   return glove(wrist,hand,side,curl,mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip),close,copper);
 }
-function diver(){
+function diverRig(){
  const s=state,m=motion;
- const start=cursor;
  const swing=sin(m.phase),drive=m.pace*(1-m.air);
  const bounce=m.stepOffset*.57+.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
  const yaw=s.yaw,swim=m.dive;
@@ -8528,6 +8541,61 @@ function diver(){
  // Restore the original streamlined pose progressively once in the water.
  const root=planted?mix(airborneRoot,[s.x+cy*planted.shift-sy*planted.lean,
   planted.root+planted.hipY-.969,s.z+sy*planted.shift+cy*planted.lean],plantedWeight):airborneRoot;
+ return {root,lean,bend,pivot,planted,plantedWeight,swim,drive,swing,cy,sy,yaw};
+}
+const personalLampMeshes=new Map();
+function lampSealed(){return !!(swimming||motion.dive>.08||state.zone===3||state.look?.sealed)}
+function localLampAnchor(sealed,pitch){
+ const head=sealed?1.635:1.567,dy=1.728-head,dz=(sealed?.151:.107)-.006;
+ const a=sealed?clamp(pitch,-.14,.21):pitch;
+ return [0,head+dy*cos(a)+dz*sin(a),.006+dz*cos(a)-dy*sin(a)];
+}
+function lampDirection(pitch){return [0,sin(pitch),cos(pitch)]}
+function rigPoint(rig,p){
+ const a=rig.lean+rig.bend,y=p[1]-rig.pivot,z=p[2],front=y*sin(a)+z*cos(a);
+ return [rig.root[0]+p[0]*rig.cy+front*rig.sy,rig.root[1]+rig.pivot+y*cos(a)-z*sin(a),rig.root[2]+p[0]*rig.sy-front*rig.cy];
+}
+function personalLampPose(cam){
+ if(!state.lamp||mode!=='game'||activeSub()||activeRover()||subMotion.transfer||airMotion.transfer||roverMotion.transfer||habTransfer)return null;
+ const aircraft=activeAir();
+ if(aircraft){
+  const yaw=aircraft.heading+airMotion.lookX,pitch=clamp(airMotion.lookY+airMotion.pitch-.23,-1.08,1);
+  const direction=[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
+  return {origin:add(airPoint(aircraft,0,airSeat+.074,.24),mul(direction,.10)),direction};
+ }
+ const direction=[sin(state.yaw)*cos(state.pitch),sin(state.pitch),-cos(state.yaw)*cos(state.pitch)];
+ if(!state.third){
+  // Forehead offset from the eye; not a light emitted by the camera lens.
+  return {origin:add(cam.eye,add(mul(cam.up,.074),mul(direction,.10))),direction};
+ }
+ const rig=diverRig(),anchor=localLampAnchor(lampSealed(),motion.headPitch);
+ const optic=lampDirection(state.pitch+rig.lean+rig.bend);
+ return {origin:rigPoint(rig,add(anchor,mul(optic,.052))),direction};
+}
+function drawPersonalLamp(rig){
+ const sealed=lampSealed(),head=sealed?1.635:1.567,pitch=sealed?clamp(motion.headPitch,-.14,.21):motion.headPitch;
+ const start=cursor;
+ appendPart(cachedPart(personalLampMeshes,Number(sealed),()=>{
+  const width=sealed?.143:.093,depth=sealed?.134:.098;
+  if(!sealed){
+   for(let i=0;i<24;i++){
+    const q=k=>[width*sin(k*TAU/24),1.715,.006+depth*cos(k*TAU/24)];
+    rod(q(i),q(i+1),.010,.010,graphite,8,5);
+   }
+  }
+  oval([0,1.728,sealed?.141:.101],[.037,.030,.018],rubber,8,10);
+  for(const side of [-1,1])rod([side*.03,1.728,sealed?.141:.101],[side*.037,1.728,sealed?.141:.101],.013,.013,metal,8,8);
+ }));
+ tiltMesh(start,[0,head,.006],pitch);
+ const a=localLampAnchor(sealed,motion.headPitch),direction=lampDirection(state.pitch+rig.lean+rig.bend);
+ const at=d=>add(a,mul(direction,d));
+ rod(at(0),at(.035),.027,.029,graphite,8,10);
+ rod(at(.035),at(.046),.031,.030,metal,8,10);
+ rod(at(.046),at(.052),.023,.022,state.lamp?[.82,.96,.88]:[.14,.27,.30],state.lamp?4:8,12);
+}
+function diver(){
+ const s=state,m=motion,start=cursor,rig=diverRig();
+ const {root,lean,bend,pivot,planted,plantedWeight,swim,drive,swing,cy,sy,yaw}=rig;
  const worldXZ=(x,z)=>[root[0]+cy*x+sy*z,root[2]+sy*x-cy*z];
  const copper=suitColors[(s.look||basicLook).trim];
 
@@ -8564,7 +8632,7 @@ function diver(){
   if(plantedWeight>.999&&planted&&!swimming)shoeShadow(shoeShadows[(side+1)/2],leg,planted.root,cy,sy);
  }
  const upperStart=cursor;
- wearSuit(!!(swimming||m.dive>.08||s.zone===3||s.look?.sealed),m.headPitch);
+ wearSuit(lampSealed(),m.headPitch);drawPersonalLamp(rig);
  for(const side of [-1,1]){
   const step=drive*side*swing*(.29+.18*m.run);
   const shoulder=[side*.224,1.41,-step*.17];
@@ -9144,7 +9212,7 @@ function firstPersonHands(){
   }
   const axis=unit(sub(wrist,sleeve));
   let arm=sub(wrist,mul(axis,.268));
-  if(working&&m.task.part==='wheelhouse'){
+  if(working&&controlStation(m.task.part)){
    const shoulder=[side*.224,-.31,.04],ik=solveArm(side,shoulder,wrist,0);
    wrist.splice(0,3,...ik.wrist);arm=ik.elbow;
    limb(shoulder,arm,.078,.057);oval(arm,[.059,.063,.061],rubber,8,8);
@@ -10027,7 +10095,9 @@ function frame(now){
  gl.uniform3fv(loc.sun,sun);
  gl.uniform1f(loc.light,clamp((sun[1]+.19)*2.75,0,1));
  gl.uniform1i(loc.renderTier,renderTier);gl.uniform1f(loc.storm,storm);
- gl.uniform1f(loc.lamp,Number(state.lamp&&!activeSub()&&mode==='game'));
+ const lampPose=personalLampPose(cam);
+ gl.uniform1f(loc.lamp,lampPose?1:0);
+ if(lampPose){gl.uniform3fv(loc.personalLampOrigin,lampPose.origin);gl.uniform3fv(loc.personalLampDir,lampPose.direction)}
  const vessel=state.zone===0&&state.sub;
  const emitting=vessel&&subLights(vessel)&&hypot(vessel.x-cam.eye[0],vessel.y-cam.eye[1],vessel.z-cam.eye[2])<26;
  gl.uniform1f(loc.subLampPower,emitting?min(1,vessel.charge/8)*(.68+.32*integrity(vessel)/100):0);
