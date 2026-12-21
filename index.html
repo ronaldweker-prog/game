@@ -7651,11 +7651,41 @@ function profile(rows,segments=14){
   prior=ring;
  }
 }
-function limb(a,b,thick,thin){
+// Limb surfaces are rigid between two already solved joint anchors. Build
+// their original detailed geometry once, then transform positions and normals.
+const limbMeshCache=new Map(),bodyJointMeshes=new Map();
+function makeLimb(a,b,thick,thin){
  const mid=mix(a,b,.39);
  rod(a,mid,thick*.85,thick,neoprene,8,10);
  rod(mid,b,thick,thin,rubber,8,10);
  rod(mix(a,b,.46),mix(a,b,.52),thick,thick*.97,ceramic,8,10);
+}
+function limb(a,b,thick,thin){
+ const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],length=hypot(dx,dy,dz);
+ if(length<.0001)return makeLimb(a,b,thick,thin);
+ const axis=[dx/length,dy/length,dz/length];
+ // Match the original rod angular basis, not an arbitrary rotation.
+ const right=unit(cross(abs(axis[1])>.9?[1,0,0]:[0,1,0],axis)),up=cross(axis,right);
+ const base=abs(length-.307)<.000001?.307:abs(length-.268)<.000001?.268:abs(length-.437)<.000001?.437:1;
+ const mesh=cachedPart(limbMeshCache,[thick,thin,base].join('/'),()=>makeLimb([0,0,0],[0,0,base],thick,thin));
+ const scale=length/base;
+ if(abs(scale-1)<.000001)return appendPart(mesh,a,[right,up,axis]);
+ // Arbitrary legacy/pilot lengths reuse one template. For axial stretch,
+ // apply inverse-transpose to normals and normalize; the caps stay flat.
+ const start=cursor,end=start+mesh.length;
+ if(end>vertices.length){const buffer=new Float32Array(max(vertices.length*2,end));buffer.set(vertices);vertices=buffer}
+ vertices.set(mesh,start);
+ for(let i=start,j=0;i<end;i+=10,j+=10){
+  const x=mesh[j],y=mesh[j+1],z=mesh[j+2]*scale;
+  const nx=mesh[j+3],ny=mesh[j+4],nz=mesh[j+5]/scale,inv=1/hypot(nx,ny,nz);
+  vertices[i]=a[0]+right[0]*x+up[0]*y+axis[0]*z;
+  vertices[i+1]=a[1]+right[1]*x+up[1]*y+axis[1]*z;
+  vertices[i+2]=a[2]+right[2]*x+up[2]*y+axis[2]*z;
+  vertices[i+3]=(right[0]*nx+up[0]*ny+axis[0]*nz)*inv;
+  vertices[i+4]=(right[1]*nx+up[1]*ny+axis[1]*nz)*inv;
+  vertices[i+5]=(right[2]*nx+up[2]*ny+axis[2]*nz)*inv;
+ }
+ cursor=end;
 }
 function kneeJoint(hip,ankle,outward=0){
  const axis=unit(sub(ankle,hip));
@@ -8566,7 +8596,7 @@ function drawLeg(hip,ankle,pitch,copper,swim,close=false,toeAngle=0,roll=0,finFl
   if(close)trouser(hip,knee,side,copper);
   else limb(hip,knee,.102,.064);
   limb(knee,ankle,.078,.051);
-  oval(add(knee,[0,0,.025]),[.078,.088,.067],metal,0,8);
+  appendPart(cachedPart(bodyJointMeshes,'knee',()=>oval([0,0,.025],[.078,.088,.067],metal,0,8)),knee);
   if(close)rod(mix(hip,knee,.65),mix(hip,knee,.72),.096,.094,rubber,8,12);
   else rod(mix(hip,knee,.34),mix(hip,knee,.43),.105,.103,rubber,8,10);
   rod(mix(knee,ankle,.32),mix(knee,ankle,.42),.081,.079,copper,8,10);
@@ -8602,9 +8632,11 @@ function solveArm(side,shoulder,goal,swim=0){
  return {wrist,elbow};
 }
 function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0){
-  oval(shoulder,[.087,.094,.092],rubber,8,close?16:10);
+  appendPart(cachedPart(bodyJointMeshes,'shoulder/'+side+'/'+Number(close),()=>{
+   oval([0,0,0],[.087,.094,.092],rubber,8,close?16:10);
+   oval([.014*side,.024,0],[.079,.083,.098],ceramic,8,close?20:10);
+  }),shoulder);
   const cap=add(shoulder,[.014*side,.024,0]);
-  oval(cap,[.079,.083,.098],ceramic,8,close?20:10);
   rod(mix(shoulder,elbow,.21),mix(shoulder,elbow,.28),.085,.084,copper,8,10);
   if(close){
    const pin=add(cap,[.073*side,0,0]);
@@ -8612,7 +8644,7 @@ function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0
    rod(add(pin,[.009*side,0,0]),add(pin,[.011*side,0,0]),.023,.021,copper,8,14);
   }
   limb(shoulder,elbow,.078,.057);
-  oval(elbow,[.061,.063,.061],rubber,8,8);
+  appendPart(cachedPart(bodyJointMeshes,'elbow',()=>oval([0,0,0],[.061,.063,.061],rubber,8,8)),elbow);
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
   const hand=mix(unit(sub(wrist,elbow)),[-sin(inward),.14,cos(inward)],grip);
