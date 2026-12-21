@@ -3027,7 +3027,7 @@ function glacier(){
 // A coastal survey vessel, stranded after the collapse. Full-scale
 // walkable deck, fixed collision geometry and the actual radio console.
 // Only campaign worlds explicitly initialized with this layout receive it.
-const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,1.86,30.82],workshop:[-1.76,2.03,25.22]};
+const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,2.25,30.79],workshop:[-1.76,2.03,25.22]};
 function wreckPresent(){return state.zone===0&&state.wreckIntro===true&&!coop}
 function wreckInside(x=state.x,z=state.z){return wreckPresent()&&abs(x)<2.56&&z>23.45&&z<31.79}
 function wreckFloor(x,z){
@@ -3037,16 +3037,40 @@ function wreckFloor(x,z){
  return -Infinity;
 }
 function wreckRoof(x,z){return wreckPresent()&&abs(x)<2.76&&z>wreck.door&&z<31.95?wreck.roof:Infinity}
-function wreckRadioReady(){
- if(!wreckInside()||swimming||state.sailing)return false;
- const [x,y,z]=wreck.radio,dx=x-state.x,dz=z-state.z;
- return hypot(dx,dz)<1.77&&abs(y-state.y)<1.2&&
-  (dx*sin(state.yaw)-dz*cos(state.yaw))>.25*hypot(dx,dz);
+// The illuminated front key and the hand use the same physical anchor.
+// Keep the recovered broadcast in the ordinary campaign save, not animation state.
+function wreckRadioTarget(job=null){
+ if(!wreckInside()||swimming||state.sailing||state.third||draft||
+    motion.transfer||motion.fabrication||motion.climb||(motion.task&&motion.task!==job)||
+    motion.meal||motion.reach||motion.air>.18)return null;
+ const point=wreck.radio,cam=camera(),[x,y,z]=viewPoint(cam,point);
+ if(cam.eye[2]>=point[2]||z<.18||z>.85||hypot(x,y)>.88*z)return null;
+ const side=job?.side??(state.collector?-1:x<-.05?-1:1);
+ if(stationReach(point,side)>.78||cameraLimit(cam.eye,sub(point,cam.eye),wreck)<.97)return null;
+ return {part:'wreckRadio',point,side};
 }
+function wreckRadioReady(){return !!wreckRadioTarget()}
 function wreckRadio(){
- if(!wreckRadioReady())return false;
- if(state.stage===0){chime(176,.18);chime(392,.26);nextStage();return true}
- storyRecord(story[0],play);return true;
+ const item=wreckRadioTarget();if(!item)return false;
+ release();motion.vx=motion.vz=0;velocity=0;
+ motion.hold=null;motion.grasp=0;
+ motion.task={...item,time:0,contact:.37,done:false,stage:state.stage};
+ nextAnimation=0;hud();return true;
+}
+function advanceWreckRadio(job,grounded){
+ if(!job.done){
+  if(!grounded||state.stage!==job.stage||!wreckRadioTarget(job)){
+   motion.task=null;nextAnimation=0;toast('Ação interrompida');return;
+  }
+  if(job.time>=job.contact){
+   // Recover the first signal once, and persist it even if the player pauses.
+   if(state.stage===0){state.stage=1;save()}
+   job.done=true;chime(176,.18);chime(392,.26);nextAnimation=0;
+  }
+ }
+ if(job.time>=job.contact+.48){
+  motion.task=null;nextAnimation=0;storyRecord(story[0],play);
+ }
 }
 function workshopRequired(){return !!(state.workshopMode&&wreckPresent())}
 function workshopReady(){
@@ -3105,13 +3129,19 @@ function markWorkshop(){
  save();play();
 }
 function drawWreckRadio(){
- const on=state.stage>0;
- const y=wreck.deck+1.28,z=31.23;
- if(on)for(let i=0;i<9;i++){
-  const x=-.45+i*.1,h=.04+.16*abs(sin(i*1.73+t*2.2));
-  quad([x,y,z],[x,y+h,z],[x+.045,y+h,z],[x+.045,y,z],aqua,4,[0,0,-1]);
- }
- else oval([0,y+.09,z],[.035,.035,.014],amber,4,8);
+ const on=state.stage>0,job=motion.task?.part==='wreckRadio'?motion.task:null;
+ const y=wreck.deck+1.65,z=31.23,[xk,yk,zk]=wreck.radio;
+ // Key travels inward with the fingertip, then returns on its spring.
+ const press=job?smoothPart((job.time-.27)/.10)*(1-smoothPart((job.time-.37)/.15)):0;
+ rod([xk,yk,zk+.03],[xk,yk,zk+press*.014],.054,.05,on?aqua:amber,4,12);
+ if(on){
+  for(let i=0;i<9;i++){
+   const x=-.45+i*.1,h=.04+.16*abs(sin(i*1.73+t*2.2));
+   quad([x,y,z],[x,y+h,z],[x+.045,y+h,z],[x+.045,y,z],aqua,4,[0,0,-1]);
+  }
+  const sweep=-.49+.96*((t*.37)%1);
+  quad([sweep,y,z-.002],[sweep,y+.25,z-.002],[sweep+.012,y+.25,z-.002],[sweep+.012,y,z-.002],[.58,.98,.88],4,[0,0,-1]);
+ }else oval([0,y+.09,z],[.035,.035,.014],amber,4,8);
 }
 function wreckShell(){
  const {half:w,front:f,back:b,deck:d,roof:r,door:a}=wreck;
@@ -3220,8 +3250,23 @@ function wreckShell(){
  box(-1.63,1.63,d,d+.95,31.03,31.86,dark);
  box(-1.79,1.79,d+.95,d+1.15,30.82,31.92,steel);
  wall(-1.65,31.10,1.65,31.10,d,d+1.12,.18);
- box(-.62,.62,d+1.15,d+1.69,31.27,31.48,dark);
- box(-.53,.53,d+1.23,d+1.60,31.245,31.26,[.035,.22,.23],39);
+ box(-.62,.62,d+1.57,d+2.02,31.27,31.48,dark);
+ box(-.53,.53,d+1.61,d+1.97,31.245,31.26,[.035,.22,.23],39);
+ // Separate tactile receiving console. It is fixed to the worktop,
+ // and the key is deliberately within reach of a standing character.
+ box(-.31,.31,d+1.14,d+1.59,30.84,31.25,dark);
+ box(-.29,.29,d+1.28,d+1.56,30.823,30.843,steel);
+ rod([0,wreck.radio[1],30.84],[0,wreck.radio[1],30.812],.075,.075,seal,39,14);
+ for(const sign of [-1,1]){
+  const x=sign*.22;
+  rod([x,d+1.42,30.84],[x,d+1.42,30.805],.064,.056,steel,39,12);
+  rod([x,d+1.42,30.805],[x,d+1.42,30.78],.046,.046,dark,39,12);
+  line([x-.02,d+1.43,30.776],[x+.02,d+1.45,30.776],.004,shell);
+  // Horizontal speaker vents, small recessed screw heads.
+  box(sign*.94-.24,sign*.94+.24,d+1.16,d+1.49,31.21,31.45,steel);
+  for(let i=0;i<5;i++)box(sign*.94-.19,sign*.94+.19,d+1.24+i*.039,d+1.25+i*.039,31.18,31.20,dark);
+  for(const x of [sign*.94-.21,sign*.94+.21])oval([x,d+1.25,31.17],[.014,.014,.008],metal,39,6);
+ }
  for(const sign of [-1,1]){
   for(let i=0;i<4;i++)box(sign*.9-.06,sign*.9+.06,d+1.04,d+1.16,30.93+i*.145,30.99+i*.145,i===1?amber:metal,i===1?4:0);
   box(sign<0?-1.8:1.4,sign<0?-1.4:1.8,d+.2,d+.85,26.4,28.1,steel);
@@ -4070,7 +4115,7 @@ function target(){
  if(state.stage===0&&wreckPresent()){
   const inside=wreckInside(),onDeck=wreckFloor(state.x,state.z)>-Infinity;
   const [x,y,z]=inside?wreck.radio:[0,wreck.deck+1.45,onDeck?24:19];
-  return {area:'Embarcação encalhada',task:inside?'Aproxime-se do rádio da cabine':onDeck?'Entre pela porta da cabine':'Suba pela rampa de acesso',label:'Ligar rádio',x,y,z,dist:hypot(x-state.x,y-state.y,z-state.z),id:-1,ready:wreckRadioReady()};
+  return {area:'Embarcação encalhada',task:inside?'Aproxime-se e mire no botão âmbar do rádio':onDeck?'Entre pela porta da cabine':'Suba pela rampa de acesso',label:'Ligar rádio',x,y,z,dist:hypot(x-state.x,y-state.y,z-state.z),id:-1,ready:wreckRadioReady()};
  }
  if(state.stage===1){
   let distance=Infinity;
@@ -4247,7 +4292,7 @@ function deckChest(x,z,cargo){
 
 function interact(){
  if(coop){if(mode==='game')coopInteract();return}
- if(mode!=='game'||motion.fabrication||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||motion.transfer)return;
+ if(mode!=='game'||motion.fabrication||motion.task||motion.climb||subMotion.transfer||habTransfer||airMotion.transfer||roverMotion.transfer||motion.transfer)return;
  if(activeDeck()||state.sailing&&nearRaft()?.tier===2)return surfaceAction();
  if(activeRover()||nearRover())return enterExitRover();
  if(activeAir()){if(airMotion.job)return abortAir();if(airDock(activeAir())||activeAir().grounded)return enterExitAir();return airPanel()}
@@ -4454,7 +4499,7 @@ const stations=[];
 function station(home,part,point,label){
  stations.push({home,part,point,label});
 }
-function controlStation(part){return part==='shutters'||part==='power'||part==='wheelhouse'}
+function controlStation(part){return part==='shutters'||part==='power'||part==='wheelhouse'||part==='wreckRadio'}
 function stationReady({home,part}){
  if(part==='power')return !!home.power&&!!home.foundation;
  if(part==='shutters')return !!home.shutters&&home.shutters.phase==null;
@@ -4521,6 +4566,7 @@ function advanceTask(dt,grounded){
  if(!job)return;
  job.time+=dt;
  if(job.part==='wheelhouse'){advanceWheelhouseTouch(job,grounded);return}
+ if(job.part==='wreckRadio'){advanceWreckRadio(job,grounded);return}
  const {point,side,home,part}=job;
  if(!job.done){
   const cam=camera(),[x,y,z]=viewPoint(cam,point);
@@ -7331,6 +7377,9 @@ function hud(){
  if(motion.transfer?.deck){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true}
  if(motion.task?.part==='wheelhouse'){
   $('act').hidden=true;$('goal').textContent=motion.task.done?'Cabine · Acionamento confirmado':'Cabine · Alcance o comando';
+ }
+ if(motion.task?.part==='wreckRadio'){
+  $('act').hidden=true;$('goal').textContent=motion.task.done?'Rádio · Mensagem recuperada':'Rádio · Acionando receptor';
  }
  if(motion.fabrication){
   $('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;
