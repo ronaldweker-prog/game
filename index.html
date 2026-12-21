@@ -7059,7 +7059,7 @@ function climbClear(job,p,pos){
 }
 function climbTarget(){
  const m=motion,s=state;
- if(mode!=='game'||coop||s.zone!==0||s.stage<3||s.sailing||s.third||impactRecovery(m)>.3||m.climb||m.transfer||m.task||m.meal||m.pickup||m.reach||draft||activeSub()||activeAir()||activeRover()||activeHabitat()||activeDeck()||subMotion.transfer||airMotion.transfer||roverMotion.transfer||habTransfer||s.stamina<12||s.hp<=0||s.pitch>.73||m.crouch>.25)return null;
+ if(mode!=='game'||coop||s.zone!==0||s.stage<3||s.sailing||impactRecovery(m)>.3||m.climb||m.transfer||m.task||m.meal||m.pickup||m.reach||draft||activeSub()||activeAir()||activeRover()||activeHabitat()||activeDeck()||subMotion.transfer||airMotion.transfer||roverMotion.transfer||habTransfer||s.stamina<12||s.hp<=0||s.pitch>.73||m.crouch>.25)return null;
  const water=swimming;
  const base=supportAt(s.x,s.z);
  if(water?s.y<-.11||s.y>.53:abs(s.y-base-1.68)>.08||abs(velocity)>.08)return null;
@@ -7149,13 +7149,16 @@ function climbGrip(job,side){
  const along=terrainDir(job.forward),across=terrainDir(job.right);
  return {grip,along,across,wrist:add(grip,mul(along,-.068))};
 }
+function climbContactWeight(job,side,p,distance){
+ return job.braced?smoothPart((p-(side>0?.035:0))/.16)*(1-smoothPart((distance-.545)/.03))*(1-smoothPart((p-.52)/.26)):0;
+}
 function climbArmPose(job,side,p,pos,cam){
  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
  const shoulder=climbShoulder(job,side,pos),{along,across,wrist}=climbGrip(job,side);
  // Pin the palm in world space during the push. The reach envelope
  // releases it progressively as the shoulder passes over the contact.
  const distance=hypot(...sub(wrist,shoulder));
- const weight=job.braced?smoothPart((p-(side>0?.035:0))/.16)*(1-smoothPart((distance-.545)/.03))*(1-smoothPart((p-.52)/.26)):0;
+ const weight=climbContactWeight(job,side,p,distance);
  const paddle=job.water&&!job.braced?sin(PI*smoothPart(p/.82)):0;
  let rest=add(add(shoulder,mul(job.right,side*(.055+.12*paddle*(1-.8*narrowGrip())-(job.water?.125*narrowGrip():0)))),add([0,-.20+.07*paddle,0],mul(job.forward,.32+.055*paddle)));
  const idle=add(add(cam.eye,mul(cam.right,side*(.235-.10*narrowGrip()))),add(mul(cam.up,-.21),mul(cam.forward,.36)));
@@ -8726,7 +8729,7 @@ function swimWristFrame(axis,side,stroke,weight){
  const up=cross(direction,right),bank=clamp(stroke.bank,-1.15,1.15)*weight;
  return {direction,across:add(mul(right,cos(bank)),mul(up,sin(bank)))};
 }
-function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0,stroke=null,swim=0){
+function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0,stroke=null,swim=0,frame=null){
   appendPart(cachedPart(bodyJointMeshes,'shoulder/'+side+'/'+Number(close),()=>{
    oval([0,0,0],[.087,.094,.092],rubber,8,close?16:10);
    oval([.014*side,.024,0],[.079,.083,.098],ceramic,8,close?20:10);
@@ -8742,6 +8745,7 @@ function drawArm(side,shoulder,elbow,wrist,copper,grip,curl,close=false,inward=0
   appendPart(cachedPart(bodyJointMeshes,'elbow',()=>oval([0,0,0],[.061,.063,.061],rubber,8,8)),elbow);
   limb(elbow,wrist,.064,.041);
   rod(mix(elbow,wrist,.78),mix(elbow,wrist,.9),.055,.052,side===-1?aqua:copper,side===-1?4:8);
+  if(frame)return glove(wrist,frame.direction,side,curl,frame.across,close,copper);
   const axis=unit(sub(wrist,elbow));
   const hand=mix(axis,[-sin(inward),.14,cos(inward)],grip);
   const rest=mix([.55,0,-.83*side],[cos(inward),0,sin(inward)],grip);
@@ -8759,7 +8763,9 @@ function diverRig(){
  const bounce=m.stepOffset*.57+.007*sin(t*2.3)+drive*(.032+.021*m.run)*cos(2*m.phase)-m.land;
  const yaw=s.yaw,swim=m.dive;
  const lean=swim*(1.28-s.pitch*.46);
- const bend=(drive*m.front*(.06+.14*m.run)+.36*m.crouch+.16*impactFlex(m))*(1-swim);
+ const climb=m.climb?m.climb.elapsed/climbDuration:0;
+ const brace=m.climb?.braced?smoothPart(climb/.20)*(1-smoothPart((climb-.48)/.48)):0;
+ const bend=(drive*m.front*(.06+.14*m.run)+.36*m.crouch+.16*impactFlex(m)+.62*brace)*(1-swim);
  const pivot=.94+.69*swim;
  const airborneRoot=add(bodyOrigin(),[0,-1.68+bounce-.395*m.crouch,0]);
  const plantedWeight=s.sailing||m.transfer?0:1-smoothPart(swim);
@@ -8821,6 +8827,28 @@ function drawPersonalLamp(rig){
  rod(at(.035),at(.046),.031,.030,metal,8,10);
  rod(at(.046),at(.052),.023,.022,state.lamp?[.82,.96,.88]:[.14,.27,.30],state.lamp?4:8,12);
 }
+// The external body uses its actual shoulder position, not the first
+// person framing. Invert the same rotation applied to the torso so
+// the palm target remains on the physical rock while the pelvis rises.
+function climbThirdArmPose(rig,side){
+ const job=motion.climb,p=job.elapsed/climbDuration,shoulder=[side*.224,1.41,0];
+ const origin=rigPoint(rig,shoulder),angle=rig.lean+rig.bend,c=cos(angle),s=sin(angle);
+ const localVector=([x,y,z])=>{
+  const front=x*rig.sy-z*rig.cy;
+  return [x*rig.cy+z*rig.sy,y*c+front*s,front*c-y*s];
+ };
+ const {along,across,wrist}=climbGrip(job,side);
+ const delta=sub(wrist,origin),distance=hypot(...delta);
+ const weight=climbContactWeight(job,side,p,distance);
+ const action=smoothPart(p/.20)*(1-smoothPart((p-.70)/.30));
+ const paddle=job.water&&!job.braced?sin(PI*smoothPart(p/.82)):0;
+ const rest=mix([side*.26,.98,.12],[side*(.28+.10*paddle),1.17+.09*paddle,.36],action);
+ const goal=mix(rest,add(shoulder,localVector(delta)),weight);
+ const pose=solveArm(side,shoulder,goal,rig.swim);
+ const dir=unit(mix(unit(sub(pose.wrist,pose.elbow)),localVector(along),weight));
+ const right=mix([1,0,0],localVector(across),weight);
+ return {...pose,shoulder,weight,target:wrist,frame:{direction:dir,across:hypot(...cross(dir,right))>.03?right:localVector(across)}};
+}
 function diver(){
  const s=state,m=motion,start=cursor,rig=diverRig();
  const {root,lean,bend,pivot,planted,plantedWeight,swim,drive,swing,cy,sy,yaw}=rig;
@@ -8861,6 +8889,11 @@ function diver(){
  const upperStart=cursor;
  wearSuit(lampSealed(),m.headPitch);drawPersonalLamp(rig);
  for(const side of [-1,1]){
+  if(m.climb){
+   const a=climbThirdArmPose(rig,side);
+   drawArm(side,a.shoulder,a.elbow,a.wrist,copper,0,.39-.32*a.weight,false,0,null,swim,a.frame);
+   continue;
+  }
   const step=drive*side*swing*(.29+.18*m.run);
   const shoulder=[side*.224,1.41,-step*.17];
   const stroke=swimmingArm(side,m);
@@ -10135,7 +10168,7 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  else if(activeAir()){}
  else if(habTransfer)habitatTransferHands(cam);
   else if(subMotion.transfer)subTransferHands(cam);
-  else if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third){firstPersonLegs();firstPersonHands()}}
+  else if(!activeSub()){if(s.third&&!motion.closeView)diver();else if(!s.third||motion.climb){firstPersonLegs();firstPersonHands()}}
   markPlayerCloth(playerStart);
  }
  upload(moving);
