@@ -3027,7 +3027,7 @@ function glacier(){
 // A coastal survey vessel, stranded after the collapse. Full-scale
 // walkable deck, fixed collision geometry and the actual radio console.
 // Only campaign worlds explicitly initialized with this layout receive it.
-const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,2.25,30.79],workshop:[-1.76,2.03,25.22]};
+const wreck={half:2.8,front:21.7,back:32.3,deck:.82,roof:3.67,door:23.2,radio:[0,2.25,30.79],workshop:[-1.64,2.09,25.22]};
 function wreckPresent(){return state.zone===0&&state.wreckIntro===true&&!coop}
 function wreckInside(x=state.x,z=state.z){return wreckPresent()&&abs(x)<2.56&&z>23.45&&z<31.79}
 function wreckFloor(x,z){
@@ -3076,9 +3076,12 @@ function workshopRequired(){return !!(state.workshopMode&&wreckPresent())}
 function workshopReady(){
  const h=activeHabitat();if(h)return habWorkshopReady(h);
  const b=activeDeck();if(b)return surfaceWorkshopReady(b);
- if(!wreckInside()||state.stage<1||swimming||state.sailing||motion.transfer||motion.task)return false;
+ return wreckWorkshopReady();
+}
+function wreckWorkshopReady(){
+ if(!wreckInside()||state.stage<1||swimming||state.sailing||state.third||motion.transfer||motion.task||motion.climb||motion.air>.18||draft)return false;
  const cam=camera(),delta=sub(wreck.workshop,cam.eye),d=hypot(...delta);
- return d<2.05&&d>.25&&delta.reduce((a,v,i)=>a+v*cam.forward[i],0)/d>.70&&cameraLimit(cam.eye,delta,wreck)>.97;
+ return state.x> -1.63&&d<1.08&&d>.28&&delta.reduce((a,v,i)=>a+v*cam.forward[i],0)/d>.70&&cameraLimit(cam.eye,delta,wreck)>.97;
 }
 const gearRecipes=[
  {id:'breath',name:'Montar respirador',fiber:3,alloy:2,known:()=>state.stage>=2,done:()=>state.stage>=3},
@@ -3093,7 +3096,7 @@ function gearCanBuild(r){
 }
 function buildGear(r){
  if(!gearCanBuild(r))return false;
- return activeDeck()?beginSurfaceFabrication(r):completeGear(r);
+ return activeDeck()?beginSurfaceFabrication(r):!activeHabitat()&&wreckWorkshopReady()?beginWreckFabrication(r):completeGear(r);
 }
 function completeGear(r){
  if(!gearCanBuild(r))return false;
@@ -3120,13 +3123,56 @@ function workshopPanel(){
  const h=activeHabitat(),b=activeDeck();
  beginPAC('Bancada de fabricação',h?'Pelágia · '+floor(h.charge)+'% de energia':b?'Base navegável · '+floor(b.charge??100)+'% de energia':'Cabine · terminal de montagem','craft');
  const bag=pacGroup('bag','Materiais','Suprimentos reais disponíveis');pacResources(bag);
- pacGroup('craft','Receitas',b?'Aguarde o ciclo da prensa. Os materiais e a energia são debitados ao concluir.':h?'Materiais e energia da Pelágia são debitados ao confirmar uma receita disponível.':'Escolha o equipamento. Os materiais só são consumidos após confirmar uma receita disponível.');
+ pacGroup('craft','Receitas',b?'Aguarde o ciclo da prensa. Os materiais e a energia são debitados ao concluir.':h?'Materiais e energia da Pelágia são debitados ao confirmar uma receita disponível.':'Escolha o equipamento. Aguarde o ciclo da bancada; os materiais só serão consumidos ao concluir.');
  gearButtons();endPAC('Sair da bancada');return true;
 }
 function markWorkshop(){
  if(state.stage===2&&workshopRequired())delete state.pin;
  else{const [x,,z]=wreck.workshop;state.pin={x,z}}
  save();play();
+}
+function wreckFabricationKey(){return [-1.643,wreck.deck+1.21,25.08]}
+function wreckFabricationGrip(){return [-1.62,wreck.deck+1.08,25.45]}
+function drawFabricatedSample(recipe,x,y,z,progress){
+ // Compact original field equipment silhouettes appear progressively as
+ // the assembly completes. All dimensions fit the physical work tray.
+ const color=[.67,.75,.74],dark=[.08,.14,.17],orange=[.86,.43,.13];
+ const p=(u,h,v)=>[x+u,y+h,z+v];
+ const tube=(u,v,h,H,r,col)=>rod(p(u,h,v),p(u,H,v),r,r,col,39,10);
+ if(recipe==='breath'){
+  oval(p(0,.07,0),[.107,.064,.091],dark,39,12);
+  oval(p(0,.096,.01),[.091,.043,.074],color,39,12);
+  for(const u of [-.083,.083]){
+   rod(p(u,.035,-.047),p(u,.105,-.047),.034,.035,orange,39,8);
+   rod(p(u,.05,-.047),p(u*1.24,.044,.06),.017,.012,dark,39,8);
+  }
+  if(progress>.51)oval(p(0,.118,.046),[.041,.022,.028],aqua,4,8);
+ }else if(recipe==='tank'){
+  rod(p(-.11,.066,0),p(.11,.066,0),.06,.06,color,39,12);
+  for(const u of [-.078,.078])rod(p(u-.009,.066,0),p(u+.009,.066,0),.063,.063,orange,39,10);
+  if(progress>.51)rod(p(.114,.066,0),p(.145,.066,0),.024,.02,dark,39,8);
+ }else if(recipe==='liner'){
+  for(let i=0;i<3;i++)oval(p(0,.024+i*.028,0),[.116,.022,.082],i===1?orange:dark,39,10);
+  if(progress>.51)rod(p(-.095,.099,0),p(.095,.099,0),.013,.013,color,39,8);
+ }else{
+  rod(p(-.096,.058,0),p(.09,.058,0),.044,.033,color,39,12);
+  rod(p(-.045,.05,0),p(-.012,.02,0),.031,.025,dark,39,8);
+  if(progress>.51)for(const v of [-.026,.026])rod(p(.078,.058,v),p(.142,.058,v*1.45),.01,.007,orange,39,8);
+ }
+}
+function drawWreckWorkshop(){
+ const f=motion.fabrication?.wreck?motion.fabrication:null,progress=f?f.elapsed/f.duration:0,d=wreck.deck;
+ const stroke=f?smoothPart(min((progress-.17)/.23,(.89-progress)/.20)):0;
+ const k=wreckFabricationKey();
+ const depression=f?smoothPart(min((progress-.10)/.08,(.31-progress)/.08))*.012:0;
+ rod([k[0]-.02,k[1],k[2]],[k[0]-depression,k[1],k[2]],.047,.045,f?aqua:state.stage>=1?amber:rubber,state.stage>=1?4:39,12);
+ rod([-2.07,d+1.67,25.22],[-2.07,d+1.43-.16*stroke,25.22],.034,.034,metal,39,10);
+ rod([-2.07,d+1.43-.16*stroke,25.22],[-2.07,d+1.37-.16*stroke,25.22],.10,.086,ceramic,39,10);
+ if(f&&progress>.12)drawFabricatedSample(f.recipe.id,-2.07,d+1.083,25.22,progress);
+ if(f){
+  const length=.43*progress;
+  rod([-1.659,d+1.105,24.97],[-1.659,d+1.105,24.97+min(.19,length)],.009,.009,aqua,4,6);
+ }
 }
 function drawWreckRadio(){
  const on=state.stage>0,job=motion.task?.part==='wreckRadio'?motion.task:null;
@@ -3246,6 +3292,22 @@ function wreckShell(){
   line([-2.43,d+1.72,z],[-1.92,d+1.72,z],.032,steel);
   oval([-1.92,d+1.7,z],[.065,.045,.065],[.52,.77,.73],4,8);
  }
+ // Mechanical fabrication retrofit: fixed gantry/pad, current recipe
+ // item and spindle rendered in the existing actor pass.
+ box(-2.33,-1.84,d+1.66,d+1.79,24.94,25.50,dark);
+ for(const z of [24.99,25.45]){
+  line([-2.27,d+1.03,z],[-2.27,d+1.69,z],.038,steel);
+  line([-2.27,d+1.69,z],[-2.02,d+1.69,z],.035,steel);
+ }
+ box(-2.27,-1.85,d+1.025,d+1.06,24.96,25.48,seal);
+ for(const z of [24.96,25.48])box(-2.26,-1.86,d+1.06,d+1.082,z-.023,z+.023,yellow);
+ // Front key face and the isolated handhold are reachable from the aisle.
+ box(-1.81,-1.67,d+1.02,d+1.36,24.94,25.22,dark);
+ box(-1.678,-1.66,d+1.10,d+1.33,24.966,25.195,steel);
+ const key=wreckFabricationKey(),grip=wreckFabricationGrip();
+ rod([key[0]-.018,key[1],key[2]],[key[0]-.004,key[1],key[2]],.063,.059,seal,39,12);
+ for(const z of [grip[2]-.095,grip[2]+.095])line([-1.78,grip[1],z],[grip[0],grip[1],z],.022,steel);
+ line([grip[0],grip[1],grip[2]-.095],[grip[0],grip[1],grip[2]+.095],.027,rubber);
  // A console stands inside the rearmost cabin, not in the inventory menu.
  box(-1.63,1.63,d,d+.95,31.03,31.86,dark);
  box(-1.79,1.79,d+.95,d+1.15,30.82,31.92,steel);
@@ -3567,7 +3629,7 @@ function screen(next){
  if(next!=='game'){cancelClimb();motion.task=null;}
  studio=null;
  if(next!=='game')draft=null;
- if(next==='home'||next==='film')motion.fabrication=null;
+ if(next==='home'||next==='film'||next!=='game'&&motion.fabrication?.wreck)motion.fabrication=null;
  if(next==='home'){pickupFeed.length=0;renderPickupFeed()}
  mode=next;release();
  for(const [id,kind] of [['hud','game'],['film','film'],['cover','home'],['overlay','panel']])$(id).hidden=next!==kind;
@@ -4130,7 +4192,7 @@ function target(){
  if(state.stage===2&&workshopRequired()){
   const onDeck=wreckFloor(state.x,state.z)>-Infinity;
   const [x,y,z]=wreckInside()?wreck.workshop:[0,wreck.deck+1.45,onDeck?24:19];
-  return {area:'Oficina de bordo',task:wreckInside()?'Olhe para a bancada de fabricação':'Volte à embarcação para fabricar o respirador',label:'Usar bancada',x,y,z,dist:hypot(x-state.x,y-state.y,z-state.z),id:-1,ready:workshopReady()};
+  return {area:'Oficina de bordo',task:wreckInside()?'Aproxime-se e mire no painel da bancada':'Volte à embarcação para fabricar o respirador',label:'Usar bancada',x,y,z,dist:hypot(x-state.x,y-state.y,z-state.z),id:-1,ready:workshopReady()};
  }
  if(state.stage===2){x=state.x;z=state.z}
  const y=height(x,z)+(state.stage===4?3:1.3);
@@ -5774,9 +5836,16 @@ function beginSurfaceFabrication(r){
  motion.fabrication={boat:b,recipe:r,elapsed:0,duration:1.85,pulse:false};
  play();chime(290,.16);return true;
 }
+function beginWreckFabrication(r){
+ if(!wreckWorkshopReady()||!gearCanBuild(r))return false;
+ release();motion.vx=motion.vz=motion.vertical=0;velocity=0;
+ motion.reach=0;motion.meal=null;motion.hold=null;motion.grasp=0;
+ motion.fabrication={wreck:true,recipe:r,elapsed:0,duration:2.25,pulse:false};
+ play();chime(285,.14);return true;
+}
 function advanceSurfaceFabrication(dt){
  const f=motion.fabrication;if(!f)return;
- if(activeDeck()!==f.boat||!surfaceWorkshopReady(f.boat)){
+ if(f.wreck?!wreckWorkshopReady()||activeDeck()||activeHabitat():activeDeck()!==f.boat||!surfaceWorkshopReady(f.boat)){
   motion.fabrication=null;toast('Fabricação interrompida · materiais preservados');return;
  }
  f.elapsed=min(f.duration,f.elapsed+dt);
@@ -5825,13 +5894,14 @@ function surfaceFabricationHands(cam){
  const project=q=>{const d=sub(q,cam.eye);return [cam.right,cam.up,cam.forward].map(axis=>d.reduce((sum,k,i)=>sum+k*axis[i],0))};
  for(const side of [-1,1]){
   const shoulder=[side*(.22-.07*narrow),-.31,.04],rest=[side*(.20-.07*narrow),-.22,.36];
-  const point=surfaceWorkPoint(f.boat,side>0?-1.13:-1.19,side>0?1.36:.99,side>0?-.88:-1.09);
+  const point=f.wreck?side>0?wreckFabricationKey():wreckFabricationGrip():surfaceWorkPoint(f.boat,side>0?-1.13:-1.19,side>0?1.36:.99,side>0?-.88:-1.09);
   const target=project(point),distance=hypot(...sub(target,shoulder));
-  const weight=smoothPart(min(p/.20,(1-p)/.24))*smoothPart((.92-distance)/.32);
+  const gesture=f.wreck&&side>0?smoothPart(min(p/.14,(.49-p)/.15)):smoothPart(min(p/.20,(1-p)/.24));
+  const weight=gesture*smoothPart((.92-distance)/.32);
   const goal=mix(rest,sub(target,[0,.013,.075]),weight);
   const arm=solveArm(side,shoulder,goal,0);
   limb(shoulder,arm.elbow,.073,.056);fieldSleeve(arm.elbow,arm.wrist,side);
-  glove(arm.wrist,unit(mix([side*-.19,.08,1],[side*.04,side>0?.04:-.22,1],weight)),side,.38-.24*weight,[1,0,0],true);
+  glove(arm.wrist,unit(mix([side*-.19,.08,1],[side*.04,side>0?.04:-.22,1],weight)),side,.38-(f.wreck&&side<0?-.25:.24)*weight,[1,0,0],true);
   if(side<0)wristPAC(arm.elbow,arm.wrist);
  }
  for(let i=begin+9;i<cursor;i+=10)vertices[i]+=16;
@@ -9685,7 +9755,10 @@ function actors(cam=camera(),planes=viewingVolume(cam)){
  const s=state;
  if(lia)updateLiaMesh(cam,planes);
  if(s.zone===0){
-  if(wreckPresent()&&inView(planes,...wreck.radio,1.4))drawWreckRadio();
+  if(wreckPresent()){
+   if(inView(planes,...wreck.radio,1.4))drawWreckRadio();
+   if(hypot(s.x+1.64,s.z-25.22)<20&&inView(planes,...wreck.workshop,1.4))drawWreckWorkshop();
+  }
   for(const h of habitats())if(activeHabitat()===h||habTransfer?.h===h||inView(planes,h.x,h.y+1,h.z,h.dock?10:7)){drawHabitat(h,cam);if(h.dock)drawDock(h,cam)}
   if(s.sub&&(activeSub()||subMotion.transfer||inView(planes,s.sub.x,s.sub.y,s.sub.z,3)))drawSub(s.sub,mode==='game'&&(subMotion.transfer?subTransferProgress()>.65:activeSub()&&subMotion.cabin));
   for(const b of s.builds){

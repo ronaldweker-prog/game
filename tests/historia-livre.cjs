@@ -52,11 +52,30 @@ play();Object.assign(state,{x:0,z:18,y:supportAt(0,18)+1.68,yaw:PI,pitch:0});res
 keys.add('KeyW');for(let i=0;i<330&&state.z<25.22;i++)update(1/60);release();
 assert.ok(wreckInside());assert.ok(state.z>24.9);
 state.yaw=-PI/2;state.pitch=atan2(wreck.workshop[1]-state.y,abs(wreck.workshop[0]-state.x));
-assert.ok(workshopReady());hud();assert.ok($('act').textContent.includes('Usar bancada'));
+assert.ok(!workshopReady(),'must approach the worktop');
+keys.add('KeyW');for(let i=0;i<90&&state.x>-.97;i++)update(1/60);release();
+state.yaw=-PI/2;state.pitch=atan2(wreck.workshop[1]-state.y,abs(wreck.workshop[0]-state.x));
+assert.ok(workshopReady(),[state.x,state.y,state.z]);hud();assert.ok($('act').textContent.includes('Usar bancada'));
 $('act').onclick();assert.equal(mode,'panel');const craft=buttons.findLast(b=>b.textContent.startsWith('Montar respirador'));
 assert.ok(craft&&!craft.disabled);
 state.alloy=1;craft.onclick();assert.equal(state.stage,2);assert.equal(state.fiber,3);
-state.alloy=2;craft.onclick();assert.equal(mode,'game');assert.equal(state.stage,3);
+state.alloy=2;craft.onclick();assert.equal(mode,'game');assert.equal(state.stage,2);
+assert.ok(motion.fabrication?.wreck);craft.onclick();assert.equal(state.alloy,2);
+const startMesh=()=>{cursor=0;drawWreckWorkshop();const mesh=vertices.slice(0,cursor);assert.ok(mesh.length>0&&mesh.every(Number.isFinite));cursor=0;return mesh};
+const idlePress=startMesh(),pre=[state.x,state.z],initialClock=state.calendar;
+keys.add('KeyW');turn(120,30);update(.87);assert.ok(motion.fabrication);
+assert.ok(hypot(...sub(pre,[state.x,state.z]))<.001);assert.ok(state.calendar>initialClock);
+assert.notDeepEqual(startMesh(),idlePress);
+for(const profile of ['performance','balanced','ultra']){
+ selectGraphics(profile);startMesh();firstPersonHands();assert.ok(cursor>0&&vertices.subarray(0,cursor).every(Number.isFinite));cursor=0;
+}
+save();assert.equal(read('renascer.coral1').stage,2);assert.equal(read('renascer.coral1').alloy,2);
+screen('panel');assert.equal(motion.fabrication,null);assert.equal(state.alloy,2);play();
+interact();buttons.findLast(b=>b.textContent.startsWith('Montar respirador')).onclick();
+assert.ok(motion.fabrication);update(.32);state.alloy=1;update(2.0);
+assert.equal(motion.fabrication,null);assert.equal(state.stage,2);assert.equal(state.fiber,3);assert.equal(state.alloy,1);
+state.alloy=2;interact();buttons.findLast(b=>b.textContent.startsWith('Montar respirador')).onclick();
+update(2.26);assert.equal(motion.fabrication,null);assert.equal(mode,'game');assert.equal(state.stage,3);
 assert.equal(state.fiber,0);assert.equal(state.alloy,0);assert.ok(wreckPresent());
 save();state=read('renascer.coral1');makeWorld();assert.ok(wreckPresent());
 assert.ok(!clearHull(null,0,26,0,0,true));
