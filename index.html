@@ -6730,8 +6730,22 @@ function stepContacts(dx,dz,speed,dt,grounded,m=motion,s=state){
   foot.z=s.z+sy*lateral-cy*fore;
  }
 }
-// Emit each bubble at the diver's position at release, then leave it
-// in world space. Turning midway through an exhale only moves its source.
+// Shared by the helmet geometry and the emitted plume. The two exhaust
+// ports face outward from the lower visor; all coordinates are in metres.
+function exhaustPort(side){
+ return {neck:[side*.079,1.574,.082],base:[side*.107,1.624,.122],tip:[side*.129,1.643,.153]};
+}
+function exhaustPose(side,kit=breathingKit()){
+ const rig=diverRig(),pitch=clamp(motion.headPitch,-.14,.21);
+ const head=p=>{const y=p[1]-1.635,z=p[2]-.006;return [p[0],1.635+y*cos(pitch)+z*sin(pitch),.006+z*cos(pitch)-y*sin(pitch)]};
+ const valve=exhaustPort(side),local=kit?valve.tip:[side*.043,1.550,.133];
+ const origin=rigPoint(rig,head(local));
+ const base=rigPoint(rig,head(kit?valve.base:[0,1.55,.11]));
+ const direction=unit(sub(origin,base));
+ return {origin,direction};
+}
+// Emit at the helmet in world space, never at the observer's camera.
+// Turning midway through an exhale only moves subsequent sources.
 function exhale(dt,storm){
  const m=motion,s=state;
  if(!swimming||s.y>=-.12||s.zone!==0){
@@ -6739,22 +6753,24 @@ function exhale(dt,storm){
  }
  m.breath-=dt*(1+.46*m.effort);
  if(m.breath<=0&&s.oxygen>0){
-  m.breath=2.65;m.remaining=12;m.releaseIn=0;
+  const kit=breathingKit();
+  m.breath=kit?2.65:4.2;m.remaining=kit?12:3;m.releaseIn=0;
  }
  if(m.remaining>0&&s.oxygen>0&&(m.releaseIn-=dt)<=0){
-  const i=12-m.remaining--;
-  m.releaseIn+=.043;
-  const cy=cos(s.yaw),sy=sin(s.yaw);
-  const f=.29*cos(s.pitch)+.13*sin(s.pitch);
-  const side=(i%2?1:-1)*(.115+.018*sin(i*3.1+t));
-  m.bubbles.push({x:s.x+cy*side+sy*f,y:s.y+.29*sin(s.pitch)-.13*cos(s.pitch),z:s.z+sy*side-cy*f,
-   dx:cy*side*.92+m.vx*.28,dz:sy*side*.92+m.vz*.28,age:0,id:i});
+  const kit=breathingKit(),i=(kit?12:3)-m.remaining--;
+  m.releaseIn+=kit?.043:.09;
+  const {origin,direction}=exhaustPose(i%2?1:-1,kit);
+  const [x,y,z]=origin;
+  const radius=(.005+.009*(.5+.5*sin(i*3.1+s.clock*7)))*(kit?1:.64);
+  m.bubbles.push({x,y,z,dx:direction[0]*.33+m.vx*.28,dz:direction[2]*.33+m.vz*.28,
+   age:0,id:i,radius,pressure:waterPressure(y)});
  }
  for(let i=m.bubbles.length-1;i>=0;i--){
   const b=m.bubbles[i];b.age+=dt;
   currentAt(b.x,b.y,b.z,s.calendar,storm,b);
-  b.x+=dt*(b.flowX+b.dx+.055*sin(b.age*9+b.id));
-  b.z+=dt*(b.flowZ+b.dz+.04*cos(b.age*7+b.id));
+  const jet=exp(-4*b.age);
+  b.x+=dt*(b.flowX+b.dx*jet+.055*sin(b.age*9+b.id));
+  b.z+=dt*(b.flowZ+b.dz*jet+.04*cos(b.age*7+b.id));
   b.y+=dt*(.45+.06*(b.id%4)+b.age*.18);
   if(b.age>=1.55||b.y>-.04)m.bubbles.splice(i,1);
  }
@@ -6934,7 +6950,9 @@ function drawBreath(planes){
  const corners=[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]];
  for(const b of motion.bubbles){
   if(b.age<=0||!inView(planes,b.x,b.y,b.z,.035))continue;
-  const size=(.005+.009*(.5+.5*sin(b.x*25+b.z*12)))*(1+.28*b.age);
+  // Each bubble keeps a stable initial size; buoyancy and decreasing
+  // ambient pressure expand it instead of flickering as it moves.
+  const size=(b.radius??.010)*Math.cbrt((b.pressure??waterPressure(b.y))/waterPressure(b.y))*(1+.18*b.age);
   const fade=clamp(min(b.age*13,(1.55-b.age)*3),0,1);
   for(const [u,v] of corners)point([b.x,b.y,b.z],[u,v,size],[fade,0,0],10);
  }
@@ -8368,6 +8386,13 @@ function suit(sealed,close=false,look=state.look||basicLook,kit=1){
   }
   rod([s*.079,1.574,.082],[s*.049,1.551,.113],.017,.016,metal,0,8);
   rod([s*.049,1.551,.113],[s*.041,1.547,.119],.014,.014,kit?aqua:metal,kit?4:8,8);
+  if(kit){
+   const port=exhaustPort(s);
+   rod(port.neck,port.base,.012,.017,rubber,8,8);
+   rod(port.base,port.tip,.019,.018,metal,8,8);
+   const rim=mix(port.base,port.tip,.86);
+   rod(rim,port.tip,.017,.017,copper,8,8,false);
+  }
  }
  rod([-.05,1.636,-.134],[.05,1.636,-.134],.009,.009,aqua,4);
  for(const side of [-1,1]){
