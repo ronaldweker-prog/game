@@ -4454,7 +4454,7 @@ const stations=[];
 function station(home,part,point,label){
  stations.push({home,part,point,label});
 }
-function controlStation(part){return part==='shutters'||part==='power'}
+function controlStation(part){return part==='shutters'||part==='power'||part==='wheelhouse'}
 function stationReady({home,part}){
  if(part==='power')return !!home.power&&!!home.foundation;
  if(part==='shutters')return !!home.shutters&&home.shutters.phase==null;
@@ -4520,6 +4520,7 @@ function advanceTask(dt,grounded){
  const job=motion.task;
  if(!job)return;
  job.time+=dt;
+ if(job.part==='wheelhouse'){advanceWheelhouseTouch(job,grounded);return}
  const {point,side,home,part}=job;
  if(!job.done){
   const cam=camera(),[x,y,z]=viewPoint(cam,point);
@@ -4574,7 +4575,8 @@ function handheldItem(part,center,up,side){
  }
 }
 function useStationHand(cam,wrist,direction,job){
- const {part,point,time,side,contact}=job;
+ const {part,time,side,contact}=job;
+ const point=part==='wheelhouse'?wheelhouseTouchPoint(job.home,job.face):job.point;
  const water=part==='purifier';
  const approach=smoothPart(time/.34),away=smoothPart((time-contact)/.39);
  const weight=approach*(1-away);
@@ -5812,20 +5814,44 @@ function installWheelhouse(b){
  state.fiber-=wheelhouseCost.fiber;state.alloy-=wheelhouseCost.alloy;
  b.wheelhouse={door:1,goal:1};save();toast('Cabine instalada · acesso pela porta deslizante');return true;
 }
-function wheelhouseDoorReady(b){
- if(!b.wheelhouse||activeDeck()!==b||motion.transfer||motion.fabrication||motion.task)return false;
- const [u,v]=surfaceLocal(b,state.x,state.z);
- const [x,z]=sitePoint(b,1.43,wheelhousePlane+(v>wheelhousePlane?.11:-.11));
- const dx=x-state.x,dz=z-state.z,d=hypot(dx,dz);
- return d>.20&&d<1.22&&(dx*sin(state.yaw)-dz*cos(state.yaw))/d>.56;
+// Track the latch in boat-local coordinates as the hull rises and falls.
+function wheelhouseTouchPoint(b,face){return surfaceWorkPoint(b,1.46,1.31,wheelhousePlane+face*.18)}
+function wheelhouseTouchTarget(b,job=null){
+ if(!b.wheelhouse||activeDeck()!==b||motion.transfer||motion.fabrication||motion.climb||
+    (motion.task&&motion.task!==job)||motion.meal||motion.reach||motion.air>.18||swimming||state.third||draft)return null;
+ const [,v]=surfaceLocal(b,state.x,state.z),face=v>wheelhousePlane?1:-1;
+ if(job&&face!==job.face)return null;
+ const point=wheelhouseTouchPoint(b,face),cam=camera(),[x,y,z]=viewPoint(cam,point);
+ if(z<.18||z>.85||hypot(x,y)>z*.92)return null;
+ const side=job?.side??(state.collector?-1:x<-.05?-1:1);
+ if(stationReach(point,side)>.78)return null;
+ return {home:b,part:'wheelhouse',point,side,face};
 }
-function commandWheelhouseDoor(b){
- if(!wheelhouseDoorReady(b))return false;
- const h=b.wheelhouse,next=h.goal===0?1:0;
- if(!next&&wheelhouseOccupied(b)){toast('Afaste-se da passagem para fechar a porta');return false}
- if((b.charge??100)<1){toast('Carga baixa · acionamento manual mais lento');}
- // Manual release remains available when the boat battery is exhausted.
- h.goal=next;save();chime(next?460:330,.14);return true;
+function wheelhouseDoorReady(b){return !!wheelhouseTouchTarget(b)}
+function beginWheelhouseTouch(b){
+ const item=wheelhouseTouchTarget(b);if(!item)return false;
+ if(b.wheelhouse.goal!==0&&wheelhouseOccupied(b)){toast('Afaste-se da passagem para fechar a porta');return false}
+ if(mode==='panel')play();
+ release();motion.vx=motion.vz=0;velocity=0;
+ motion.task={...item,time:0,contact:.37,done:false,source:b.wheelhouse,priorGoal:b.wheelhouse.goal};
+ motion.hold=null;motion.grasp=0;nextAnimation=0;hud();return true;
+}
+function advanceWheelhouseTouch(job,grounded){
+ const b=job.home;
+ if(!job.done){
+  const item=wheelhouseTouchTarget(b,job);
+  if(!grounded||!item||b.wheelhouse!==job.source||b.wheelhouse.goal!==job.priorGoal){
+   motion.task=null;nextAnimation=0;toast('Ação interrompida');return;
+  }
+  job.point=item.point;
+  if(job.time>=job.contact){
+   const h=b.wheelhouse,next=h.goal===0?1:0;
+   if(!next&&wheelhouseOccupied(b)){motion.task=null;toast('Afaste-se da passagem');return}
+   if((b.charge??100)<1)toast('Carga baixa · acionamento manual mais lento');
+   h.goal=next;job.done=true;save();chime(next?460:330,.14);nextAnimation=0;
+  }
+ }
+ if(job.time>job.contact+.52){motion.task=null;nextAnimation=0}
 }
 function updateWheelhouses(dt){
  if(state.zone!==0||coop)return;
@@ -6029,7 +6055,7 @@ function surfaceAction(){
  const b=activeDeck()||nearRaft();
  if(!b||b.tier!==2)return changeCrew();
  const cmd=surfaceDeckCommand(b);
- if(cmd.id==='wheelhouseDoor'){const ok=commandWheelhouseDoor(b);if(ok)play();return ok}
+ if(cmd.id==='wheelhouseDoor')return beginWheelhouseTouch(b);
  if(cmd.id==='workshop')return workshopPanel();
  if(cmd.id==='radio')return surfaceRadio(b);
  if(cmd.id==='cargo')return cargoPanel(b);
@@ -7303,6 +7329,9 @@ function hud(){
   }else if(motion.transfer?.deck)$('goal').textContent='Base navegável · Acesso ao convés';
  }
  if(motion.transfer?.deck){$('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true}
+ if(motion.task?.part==='wheelhouse'){
+  $('act').hidden=true;$('goal').textContent=motion.task.done?'Cabine · Acionamento confirmado':'Cabine · Alcance o comando';
+ }
  if(motion.fabrication){
   $('act').hidden=$('camera').hidden=$('orbit').hidden=$('jump').hidden=$('dive').hidden=true;
   $('goal').textContent='Oficina · '+floor(100*motion.fabrication.elapsed/motion.fabrication.duration)+'% · '+motion.fabrication.recipe.name;
@@ -8995,11 +9024,18 @@ function firstPersonHands(){
    [direction,across,bend]=bracePalm(wall,side,wrist,direction,across,bend,1-occupied,narrow);
   }
   const axis=unit(sub(wrist,sleeve));
-  const arm=sub(wrist,mul(axis,.268));
-  fieldSleeve(arm,wrist,side);
-  if(arm[2]>.18){
-   oval(arm,[.059,.063,.061],rubber,8,8);
-   limb([side*.325,-.39,.01],arm,.078,.057);
+  let arm=sub(wrist,mul(axis,.268));
+  if(working&&m.task.part==='wheelhouse'){
+   const shoulder=[side*.224,-.31,.04],ik=solveArm(side,shoulder,wrist,0);
+   wrist.splice(0,3,...ik.wrist);arm=ik.elbow;
+   limb(shoulder,arm,.078,.057);oval(arm,[.059,.063,.061],rubber,8,8);
+   fieldSleeve(arm,wrist,side);
+  }else{
+   fieldSleeve(arm,wrist,side);
+   if(arm[2]>.18){
+    oval(arm,[.059,.063,.061],rubber,8,8);
+    limb([side*.325,-.39,.01],arm,.078,.057);
+   }
   }
   const grasp=glove(wrist,direction,side,bend,across,true,undefined,press);
   if(origin||(gripping&&!eating&&!working))gatherProp(wrist,reach,gripping,origin,grasp);
