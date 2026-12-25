@@ -7925,7 +7925,7 @@ function glove(wrist,direction,side,curl=.34,across=[1,0,0],detail=false,trim=su
   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
   for(let j=0;j<3;j++)vertices[k+j]=r[j]*x+u[j]*y+f[j]*z+(k===i?wrist[j]:0);
  }
- if(side>0&&(motion.pickup||state.zone===0&&state.collector))return {f,u,r};
+ if(side>0)return {f,u,r};
 }
 let pacCase=null,pacRings=null,pacMarkers=null;
 function pacLocal(x,y,z){return [x,.94*y+.342*z,.94*z-.342*y]}
@@ -9025,8 +9025,7 @@ function gatherPose(wrist,cam,reach){
  }
  return job?[dx*.85,dy*.85,.85]:null;
 }
-function pickupCurl(rest,reach){
- const progress=1-motion.reach/.42;
+function pickupCurl(rest,reach,progress=1-motion.reach/.42){
  const close=clamp((progress-.38)/.21,0,1)*clamp((1-progress)/.18,0,1);
  return rest*(1-reach)+.08*reach+.88*close;
 }
@@ -9076,7 +9075,9 @@ function gatherProp(wrist,reach,equipped,origin,grasp){
     p(-.024+side*.027,.026,.154),[right,grasp.u,forward]);
   }
  }
- if(!job||!origin||!grasp)return;
+ if(job&&origin&&grasp)drawPickupSample(wrist,equipped,origin,grasp,job.type,progress);
+}
+function drawPickupSample(wrist,equipped,origin,grasp,type,progress){
  const scale=clamp(min(progress*5,(1-progress)*6),0,1);
  const anchor=equipped?collectorPoint(wrist,grasp,-.024,.026,.228):
   add(wrist,add(mul(grasp.f,.108),mul(grasp.u,-.037)));
@@ -9087,8 +9088,8 @@ function gatherProp(wrist,reach,equipped,origin,grasp){
  // Carry the piece across the palm, between the curled fingers and
  // thumb. The collector holds it upright between the tips of its jaws.
  const start=cursor;
- const base=[0,(job.type?-.065:-.047)*scale,0];
- if(job.type)salvageCell(base,.19*scale,flight*1.3,true);
+ const base=[0,(type?-.065:-.047)*scale,0];
+ if(type)salvageCell(base,.19*scale,flight*1.3,true);
  else fiberWhorl(base,.158*scale,flight*1.65,true);
  for(let i=start;i<cursor;i+=10)for(let k=i;k<=i+3;k+=3){
   const x=vertices[k],y=vertices[k+1],z=vertices[k+2];
@@ -13434,6 +13435,25 @@ function restoreCoopMoisture(p){
 function coopPose(){
  return {x:state.x,y:state.y,z:state.z,yaw:atan2(sin(state.yaw),cos(state.yaw)),pitch:state.pitch,dive:motion.dive,crouch:clamp(motion.crouch+.54*impactFlex()*(1-motion.crouch),0,1),pace:motion.pace,air:motion.air,phase:motion.phase,stroke:motion.stroke,effort:motion.effort,vertical:motion.vertical,run:motion.run,suitWet:moistureValue(state.suitWet),bootWet:moistureValue(state.bootWet)};
 }
+// One cosmetic cue per server-confirmed action; repeats and old servers
+// cannot re-create loot. The cue expires even if the figure is off screen.
+const peerPickupDuration=.58;
+function peerReceivePickup(peer,p){
+ const cue=p.pickup;
+ if(p.downed){peer.pickup=null;return}
+ if(!cue||!Number.isSafeInteger(cue.seq)||cue.seq<1||cue.seq<=(peer.pickupSeq||0)||
+    !Number.isInteger(cue.id)||cue.id<0||cue.id>=12||!Number.isFinite(cue.age)||cue.age<0)return;
+ peer.pickupSeq=cue.seq;
+ if(cue.age>=peerPickupDuration)return;
+ const [x,z,type]=resources[cue.id];
+ peer.pickup={id:cue.id,type,origin:[x,supportAt(x,z)+.55,z],elapsed:cue.age};
+}
+function peerPickupStep(peer,dt,live){
+ const job=peer.pickup;
+ if(!job)return;
+ job.elapsed+=max(0,dt);
+ if(!live||peer.pose.downed||peer.pose.dive>.35||job.elapsed>=peerPickupDuration)peer.pickup=null;
+}
 function coopApply(data){
  const room=coop;if(!room||data.id!==room.id)return;
  room.lastOK=Date.now();room.status=data.durable===false?'Armazenamento indisponível':'Conectado';
@@ -13458,8 +13478,8 @@ function coopApply(data){
   ids.add(p.id);
   let peer=room.peers.get(p.id);
   if(!peer){peer={pose:{...p},target:p,mesh:null,trail:0};room.peers.set(p.id,peer)}
-  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p};peer.trail=0;peer.plume=null;}
-  peer.target=p;
+  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p};peer.trail=0;peer.plume=null;peer.pickup=null;}
+  peer.target=p;peerReceivePickup(peer,p);
  }
  for(const id of room.peers.keys())if(!ids.has(id))room.peers.delete(id);
  const ack=data.ack;
@@ -13507,6 +13527,7 @@ function coopInterpolate(dt){
   if(live&&!down&&!a.downed)peerWetEffects(p,ox,oy,oz,phase,dt);
   else p.trail=0;
   peerBreathStep(p,dt,live&&!down&&!a.downed);
+  peerPickupStep(p,dt,live);
  }
 }
 // Cosmetics reconstructed from already interpolated movement, not a second
@@ -13717,9 +13738,15 @@ function peerBlink(p,time){
  const slot=Number.isInteger(p.slot)?clamp(p.slot,0,3):0;
  return p.downed?.018:blinkOpening(time+slot*.89,4.35+slot*.23,2.1);
 }
+function peerPickupOrigin(p,body,point){
+ const [x,y,z]=sub(point,[p.x,body.root,p.z]);
+ const pivot=body.hip+.64*body.dive,front=x*body.sy-z*body.cy,c=cos(body.bodyLean),s=sin(body.bodyLean);
+ return [x*body.cy+z*body.sy,pivot-(body.hip-.969)+(y-pivot)*c+front*s,front*c-(y-pivot)*s];
+}
 function drawCoopAvatar(peer){
  const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim];
- const {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs}=coopBodyPose(p);
+ const body=coopBodyPose(p);
+ const {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs}=body;
  for(const l of legs)drawLeg([l.side*.098,hip,0],l.ankle,l.slope,trim,dive,false,0,l.roll,l.flex);
  const upper=cursor,sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
  if(peer.mesh?.key!==key||cursor+peer.mesh.data.length>vertices.length){
@@ -13753,9 +13780,19 @@ function drawCoopAvatar(peer){
  for(const side of [-1,1]){
   const S=[side*.224,1.41,-side*swing*.06*walk];
   const swim=swimmingArm(side,{stroke,effort,vertical:p.vertical||0});
-  const goal=mix([side*.26,.92+.10*p.run+.15*down,.13-side*swing*.31*walk],swim.body,dive);
+  let goal=mix([side*.26,.92+.10*p.run+.15*down,.13-side*swing*.31*walk],swim.body,dive);
+  const job=side>0&&!down&&dive<.35?peer.pickup:null;
+  const progress=job?clamp(job.elapsed/peerPickupDuration,0,1):0,reach=job?sin(PI*progress):0;
+  const origin=job?peerPickupOrigin(p,body,job.origin):null;
+  let curl=.42+(swim.curl-.42)*dive;
+  if(origin){
+   const aim=unit(sub(origin,S));
+   goal=mix(goal,[clamp(.224+.52*aim[0],.08,.65),1.41+.52*aim[1],max(.23,.53*aim[2])],reach);
+   curl=pickupCurl(curl,reach,progress);
+  }
   const {elbow,wrist}=solveArm(side,S,goal,dive);
-  drawArm(side,S,elbow,wrist,trim,0,.42+(swim.curl-.42)*dive,false,0,down?null:swim,dive);
+  const grasp=drawArm(side,S,elbow,wrist,trim,reach,curl,false,0,down||job?null:swim,dive);
+  if(job&&grasp)drawPickupSample(wrist,false,origin,grasp,job.type,progress);
  }
  for(let i=first;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
   const torso=i>=upper,pose=torso?bodyLean:swimLean,ca=cos(pose),sa=sin(pose),pivot=torso?hip+.64*dive:.94+.64*dive;
