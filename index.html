@@ -7349,7 +7349,7 @@ function update(dt){
    else{state.hp-=34;toast('Pule quando o pulso chegar');chime(83)}
   }
  }
- if(state.hp<=0){if(coop){state.hp=0;coop.localDown=true;coop.action=null;coop.next=0;release();motion.vx=motion.vz=0;velocity=0;toast('PAC • Aguarde um companheiro ou o resgate automático')}else{state.sailing=false;respawn();toast('Resgate do PAC • progresso preservado')}}
+ if(state.hp<=0){if(coop){state.hp=0;beginLocalDown();coop.next=0;release();motion.vx=motion.vz=0;velocity=0;toast('PAC • Aguarde um companheiro ou o resgate automático')}else{state.sailing=false;respawn();toast('Resgate do PAC • progresso preservado')}}
  if(t-lastSave>6){save();lastSave=t}
 }
 
@@ -9245,18 +9245,19 @@ function climbLegPose(){
 function legPose(){
  if(motion.climb)return climbLegPose();
  const s=state,m=motion,cy=cos(s.yaw),sy=sin(s.yaw);
- const drive=m.pace*(1-m.air);
+ const injured=localDownView(),crouch=max(m.crouch,injured.land);
+ const drive=m.pace*(1-m.air)*(1-injured.land);
  const shift=-.025*drive*cos(m.phase);
- const lean=.154+.088*m.crouch+.014*m.run+.052*impactFlex(m);
+ const lean=.154+.088*crouch+.014*m.run+.052*impactFlex(m);
  const root=s.y-1.68;
  const legs=[];
- let hipY=.968-.395*m.crouch+.016*drive*cos(2*m.phase)+m.stepOffset*.48-m.land*.82-.24*impactFlex(m)*(1-.6*m.crouch);
+ let hipY=.968-.395*crouch+.016*drive*cos(2*m.phase)+m.stepOffset*.48-m.land*.82-.24*impactFlex(m)*(1-.6*crouch);
  for(const side of [-1,1]){
   const f=m.feet[(side+1)/2],width=side*.118;
   const x=f.boot?.x??f.x??s.x+width*cy,z=f.boot?.z??f.z??s.z+width*sy;
   const dx=x-s.x,dz=z-s.z;
   const u=dx*cy+dz*sy,v=dx*sy-dz*cy+(f.boot?0:side*.12*m.air);
-  const lift=f.lift||0;
+  const lift=(f.lift||0)*(1-injured.land);
   const contact=(1-m.air)*clamp(1-lift*8,0,1);
   const toeAngle=bootTurn(f,side);
   const {slope,roll,offset}=solePose(x,z,s.yaw+toeAngle,contact,side,lift,f.boot?.level);
@@ -9293,7 +9294,8 @@ function firstPersonLegs(){
  if(motion.climb?.water&&motion.climb.elapsed<climbDuration*.77)return;
  // Avoid building hidden geometry when looking ahead on mobile.
  const zoom=innerWidth<innerHeight?1.03:1.34;
- if(state.pitch>atan2(1,zoom)-1.05+.26*motion.crouch+.22*motion.air)return;
+ const injured=localDownView();
+ if(state.pitch-injured.pitch>atan2(1,zoom)-1.05+.26*max(motion.crouch,injured.land)+.22*motion.air)return;
  const {root,hipY,shift,lean,legs}=legPose();
  if(motion.climb&&legs.some(l=>hypot(...sub([l.hip,hipY,-lean],l.ankle))>.874))return;
  const start=cursor,trim=suitColors[(state.look||basicLook).trim];
@@ -9403,11 +9405,25 @@ function bracePalm(wall,side,wrist,direction,across,bend,free,narrow){
  wrist.splice(0,3,...mix(wrist,pivot,press));
  return [mix(direction,fingers,press),mix(across,right,press),bend+(.082-bend)*press];
 }
+// Convert the actual articulated knee guard to camera space. The wrist
+// target is offset from the guard so the palm, not the forearm, approaches it.
+function injuryWrist(cam,side,legs){
+ if(!legs)return {wrist:[side*.25,-.36,.29],direction:[side*.14,-.14,1],across:[1,0,0]};
+ const l=legs.legs[(side+1)/2],hip=[l.hip,legs.hipY,-legs.lean];
+ const k=kneeJoint(hip,l.ankle,side*(.12+.19*clamp(.85-hip[1]+l.ankle[1],0,.6)));
+ const cy=cos(state.yaw),sy=sin(state.yaw);
+ const forward=[sy,0,-cy],right=[cy,0,sy],dir=unit(add(forward,[0,-.25,0]));
+ const palm=[state.x+k[0]*cy+(k[2]+.052)*sy,legs.root+k[1]+.094,state.z+k[0]*sy-(k[2]+.052)*cy];
+ const wrist=viewPoint(cam,sub(palm,mul(dir,.09)));
+ const toView=v=>[cam.right,cam.up,cam.forward].map(axis=>v[0]*axis[0]+v[1]*axis[1]+v[2]*axis[2]);
+ return {wrist,direction:toView(dir),across:toView(right),palm};
+}
 function firstPersonHands(){
  if(motion.fabrication)return surfaceFabricationHands(camera());
  if(motion.climb)return climbHands(camera());
  if(state.sailing||motion.transfer&&!motion.transfer.deck)return helmHands();
- const cam=camera(),m=motion,narrow=narrowGrip();
+ const cam=camera(),m=motion,narrow=narrowGrip(),injured=localDownView();
+ const injuredLegs=injured.land>.001?legPose():null;
  const wall=panelContact(cam);
  const start=cursor;
  for(const side of [-1,1]){
@@ -9493,18 +9509,35 @@ function firstPersonHands(){
   if(wall&&occupied<1){
    [direction,across,bend]=bracePalm(wall,side,wrist,direction,across,bend,1-occupied,narrow);
   }
+  let injuredArm=null,injuredShoulder=null;
+  if(injured.amount>.001){
+   const rest=injuryWrist(cam,side,injuredLegs);
+   const weight=injured.amount;
+   // Reach only as far as the articulated upper/lower arm permits.
+   const shoulder=injuredShoulder=[side*(.26-.04*narrow),-.30,.025];
+   const goal=rest.wrist[2]>.08?rest.wrist:[side*.22,-.38,.27];
+   const target=solveArm(side,shoulder,mix(wrist,goal,weight),m.dive);
+   wrist.splice(0,3,...target.wrist);injuredArm=target.elbow;
+   direction=unit(mix(direction,rest.direction,weight));
+   across=mix(across,rest.across,weight);
+   if(hypot(...cross(direction,across))<.04)across=[1,0,0];
+   bend+=(.23-bend)*weight;
+  }
   const axis=unit(sub(wrist,sleeve));
-  let arm=sub(wrist,mul(axis,.268));
+  let arm=injuredArm||sub(wrist,mul(axis,.268));
   // Keep the free swimming wrist readable on a narrow screen after
   // rotating the physical mount. Never displace a planted/working hand.
-  if(side<0&&m.dive>0&&!working&&!wall&&!m.hold){
+  if(side<0&&m.dive>0&&!working&&!wall&&!m.hold&&!injured.amount){
    const p=pacMount(arm,wrist,cross(direction,across)).p;
    const depth=max(.1,p[2])/viewZoom(),left=-depth*innerWidth/innerHeight+.022;
    const inset=clamp(left-p[0],0,.12)*m.dive;
    const lift=clamp(-depth+.06-p[1],0,.14)*m.dive;
    wrist[0]+=inset;arm[0]+=inset;wrist[1]+=lift;arm[1]+=lift;
   }
-  if(working&&m.task.part==='wheelhouse'){
+  if(injuredArm){
+   limb(injuredShoulder,arm,.078,.057);oval(arm,[.059,.063,.061],rubber,8,8);
+   fieldSleeve(arm,wrist,side);
+  }else if(working&&m.task.part==='wheelhouse'){
    const shoulder=[side*.224,-.31,.04],ik=solveArm(side,shoulder,wrist,0);
    wrist.splice(0,3,...ik.wrist);arm=ik.elbow;
    limb(shoulder,arm,.078,.057);oval(arm,[.059,.063,.061],rubber,8,8);
@@ -10235,7 +10268,11 @@ function camera(dt=0){
  if(subMotion.transfer&&mode==='game')return subTransferCamera();
  if(activeSub()&&mode==='game')return subCamera(dt);
  let eye=bodyOrigin(),forward=[sin(s.yaw)*cos(s.pitch),sin(s.pitch),-cos(s.yaw)*cos(s.pitch)];
- if(mode==='game')eye[1]+=motion.stepOffset-.395*motion.crouch-.20*impactFlex()*(1-.60*motion.crouch);
+ const injured=localDownView();
+ if(mode==='game'){
+  const crouch=max(motion.crouch,injured.land);
+  eye[1]+=motion.stepOffset-.395*crouch-.20*impactFlex()*(1-.60*crouch)-.12*injured.land;
+ }
  if(mode==='home'||mode==='film'){
   let target,angle=filmTime*.21;
   if(mode==='film'&&s.stage===6){
@@ -10300,6 +10337,13 @@ function camera(dt=0){
   eye[0]+=lateral*cos(s.yaw);eye[2]+=lateral*sin(s.yaw);
   eye[1]+=settings.bob*((.016+.009*m.run)*walk*cos(2*m.phase)-m.land*.42+
     .004*sin(t*2.3)+m.dive*(.007+.009*m.effort)*sin(m.stroke*2));
+ }
+ if(injured.amount>0&&!s.third){
+  // A purely visual lowering of the eye; authoritative position and
+  // movement/oxygen remain unchanged. Never put the eye into terrain.
+  if(injured.land>0)eye[1]=max(eye[1],supportAt(eye[0],eye[2])+.42);
+  const pitch=clamp(s.pitch-injured.pitch,-1.35,1.26);
+  forward=[sin(s.yaw)*cos(pitch),sin(pitch),-cos(s.yaw)*cos(pitch)];
  }
  if(mode==='film'&&s.ending===1){
   eye=[-21+sin(t*.2)*3,3,25];forward=unit(sub([-17,.35,7],eye));
@@ -13406,7 +13450,7 @@ function launchCoop(data){
  if(coop)return false;
  coopSolo={state,saved};
  const look={...basicLook,...(data.self.look||state.look)};
- coop={token:data.token,code:data.code,id:data.id,slot:data.slot,next:0,pending:false,action:null,seq:data.self.lastSeq||0,peers:new Map(),revive:data.self.revive,localDown:!!data.self.downed,remaining:0,lastOK:Date.now(),status:'Conectado',totals:{fiber:0,alloy:0},done:false,rescues:0,credits:0,equipment:{cable:false,beacon:false},supplyOpen:false};
+ coop={token:data.token,code:data.code,id:data.id,slot:data.slot,next:0,pending:false,action:null,seq:data.self.lastSeq||0,peers:new Map(),revive:data.self.revive,localDown:!!data.self.downed,downVisual:data.self.downed?1:0,remaining:0,lastOK:Date.now(),status:'Conectado',totals:{fiber:0,alloy:0},done:false,rescues:0,credits:0,equipment:{cable:false,beacon:false},supplyOpen:false};
  state=fresh();state.stage=3;state.look=look;state.loot=Array.from({length:resources.length-12},(_,i)=>i+12);
  respawn();makeWorld();state.x=data.self.x;state.z=data.self.z;state.y=data.resume?data.self.y:supportAt(state.x,state.z)+1.68;
  if(data.self.downed)state.hp=0;
@@ -13470,6 +13514,20 @@ function stepRescueFx(holder,dt,live){
  const f=holder.rescueFx;
  if(f){f.elapsed+=max(0,dt);if(!live||f.elapsed>=rescueFxDuration)holder.rescueFx=null}
 }
+// Local incapacity is cosmetic and follows the same easing as remote
+// articulation, never sending a false crouch or position to the server.
+const noInjuryView=Object.freeze({amount:0,land:0,pitch:0});
+function localDownView(){
+ if(mode!=='game'||!coop?.downVisual)return noInjuryView;
+ const amount=smoothPart(clamp(coop.downVisual,0,1));
+ const land=swimming?0:amount*(1-motion.dive)*(1-motion.air);
+ return {amount,land,pitch:.30*land+.12*(amount-land)};
+}
+function beginLocalDown(){
+ if(!coop||coop.localDown)return;
+ coop.localDown=true;coop.action=null;
+ motion.pickup=null;motion.meal=null;motion.task=null;motion.hold=null;motion.reach=0;motion.grasp=0;motion.scan=0;
+}
 function downedVisual(p,dt){
  // Cosmetic articulation only; gameplay and interaction use the boolean.
  const to=p.downed?1:0,old=Number.isFinite(p.downVisual)?p.downVisual:1-to;
@@ -13487,13 +13545,14 @@ function coopApply(data){
  state.calendar=data.calendar;
  if(data.self.revive!==room.revive){
   room.revive=data.self.revive;room.localDown=false;
+  if(!data.self.recoveredBy)room.downVisual=0;
   state.x=data.self.x;state.z=data.self.z;
   state.y=data.self.recoveredBy?max(supportAt(state.x,state.z)+1.68,data.self.y):supportAt(state.x,state.z)+1.68;
   state.hp=55;state.oxygen=80;state.stamina=70;state.cold=min(state.cold,45);restoreCoopMoisture(data.self);
   swimming=state.y<.52;velocity=0;resetMotion();release();
   toast(data.self.recoveredBy?'Tripulante resgatou você':'PAC · Resgate de emergência');
  }
- if(data.self.downed){room.localDown=true;room.action=null;}
+ if(data.self.downed)beginLocalDown();
  room.remaining=data.self.remaining;
  const ids=new Set();
  for(const p of data.members){
@@ -13539,6 +13598,8 @@ function coopInterpolate(dt){
  if(!coop)return;
  const blend=1-exp(-12*dt);
  const running=mode==='game'&&Date.now()-coop.lastOK<3500;
+ const old=Number.isFinite(coop.downVisual)?coop.downVisual:0,to=coop.localDown?1:0;
+ coop.downVisual=old+clamp(to-old,-max(0,dt)*1.65,max(0,dt)*3.2);
  stepRescueFx(coop,dt,running&&!coop.localDown);
  for(const p of coop.peers.values()){
   const a=p.pose,b=p.target;
@@ -13835,7 +13896,7 @@ function rescueRigPoint(p,local){
  return [p.x+b.cy*local[0]+b.sy*v,b.root+pivot+y*cos(b.bodyLean)-local[2]*sin(b.bodyLean),p.z+b.sy*local[0]-b.cy*v];
 }
 function rescueLocalPose(){
- return {...coopPose(),downed:coop.localDown};
+ return {...coopPose(),downed:coop.localDown,downVisual:coop.downVisual};
 }
 function rescueCableShape(p,q,elapsed){
  const a=rescueRigPoint(p,[-.164,1.08,.19]),target=rescueRigPoint(q,[0,1.17,.13]);
