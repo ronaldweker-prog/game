@@ -13454,6 +13454,27 @@ function peerPickupStep(peer,dt,live){
  job.elapsed+=max(0,dt);
  if(!live||peer.pose.downed||peer.pose.dive>.35||job.elapsed>=peerPickupDuration)peer.pickup=null;
 }
+// A confirmed rescue is transient and never changes the local health,
+// currency or equipment. The server remains the authority for recovery.
+const rescueFxDuration=1.15;
+function receiveRescueFx(holder,p){
+ const c=p.rescue;
+ if(p.downed){holder.rescueFx=null;return}
+ if(!c||!Number.isSafeInteger(c.seq)||c.seq<1||c.seq<=(holder.rescueSeq||0)||
+    typeof c.target!=='string'||!c.target||typeof c.cable!=='boolean'||
+    !Number.isFinite(c.age)||c.age<0)return;
+ holder.rescueSeq=c.seq;
+ if(c.age<rescueFxDuration)holder.rescueFx={target:c.target,cable:c.cable,elapsed:c.age};
+}
+function stepRescueFx(holder,dt,live){
+ const f=holder.rescueFx;
+ if(f){f.elapsed+=max(0,dt);if(!live||f.elapsed>=rescueFxDuration)holder.rescueFx=null}
+}
+function downedVisual(p,dt){
+ // Cosmetic articulation only; gameplay and interaction use the boolean.
+ const to=p.downed?1:0,old=Number.isFinite(p.downVisual)?p.downVisual:1-to;
+ p.downVisual=old+clamp(to-old,-max(0,dt)*1.65,max(0,dt)*3.2);
+}
 function coopApply(data){
  const room=coop;if(!room||data.id!==room.id)return;
  room.lastOK=Date.now();room.status=data.durable===false?'Armazenamento indisponível':'Conectado';
@@ -13462,6 +13483,7 @@ function coopApply(data){
  state.fiber=data.self.fiber;state.alloy=data.self.alloy;room.rescues=data.self.rescues;
  room.credits=Number.isSafeInteger(data.self.credits)?max(0,data.self.credits):0;
  room.equipment={cable:data.self.equipment?.cable===true,beacon:data.self.equipment?.beacon===true};
+ receiveRescueFx(room,data.self);
  state.calendar=data.calendar;
  if(data.self.revive!==room.revive){
   room.revive=data.self.revive;room.localDown=false;
@@ -13477,9 +13499,9 @@ function coopApply(data){
  for(const p of data.members){
   ids.add(p.id);
   let peer=room.peers.get(p.id);
-  if(!peer){peer={pose:{...p},target:p,mesh:null,trail:0};room.peers.set(p.id,peer)}
-  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p};peer.trail=0;peer.plume=null;peer.pickup=null;}
-  peer.target=p;peerReceivePickup(peer,p);
+  if(!peer){peer={pose:{...p,downVisual:p.downed?1:0},target:p,mesh:null,trail:0};room.peers.set(p.id,peer)}
+  else if(hypot(peer.pose.x-p.x,peer.pose.y-p.y,peer.pose.z-p.z)>5){peer.pose={...p,downVisual:p.downed?1:0};peer.trail=0;peer.plume=null;peer.pickup=null;peer.rescueFx=null;}
+  peer.target=p;peerReceivePickup(peer,p);receiveRescueFx(peer,p);
  }
  for(const id of room.peers.keys())if(!ids.has(id))room.peers.delete(id);
  const ack=data.ack;
@@ -13516,18 +13538,21 @@ function coopPoll(now){
 function coopInterpolate(dt){
  if(!coop)return;
  const blend=1-exp(-12*dt);
+ const running=mode==='game'&&Date.now()-coop.lastOK<3500;
+ stepRescueFx(coop,dt,running&&!coop.localDown);
  for(const p of coop.peers.values()){
   const a=p.pose,b=p.target;
   const ox=a.x,oy=a.y,oz=a.z,phase=a.phase,down=a.downed;
   for(const k of ['x','y','z','pitch','dive','crouch','pace','air','run','effort','vertical'])a[k]+=(b[k]-a[k])*blend;
   for(const k of ['yaw','phase','stroke'])a[k]+=atan2(sin(b[k]-a[k]),cos(b[k]-a[k]))*blend;
   for(const k of ['suitWet','bootWet'])a[k]=approach(moistureValue(a[k]),moistureValue(b[k]),8,dt);
-  a.downed=b.downed;a.look=b.look;
-  const live=mode==='game'&&Date.now()-coop.lastOK<3500;
+  if(!Number.isFinite(a.downVisual))a.downVisual=a.downed?1:0;
+  a.downed=b.downed;a.look=b.look;downedVisual(a,dt);
+  const live=running;
   if(live&&!down&&!a.downed)peerWetEffects(p,ox,oy,oz,phase,dt);
   else p.trail=0;
   peerBreathStep(p,dt,live&&!down&&!a.downed);
-  peerPickupStep(p,dt,live);
+  peerPickupStep(p,dt,live);stepRescueFx(p,dt,live&&!a.downed);
  }
 }
 // Cosmetics reconstructed from already interpolated movement, not a second
@@ -13694,7 +13719,7 @@ function coopFootPose(p,side,root,cy,sy,walk,swing,kick){
   v*(1-dive)+kick.ankle[2]*dive],slope:slope*(1-dive)+kick.pitch*dive,roll:roll*(1-dive),flex:kick.flex};
 }
 function coopBodyPose(p){
- const cy=cos(p.yaw),sy=sin(p.yaw),dive=p.dive,down=p.downed?1:0,crouch=max(p.crouch,down);
+ const cy=cos(p.yaw),sy=sin(p.yaw),dive=p.dive,downPhase=Number.isFinite(p.downVisual)?clamp(p.downVisual,0,1):p.downed?1:0,down=downPhase*downPhase*(3-2*downPhase),crouch=max(p.crouch,down);
  const root=p.y-1.68,swimLean=dive*(1.22-.35*p.pitch),bodyLean=swimLean+down*.60*(1-dive);
  const walk=p.pace*(1-dive)*(1-down)*(1-clamp(p.air,0,1)),swing=sin(p.phase),stroke=p.stroke||0,effort=p.effort||0;
  let hip=.969-.39*crouch;
@@ -13802,14 +13827,51 @@ function drawCoopAvatar(peer){
  if(Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4)markPlayerCloth(first,52+p.slot);
  // An emissive locator is part of the rescue objective, not an invisible
  // collision shape. It is culled together with the figure.
- if(down)oval([p.x,max(supportAt(p.x,p.z)+1.25,p.y+.12),p.z],[.10,.16,.10],[1,.23,.08],4,8);
+ if(p.downed)oval([p.x,max(supportAt(p.x,p.z)+1.25,p.y+.12),p.z],[.10,.16,.10],[1,.23,.08],4,8);
+}
+function rescueRigPoint(p,local){
+ const b=coopBodyPose(p),pivot=b.hip+.64*b.dive,y=local[1]-pivot+b.hip-.969;
+ const v=y*sin(b.bodyLean)+local[2]*cos(b.bodyLean);
+ return [p.x+b.cy*local[0]+b.sy*v,b.root+pivot+y*cos(b.bodyLean)-local[2]*sin(b.bodyLean),p.z+b.sy*local[0]-b.cy*v];
+}
+function rescueLocalPose(){
+ return {...coopPose(),downed:coop.localDown};
+}
+function rescueCableShape(p,q,elapsed){
+ const a=rescueRigPoint(p,[-.164,1.08,.19]),target=rescueRigPoint(q,[0,1.17,.13]);
+ const d=hypot(...sub(target,a));
+ if(d<.14||d>5.6)return null;
+ // The rescue was accepted: show the final secured line, then rewind it.
+ const unwind=clamp(1-(elapsed-.33)/(rescueFxDuration-.33),0,1);
+ const end=mix(a,target,unwind),sag=min(.20,d*.058)*unwind;
+ const points=[];
+ for(let i=0;i<=6;i++){
+  const u=i/6,point=mix(a,end,u);point[1]-=sag*4*u*(1-u);points.push(point);
+ }
+ return {a,end,points,unwind};
+}
+function drawRescueCable(holder,p,planes){
+ const f=holder.rescueFx;
+ if(!f?.cable||p.downed||f.elapsed>=rescueFxDuration)return;
+ const target=f.target===coop.id?rescueLocalPose():coop.peers.get(f.target)?.pose;
+ if(!target||target.downed)return;
+ // Cull the entire cable with a conservative bounding sphere before
+ // evaluating IK or generating any geometry. No render when offscreen.
+ const center=[(p.x+target.x)*.5,(p.y+target.y)*.5-.65,(p.z+target.z)*.5];
+ if(!inView(planes,...center,3.5)||hypot(center[0]-state.x,center[2]-state.z)>70)return;
+ const shape=rescueCableShape(p,target,f.elapsed);
+ if(!shape||shape.unwind<.06)return;
+ for(let i=1;i<shape.points.length;i++)rod(shape.points[i-1],shape.points[i],.019,.019,[.78,.42,.13],8,6,false);
+ oval(shape.end,[.037,.037,.037],amber,4,6);
 }
 function drawCoopAvatars(planes){
  if(!coop)return;
  for(const peer of coop.peers.values()){
   const p=peer.pose;
   if(inView(planes,p.x,p.y-.65,p.z,1.7)&&hypot(p.x-state.x,p.z-state.z)<70)drawCoopAvatar(peer);
+  if(peer.rescueFx)drawRescueCable(peer,p,planes);
  }
+ if(coop.rescueFx)drawRescueCable(coop,rescueLocalPose(),planes);
 }
 
 $('coopSetup').onclick=coopMenu;

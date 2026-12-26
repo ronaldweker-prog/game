@@ -45,7 +45,7 @@ function appearance(v,slot){
 function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path.join(__dirname,'index.html'))}={}){
  const rooms=new Map(),sessions=new Map(),creation=new Map();
  // Successful collection cues live only in memory; room files stay compatible.
- const recentPickups=new WeakMap();
+ const recentPickups=new WeakMap(),recentRescues=new WeakMap();
  const retention=7*24*60*60e3;
  let lastSave=-Infinity,durable=true;
  if(savePath&&fs.existsSync(savePath)){
@@ -95,11 +95,16 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
   const cue=recentPickups.get(m),age=cue?(t-cue.at)/1000:Infinity;
   return cue&&!m.downed&&age>=0&&age<1?{seq:cue.seq,id:cue.id,age}:null;
  }
+ function rescueCue(r,m,t){
+  const cue=recentRescues.get(m),age=cue?(t-cue.at)/1000:Infinity;
+  const target=cue&&r.members.get(cue.target);
+  return target&&!target.downed&&!m.downed&&age>=0&&age<1.4?{seq:cue.seq,target:cue.target,cable:cue.cable,age}:null;
+ }
  function snapshot(r,m){
   const t=now();tick(r);
   return {code:r.code,id:m.id,slot:m.slot,calendar:240+(t-r.start)/1000,loot:[...r.loot].sort((a,b)=>a-b),totals:totals(r),goal:GOAL,done:r.done,supply:SUPPLY,shop:SHOP,
-   self:{...m.pose,look:m.look,lastSeq:m.lastAction?.seq||0,downed:m.downed,remaining:m.downed?Math.max(0,Math.ceil((m.until-t)/1000)):0,revive:m.revive,recoveredBy:m.recoveredBy,fiber:m.fiber,alloy:m.alloy,rescues:m.rescues,credits:m.credits,equipment:{...m.equipment}},
-   members:[...r.members.values()].filter(p=>p.id!==m.id&&t-p.seen<5000).map(p=>({id:p.id,slot:p.slot,...p.pose,look:p.look,downed:p.downed,fiber:p.fiber,alloy:p.alloy,rescues:p.rescues,equipment:{...p.equipment},pickup:pickupCue(p,t)}))};
+   self:{...m.pose,look:m.look,lastSeq:m.lastAction?.seq||0,downed:m.downed,remaining:m.downed?Math.max(0,Math.ceil((m.until-t)/1000)):0,revive:m.revive,recoveredBy:m.recoveredBy,fiber:m.fiber,alloy:m.alloy,rescues:m.rescues,credits:m.credits,equipment:{...m.equipment},rescue:rescueCue(r,m,t)},
+   members:[...r.members.values()].filter(p=>p.id!==m.id&&t-p.seen<5000).map(p=>({id:p.id,slot:p.slot,...p.pose,look:p.look,downed:p.downed,fiber:p.fiber,alloy:p.alloy,rescues:p.rescues,equipment:{...p.equipment},pickup:pickupCue(p,t),rescue:rescueCue(r,p,t)}))};
  }
  function join(r,v){
   if(r.members.size>=MAX_PLAYERS){
@@ -140,6 +145,7 @@ function createService({now=Date.now,savePath=null,html=()=>fs.readFileSync(path
    if(!p||p===m||!p.downed||now()-p.seen>5000)out.reason='Tripulante indisponível.';
    else if(Math.hypot(p.pose.x-m.pose.x,p.pose.y-m.pose.y,p.pose.z-m.pose.z)>(m.equipment.cable?4.5:3.2))out.reason='Aproxime-se para resgatar.';
    else{recover(p,m.id,false);m.rescues++;
+    recentRescues.set(m,{seq:a.seq,target:p.id,cable:m.equipment.cable===true,at:now()});
     // A given teammate pays once, and only three distinct rewards are possible.
     if(!r.done&&m.rewarded.length<3&&!m.rewarded.includes(p.id)){m.rewarded.push(p.id);m.credits+=3;out.reward=3}
     out.ok=true;out.reason='';
