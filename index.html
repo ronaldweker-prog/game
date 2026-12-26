@@ -8849,6 +8849,21 @@ function climbThirdArmPose(rig,side){
  const right=mix([1,0,0],localVector(across),weight);
  return {...pose,shoulder,weight,target:wrist,frame:{direction:dir,across:hypot(...cross(dir,right))>.03?right:localVector(across)}};
 }
+// Rotate a contiguous interleaved character section. Compute the matrix
+// terms once, not twice for every vertex/normal in the moving batch.
+function rotateAvatarSection(start,end,root,cy,sy,angle,pivot,shift=0){
+ const c=cos(angle),s=sin(angle),height=root[1]+pivot;
+ for(let i=start;i<end;i+=10){
+  const x=vertices[i],y=vertices[i+1]-pivot+shift,z=vertices[i+2],front=y*s+z*c;
+  const nx=vertices[i+3],ny=vertices[i+4],nz=vertices[i+5],nf=ny*s+nz*c;
+  vertices[i]=x*cy+front*sy+root[0];
+  vertices[i+1]=y*c-z*s+height;
+  vertices[i+2]=x*sy-front*cy+root[2];
+  vertices[i+3]=nx*cy+nf*sy+0;
+  vertices[i+4]=ny*c-nz*s+0;
+  vertices[i+5]=nx*sy-nf*cy+0;
+ }
+}
 function diver(){
  const s=state,m=motion,start=cursor,rig=diverRig();
  const {root,lean,bend,pivot,planted,plantedWeight,swim,drive,swing,cy,sy,yaw}=rig;
@@ -8951,20 +8966,8 @@ function diver(){
   else if(tool||origin)gatherProp(wrist,reach,tool,origin,grasp);
  }
  // Tilt about the chest when swimming, around the hips while walking.
- let ca=cos(lean),sa=sin(lean);
- for(let i=start;i<cursor;i+=10){
-  // Rigid rotation keeps arm lengths and normals intact in a crouch.
-  if(i===upperStart){ca=cos(lean+bend);sa=sin(lean+bend)}
-  for(let k=i;k<=i+3;k+=3){
-   const position=k===i;
-   const x=vertices[k],y=vertices[k+1]-(position?pivot:0);
-   const z=vertices[k+2];
-   const front=y*sa+z*ca;
-   vertices[k]=x*cy+front*sy+(position?root[0]:0);
-   vertices[k+1]=y*ca-z*sa+(position?root[1]+pivot:0);
-   vertices[k+2]=x*sy-front*cy+(position?root[2]:0);
-  }
- }
+ rotateAvatarSection(start,upperStart,root,cy,sy,lean,pivot);
+ rotateAvatarSection(upperStart,cursor,root,cy,sy,lean+bend,pivot);
 }
 // Both cameras use the same targets, with the left hand leading the
 // approach. Curl the fingers only as the palm reaches the handle.
@@ -13829,19 +13832,46 @@ function peerPickupOrigin(p,body,point){
  const pivot=body.hip+.64*body.dive,front=x*body.sy-z*body.cy,c=cos(body.bodyLean),s=sin(body.bodyLean);
  return [x*body.cy+z*body.sy,pivot-(body.hip-.969)+(y-pivot)*c+front*s,front*c-(y-pivot)*s];
 }
+// Tiny exponential residue never settles to exact zero by itself. Only
+// snap the presentation of a settled, dry/land figure (sub-millimetre
+// displacement); do not change its network pose, collision or animation.
+function settledPeerPose(p,peer){
+ const values=[p.dive,p.pace,p.air,p.run];
+ if(peer.pickup||values.some(v=>!Number.isFinite(v)||abs(v)>1e-5))return null;
+ const phase=p.downVisual??(p.downed?1:0);
+ if(phase!==0&&phase!==1)return null;
+ const clean=v=>Math.round(v*1e6)/1e6;
+ const crouch=p.crouch<1e-5?0:p.crouch>1-1e-5?1:p.crouch;
+ return {...p,x:clean(p.x),y:clean(p.y),z:clean(p.z),yaw:clean(p.yaw),pitch:clean(p.pitch),crouch,
+  dive:0,pace:0,air:0,run:0,phase:0,stroke:0,effort:0,vertical:0};
+}
+function stillPeerKey(p,body,look,sealed,opening,kit){
+ // Re-evaluate support/IK before reuse: a changed floor, ramp or terrain
+ // changes the ankle/hip data and invalidates the already placed mesh.
+ return JSON.stringify([p.x,p.y,p.z,p.yaw,p.pitch,p.crouch,p.downed,p.slot,body.down,body.hip,
+  ...body.legs.flatMap(l=>[...l.ankle,l.slope,l.roll]),sealed,opening,
+  look.skin,look.hair,look.eyes,look.trim,look.style,!!kit?.cable,!!kit?.beacon,p.downed?supportAt(p.x,p.z):0]);
+}
 function drawCoopAvatar(peer){
- const p=peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim];
+ const settled=settledPeerPose(peer.pose,peer),p=settled||peer.pose,first=cursor,look=p.look||basicLook,trim=suitColors[look.trim];
  const body=coopBodyPose(p);
  const {cy,sy,dive,down,root,swimLean,bodyLean,walk,swing,stroke,effort,hip,legs}=body;
+ const sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
+ const opening=sealed?1:peerBlink(p,t),kit=peer.target?.equipment;
+ // An open-eyed or incapacitated idle pose may be reused. A blink in
+ // motion is regenerated but leaves the open pose cached. At most one
+ // complete pose per peer; moving/swimming/collecting invalidates it.
+ const cacheKey=settled&&(sealed||opening===1||p.downed)?stillPeerKey(p,body,look,sealed,opening,kit):null;
+ if(cacheKey&&peer.stillMesh?.key===cacheKey){appendPart(peer.stillMesh.data);return}
+ if(!settled)peer.stillMesh=null;
  for(const l of legs)drawLeg([l.side*.098,hip,0],l.ankle,l.slope,trim,dive,false,0,l.roll,l.flex);
- const upper=cursor,sealed=dive>.1||look.sealed,key=[sealed,look.skin,look.hair,look.eyes,look.trim,look.style].join('/');
+ const upper=cursor;
  if(peer.mesh?.key!==key||cursor+peer.mesh.data.length>vertices.length){
   const head=suit(sealed,false,look)-upper;
   peer.mesh={key,head,data:vertices.slice(upper,cursor)};
  }else{vertices.set(peer.mesh.data,cursor);cursor+=peer.mesh.data.length}
  if(!sealed){
   const lids=open=>{for(const sign of [-1,1])eyelids(sign,skinTones[look.skin],look,open)};
-  const opening=peerBlink(p,t);
   // Most frames have fully open eyes. Cache that contour and the
   // resting closed one; rebuild only during the short blink itself.
   if(opening===1||opening===.018){
@@ -13850,7 +13880,6 @@ function drawCoopAvatar(peer){
   }else lids(opening);
  }
  tiltMesh(upper+peer.mesh.head,[0,sealed?1.635:1.56,sealed?.006:0],coopHeadPitch(p,sealed));
- const kit=peer.target?.equipment;
  if(kit?.cable){
   // Compact spool secured to the front-left utility belt.
   const at=(x,y,z)=>[-.164+x,1.08+y,.13+z];
@@ -13880,15 +13909,14 @@ function drawCoopAvatar(peer){
   const grasp=drawArm(side,S,elbow,wrist,trim,reach,curl,false,0,down||job?null:swim,dive);
   if(job&&grasp)drawPickupSample(wrist,false,origin,grasp,job.type,progress);
  }
- for(let i=first;i<cursor;i+=10)for(let j=i;j<=i+3;j+=3){
-  const torso=i>=upper,pose=torso?bodyLean:swimLean,ca=cos(pose),sa=sin(pose),pivot=torso?hip+.64*dive:.94+.64*dive;
-  const pos=j===i,x=vertices[j],y=vertices[j+1]-(pos?pivot:0)+(pos&&torso?hip-.969:0),z=vertices[j+2],v=y*sa+z*ca;
-  vertices[j]=cy*x+sy*v+(pos?p.x:0);vertices[j+1]=y*ca-z*sa+(pos?root+pivot:0);vertices[j+2]=sy*x-cy*v+(pos?p.z:0);
- }
+ const position=[p.x,root,p.z];
+ rotateAvatarSection(first,upper,position,cy,sy,swimLean,.94+.64*dive);
+ rotateAvatarSection(upper,cursor,position,cy,sy,bodyLean,hip+.64*dive,hip-.969);
  if(Number.isInteger(p.slot)&&p.slot>=0&&p.slot<4)markPlayerCloth(first,52+p.slot);
  // An emissive locator is part of the rescue objective, not an invisible
  // collision shape. It is culled together with the figure.
  if(p.downed)oval([p.x,max(supportAt(p.x,p.z)+1.25,p.y+.12),p.z],[.10,.16,.10],[1,.23,.08],4,8);
+ if(cacheKey&&cursor-first<=350000)peer.stillMesh={key:cacheKey,data:vertices.slice(first,cursor)};
 }
 function rescueRigPoint(p,local){
  const b=coopBodyPose(p),pivot=b.hip+.64*b.dive,y=local[1]-pivot+b.hip-.969;
